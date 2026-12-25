@@ -8,6 +8,7 @@ pub mod diagnostics;
 pub mod diff;
 pub mod file;
 pub mod model;
+pub mod period_summary;
 pub mod result;
 pub mod summary;
 pub mod task;

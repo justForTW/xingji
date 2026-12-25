@@ -4,9 +4,9 @@ use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CreateTaskInput, DeleteResult,
     Diagnostics, Document, EnqueueResult, GroupSuggestion, JobId, JobInfo, ListTasksInput, Metrics,
-    Model, ModelRoute, OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult,
-    RouteConfig, SaveModelInput, Task, TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput,
-    VerifyResult, Version, WatchStatus, Workspace,
+    Model, ModelRoute, OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Progress, ProgressEvent,
+    RestoreResult, RouteConfig, SaveModelInput, Task, TaskDetail, TaskResult, TestResult, Topic,
+    UpdateTaskInput, VerifyResult, Version, WatchStatus, Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -865,4 +865,92 @@ pub fn list_summaries(
 #[command(rename_all = "camelCase")]
 pub fn get_summary(state: State<Db>, id: i64) -> CmdResult<AiChangeSummary> {
     handle(&state, |c| services::summary::get_summary(c, id))
+}
+
+// ===== S4d：周期工作总结 =====
+
+fn spawn_period_worker(app: AppHandle, db_path: String, id: i64, job_id: Option<i64>) {
+    std::thread::spawn(move || {
+        let conn = match crate::db::open(std::path::Path::new(&db_path)) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let app2 = app.clone();
+        let emit = move |p: Progress| {
+            use tauri::Emitter;
+            let _ = app2.emit(
+                "job://progress",
+                serde_json::json!({
+                    "jobId": job_id,
+                    "kind": "period_summary",
+                    "phase": p.phase,
+                    "done": p.done,
+                    "total": p.total,
+                    "message": p.message,
+                }),
+            );
+        };
+        let _ = services::period_summary::process(&conn, id, &emit);
+    });
+}
+
+#[command(rename_all = "camelCase")]
+pub fn enqueue_period_summary(
+    app: AppHandle,
+    state: State<Db>,
+    db_path: State<DbPath>,
+    period_kind: String,
+    start: String,
+    end: String,
+    scope: Option<PeriodScope>,
+) -> CmdResult<EnqueueResult> {
+    let guard = lock(&state);
+    match services::period_summary::enqueue(&guard, &period_kind, &start, &end, scope) {
+        Ok(res) => {
+            if res.triggered {
+                spawn_period_worker(app.clone(), db_path.0.clone(), res.summary_id, res.job_id);
+            }
+            CmdResult::ok(res)
+        }
+        Err(e) => CmdResult::err(&e),
+    }
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_period_summaries(
+    state: State<Db>,
+    period_kind: Option<String>,
+) -> CmdResult<Vec<PeriodSummary>> {
+    handle(&state, |c| services::period_summary::list_period_summaries(c, period_kind.as_deref()))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn get_period_summary(state: State<Db>, id: i64) -> CmdResult<PeriodSummary> {
+    handle(&state, |c| services::period_summary::get_period_summary(c, id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn update_period_summary(
+    state: State<Db>,
+    id: i64,
+    content: serde_json::Value,
+) -> CmdResult<PeriodSummary> {
+    handle(&state, |c| services::period_summary::update(c, id, content))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn retry_period_summary(
+    app: AppHandle,
+    state: State<Db>,
+    db_path: State<DbPath>,
+    id: i64,
+) -> CmdResult<EnqueueResult> {
+    let guard = lock(&state);
+    match services::period_summary::retry(&guard, id) {
+        Ok(res) => {
+            spawn_period_worker(app.clone(), db_path.0.clone(), res.summary_id, res.job_id);
+            CmdResult::ok(res)
+        }
+        Err(e) => CmdResult::err(&e),
+    }
 }

@@ -706,3 +706,48 @@ pub struct EnqueueResult {
     pub status: String,
     pub triggered: bool,
 }
+
+// ===== S4d：周期工作总结（契约 S4 §4）=====
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PeriodScope {
+    pub topic_ids: Vec<i64>,
+    pub task_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodItem {
+    pub text: String,
+    pub locator: Option<String>,
+    pub inferred: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodContent {
+    pub overview: String,
+    pub key_progress: Vec<PeriodItem>,
+    pub results: Vec<PeriodItem>,
+    pub modifications: Vec<PeriodItem>,
+    pub risks: Vec<PeriodItem>,
+    pub next_plan: Vec<PeriodItem>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodSummary {
+    pub id: i64,
+    pub period_kind: String,
+    pub start: String,
+    pub end: String,
+    pub scope_json: Option<serde_json::Value>,
+    pub model_id: Option<i64>,
+    pub prompt_version: String,
+    pub status: String,
+    pub content_json: Option<serde_json::Value>,
+    pub original_json: Option<serde_json::Value>,
+    pub error: Option<String>,
+    pub created_at: String,
+}

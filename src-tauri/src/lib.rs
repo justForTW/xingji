@@ -54,6 +54,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 if let Ok(conn) = db::open(std::path::Path::new(&recover_db)) {
                     let _ = services::summary::pump_pending(&conn);
+                    let _ = services::period_summary::pump_pending(&conn);
                 }
             });
             Ok(())
@@ -118,6 +119,11 @@ pub fn run() {
             commands::cancel_summary,
             commands::list_summaries,
             commands::get_summary,
+            commands::enqueue_period_summary,
+            commands::list_period_summaries,
+            commands::get_period_summary,
+            commands::update_period_summary,
+            commands::retry_period_summary,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

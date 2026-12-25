@@ -16,6 +16,7 @@ import type {
   CreateTopicInput,
   Diagnostics,
   Document,
+  EnqueuePeriodSummaryInput,
   EnqueueSummaryInput,
   ExportBackupInput,
   ExportLogsInput,
@@ -33,6 +34,8 @@ import type {
   Metrics,
   Model,
   ModelRoute,
+  PeriodKind,
+  PeriodSummary,
   PhysicalFile,
   QueryModelMetricsInput,
   RestoreBackupInput,
@@ -48,6 +51,7 @@ import type {
   TestResult,
   Topic,
   TransitionTaskInput,
+  UpdatePeriodSummaryInput,
   UpdateTaskInput,
   UpdateTopicInput,
   VerifyBackupResult,
@@ -190,6 +194,16 @@ export const client = {
   list_summaries: (input: { documentId?: number; versionId?: number } = {}) =>
     call<AiChangeSummary[]>('list_summaries', cleanArgs(input)),
   get_summary: (id: number) => call<AiChangeSummary>('get_summary', { id }),
+
+  // ===== S4d：周期工作总结 =====
+  enqueue_period_summary: (input: EnqueuePeriodSummaryInput) =>
+    call<JobHandle>('enqueue_period_summary', cleanArgs(input)),
+  list_period_summaries: (periodKind?: PeriodKind) =>
+    call<PeriodSummary[]>('list_period_summaries', periodKind ? { periodKind } : {}),
+  get_period_summary: (id: number) => call<PeriodSummary>('get_period_summary', { id }),
+  update_period_summary: (input: UpdatePeriodSummaryInput) =>
+    call<PeriodSummary>('update_period_summary', cleanArgs(input)),
+  retry_period_summary: (id: number) => call<JobHandle>('retry_period_summary', { id }),
 }
 
 /** 订阅 job://progress 长任务进度；Tauri 走事件监听，浏览器走 mock 发布订阅。返回取消订阅函数。 */

@@ -64,8 +64,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/summary',
     name: 'summary',
-    component: Placeholder,
-    meta: { title: '工作总结', nav: 'summary', phase: 'S4', desc: '周期 AI 工作总结（周 / 月 / 季度 / 半年 / 年）。' },
+    component: () => import('./pages/SummaryPage.vue'),
+    meta: { title: '工作总结', nav: 'summary' },
   },
   {
     path: '/stats',

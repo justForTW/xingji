@@ -23,6 +23,12 @@ import type {
   Model,
   ModelRoute,
   ModelScenario,
+  PeriodContent,
+  PeriodContentItem,
+  PeriodKind,
+  PeriodScope,
+  PeriodSourceRef,
+  PeriodSummary,
   PhysicalFile,
   Priority,
   Result,
@@ -42,7 +48,7 @@ import type {
   Workspace,
 } from './types'
 
-const LS_KEY = 'xingji.mock.v5'
+const LS_KEY = 'xingji.mock.v6'
 
 interface MockBackup {
   path: string
@@ -82,6 +88,7 @@ interface MockDb {
   modelRoutes: ModelRoute[]
   modelMetrics: MockMetric[]
   summaries: AiChangeSummary[]
+  periodSummaries: PeriodSummary[]
   nextTopicId: number
   nextTaskId: number
   nextWorkspaceId: number
@@ -95,6 +102,7 @@ interface MockDb {
   nextModelId: number
   nextMetricId: number
   nextSummaryId: number
+  nextPeriodSummaryId: number
 }
 
 // 凭据仅驻留内存（模拟系统钥匙串），不写入 localStorage、不回显、不随 Model 返回。
@@ -480,7 +488,263 @@ function seedModelMetrics(): MockMetric[] {
   ]
 }
 
+// —— S4d：周期工作总结（mock 聚合示例数据，每条结论附来源定位） ——
+interface PeriodSourceData {
+  topics: Topic[]
+  tasks: Task[]
+  documents: Document[]
+  versions: Version[]
+  activities: Activity[]
+  results: Result[]
+}
+
+function cloneJson<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T
+}
+
+function datePart(stamp: string | null | undefined): string {
+  return stamp ? stamp.slice(0, 10) : ''
+}
+
+function dateInRange(stamp: string | null | undefined, start: string, end: string): boolean {
+  const d = datePart(stamp)
+  return d !== '' && d >= start && d <= end
+}
+
+function taskMatchesScope(t: Task, scope: PeriodScope | null | undefined): boolean {
+  if (!scope) return true
+  const topicIds = scope.topicIds ?? []
+  const taskIds = scope.taskIds ?? []
+  if (topicIds.length === 0 && taskIds.length === 0) return true
+  if (taskIds.length > 0 && taskIds.includes(t.id)) return true
+  if (topicIds.length > 0 && t.topicId != null && topicIds.includes(t.topicId)) return true
+  return false
+}
+
+function scopeText(src: PeriodSourceData, scope: PeriodScope | null | undefined): string {
+  if (!scope) return '全部授权范围'
+  const parts: string[] = []
+  if (scope.topicIds && scope.topicIds.length > 0) {
+    parts.push(`专题：${scope.topicIds.map((id) => src.topics.find((t) => t.id === id)?.name ?? `#${id}`).join('、')}`)
+  }
+  if (scope.taskIds && scope.taskIds.length > 0) {
+    parts.push(`任务：${scope.taskIds.map((id) => src.tasks.find((t) => t.id === id)?.code ?? `#${id}`).join('、')}`)
+  }
+  return parts.length > 0 ? parts.join('；') : '全部授权范围'
+}
+
+const TASK_STATUS_ORDER: Record<string, number> = { 进行中: 0, 待验收: 1, 待办: 2, 已完成: 3, 已取消: 4 }
+
+/** 基于授权范围内任务/办理记录/版本变更/成果聚合生成结构化周期总结（模拟，不编造无证据结论）。 */
+function buildPeriodContentFrom(
+  src: PeriodSourceData,
+  _kind: PeriodKind,
+  start: string,
+  end: string,
+  scope?: PeriodScope | null,
+): PeriodContent {
+  const taskInScopeById = (taskId: number): boolean => {
+    const t = src.tasks.find((x) => x.id === taskId)
+    return t ? taskMatchesScope(t, scope) : true
+  }
+  const topicNameOfTask = (taskId: number): string => {
+    const t = src.tasks.find((x) => x.id === taskId)
+    if (!t || t.topicId == null) return '未分类'
+    return src.topics.find((x) => x.id === t.topicId)?.name ?? '未分类'
+  }
+  const allTasks = src.tasks.filter((t) => t.parentId == null && t.status !== '已取消' && taskMatchesScope(t, scope))
+  const pickedTaskIds = new Set(scope?.taskIds ?? [])
+  const relevantTasks = allTasks.filter(
+    (t) =>
+      pickedTaskIds.has(t.id) ||
+      dateInRange(t.createdAt, start, end) ||
+      dateInRange(t.updatedAt, start, end) ||
+      dateInRange(t.dueAt, start, end) ||
+      dateInRange(t.completedAt, start, end),
+  )
+  const activities = src.activities.filter((a) => dateInRange(a.occurredAt, start, end) && taskInScopeById(a.taskId))
+  const results = src.results.filter((r) => dateInRange(r.formedAt ?? r.createdAt, start, end) && taskInScopeById(r.taskId))
+  const docsInScope = src.documents.filter((d) => d.taskId != null && taskInScopeById(d.taskId))
+  const changedVersions = src.versions.filter(
+    (v) => v.kind === 'business' && docsInScope.some((d) => d.id === v.documentId) && dateInRange(v.createdAt, start, end),
+  )
+
+  const hasData = relevantTasks.length + results.length + changedVersions.length + activities.length > 0
+  const overview = hasData
+    ? `本期（${start} 至 ${end}，${scopeText(src, scope)}）共涉及 ${relevantTasks.length} 项任务、${results.length} 项成果、${changedVersions.length} 次版本变更、${activities.length} 条办理记录。`
+    : `本期（${start} 至 ${end}，${scopeText(src, scope)}）授权范围内暂无任务、成果、版本变更与办理记录；无证据不编造，未生成推断性结论。`
+
+  const progress: PeriodContentItem[] = [...relevantTasks]
+    .sort(
+      (a, b) =>
+        (TASK_STATUS_ORDER[a.status] ?? 9) - (TASK_STATUS_ORDER[b.status] ?? 9) ||
+        (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'),
+    )
+    .slice(0, 5)
+    .map((t) => ({
+      text: `${t.code}「${t.title}」（${topicNameOfTask(t.id)}）：当前${t.status}，进度 ${t.progress}%${t.dueAt ? `，截止 ${t.dueAt}` : ''}。`,
+      sources: [{ type: 'task', label: `${t.code} ${t.title}`, taskId: t.id, locator: `任务 ${t.code}` }],
+    }))
+
+  const resultItems: PeriodContentItem[] = results.slice(0, 6).map((r) => {
+    const task = src.tasks.find((t) => t.id === r.taskId)
+    const v = src.versions.find((x) => x.id === r.versionId)
+    const doc = src.documents.find((d) => d.id === v?.documentId)
+    const sources: PeriodSourceRef[] = [
+      {
+        type: 'result',
+        label: r.name,
+        resultId: r.id,
+        taskId: r.taskId,
+        locator: `${r.documentTitle} · ${r.versionLabel ?? ''}`.trim(),
+      },
+      {
+        type: 'version',
+        label: `${r.documentTitle} ${r.versionLabel ?? ''}`.trim(),
+        taskId: r.taskId,
+        documentId: doc?.id ?? null,
+        versionId: r.versionId,
+        locator: `${r.documentTitle} · ${r.versionLabel ?? ''}`.trim(),
+      },
+    ]
+    if (v?.sourcePath) {
+      sources.push({
+        type: 'file',
+        label: v.sourcePath.split('/').pop() ?? v.sourcePath,
+        taskId: r.taskId,
+        locator: v.sourcePath,
+      })
+    }
+    return {
+      text: `${task?.code ?? '任务'}「${r.name}」${r.resultType ? `（${r.resultType}）` : ''}，形成于 ${r.formedAt ?? datePart(r.createdAt)}${r.purpose ? `，用途：${r.purpose}` : ''}。`,
+      sources,
+    }
+  })
+
+  const changeItems: PeriodContentItem[] = [...changedVersions]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .slice(0, 8)
+    .map((v) => {
+      const doc = src.documents.find((d) => d.id === v.documentId)
+      const task = doc?.taskId != null ? src.tasks.find((t) => t.id === doc.taskId) : undefined
+      const sources: PeriodSourceRef[] = [
+        {
+          type: 'version',
+          label: `${doc?.title ?? '文档'} ${v.label ?? ''}`.trim(),
+          taskId: task?.id ?? null,
+          documentId: doc?.id ?? null,
+          versionId: v.id,
+          locator: `${doc?.title ?? '文档'} · ${v.label ?? `#${v.id}`}`,
+        },
+      ]
+      if (v.sourcePath) {
+        sources.push({
+          type: 'file',
+          label: v.sourcePath.split('/').pop() ?? v.sourcePath,
+          taskId: task?.id ?? null,
+          locator: v.sourcePath,
+        })
+      }
+      return {
+        text: `${task?.code ?? '任务'}「${doc?.title ?? '文档'}」${v.label ?? `#${v.id}`}（${v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿')}）：${v.note ?? '内容更新'}${v.restoredFrom ? '（恢复版本）' : ''}。`,
+        sources,
+      }
+    })
+
+  const risks: PeriodContentItem[] = relevantTasks
+    .filter((t) => t.dueAt != null && t.dueAt <= end && t.status !== '已完成' && t.status !== '已取消')
+    .sort((a, b) => (a.dueAt ?? '').localeCompare(b.dueAt ?? ''))
+    .slice(0, 5)
+    .map((t) => ({
+      text: `${t.code}「${t.title}」截止 ${t.dueAt}，截至期末仍为「${t.status}」，存在逾期或压期风险。`,
+      sources: [{ type: 'task', label: `${t.code} ${t.title}`, taskId: t.id, locator: `任务 ${t.code}` }],
+    }))
+
+  const nextPlans: PeriodContentItem[] = relevantTasks
+    .filter((t) => t.status !== '已完成' && t.status !== '已取消')
+    .sort((a, b) => (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'))
+    .slice(0, 5)
+    .map((t) => ({
+      text: `下期推进 ${t.code}「${t.title}」（当前${t.status}${t.dueAt ? `，截止 ${t.dueAt}` : ''}）${
+        t.status === '待验收' ? '，尽快完成验收确认' : t.status === '进行中' ? '，形成阶段稿并推进验收' : '，尽快启动办理'
+      }。`,
+      sources: [{ type: 'task', label: `${t.code} ${t.title}`, taskId: t.id, locator: `任务 ${t.code}` }],
+    }))
+
+  return {
+    overview,
+    progress,
+    results: resultItems,
+    changes: changeItems,
+    risks,
+    nextPlans,
+    notes: null,
+    limitations: ['浏览器演示为模拟聚合，基于本地示例数据与授权范围生成；未读取真实文件正文；每条结论均附来源定位，无证据不编造。'],
+  }
+}
+
+function seedPeriodSummaries(src: PeriodSourceData, modelId: number | null): PeriodSummary[] {
+  const weekContent = buildPeriodContentFrom(src, 'week', '2026-12-21', '2026-12-27', null)
+  const monthContent = buildPeriodContentFrom(src, 'month', '2026-12-01', '2026-12-31', null)
+  return [
+    {
+      id: 1,
+      periodKind: 'week',
+      start: '2026-12-21',
+      end: '2026-12-27',
+      scopeJson: null,
+      modelId,
+      promptVersion: 'v1',
+      status: '已完成',
+      contentJson: cloneJson(weekContent),
+      originalJson: cloneJson(weekContent),
+      error: null,
+      createdAt: '2026-12-25 09:00:00',
+    },
+    {
+      id: 2,
+      periodKind: 'month',
+      start: '2026-12-01',
+      end: '2026-12-31',
+      scopeJson: null,
+      modelId,
+      promptVersion: 'v1',
+      status: '已完成',
+      contentJson: cloneJson(monthContent),
+      originalJson: cloneJson(monthContent),
+      error: null,
+      createdAt: '2026-12-25 12:00:00',
+    },
+    {
+      id: 3,
+      periodKind: 'quarter',
+      start: '2026-10-01',
+      end: '2026-12-31',
+      scopeJson: null,
+      modelId,
+      promptVersion: 'v1',
+      status: '失败',
+      contentJson: null,
+      originalJson: null,
+      error: '模型调用超时（模拟），可重试',
+      createdAt: '2026-12-24 18:00:00',
+    },
+  ]
+}
+
 function seedDb(): MockDb {
+  const topics = seedTopics()
+  const tasks = seedTasks()
+  const workspaces = seedWorkspaces()
+  const physicalFiles = seedFiles()
+  const documents = seedDocuments()
+  const versions = seedVersions()
+  const activities = seedActivities()
+  const results = seedResults()
+  const models = seedModels()
+  const modelRoutes = seedModelRoutes()
+  const modelMetrics = seedModelMetrics()
+  const periodSummaries = seedPeriodSummaries({ topics, tasks, documents, versions, activities, results }, 1)
   return {
     config: {
       rootPath: null,
@@ -491,21 +755,22 @@ function seedDb(): MockDb {
       capacityMb: 1024,
       ignoreRules: ['~$*', '.git', '.DS_Store'],
     },
-    topics: seedTopics(),
-    tasks: seedTasks(),
-    workspaces: seedWorkspaces(),
-    physicalFiles: seedFiles(),
-    documents: seedDocuments(),
-    versions: seedVersions(),
-    activities: seedActivities(),
-    results: seedResults(),
+    topics,
+    tasks,
+    workspaces,
+    physicalFiles,
+    documents,
+    versions,
+    activities,
+    results,
     archives: [],
     backups: [],
     recentErrors: seedRecentErrors(),
-    models: seedModels(),
-    modelRoutes: seedModelRoutes(),
-    modelMetrics: seedModelMetrics(),
+    models,
+    modelRoutes,
+    modelMetrics,
     summaries: seedSummaries(),
+    periodSummaries,
     nextTopicId: 5,
     nextTaskId: 9,
     nextWorkspaceId: 4,
@@ -519,6 +784,7 @@ function seedDb(): MockDb {
     nextModelId: 4,
     nextMetricId: 5,
     nextSummaryId: 4,
+    nextPeriodSummaryId: 4,
   }
 }
 
@@ -549,6 +815,8 @@ export function resetMockDb(): void {
   summaryJobMap.clear()
   summaryJobs.clear()
   summaryListeners.clear()
+  periodJobSummary.clear()
+  periodSummaryJob.clear()
   db = seedDb()
   credentialStore.clear()
   save()
@@ -783,6 +1051,8 @@ const progressListeners = new Set<(p: JobProgress) => void>()
 const summaryListeners = new Set<(e: SummaryStatusEvent) => void>()
 const summaryJobMap = new Map<number, string>()
 const summaryJobs = new Map<string, number>()
+const periodJobSummary = new Map<string, number>()
+const periodSummaryJob = new Map<number, string>()
 
 export function mockSubscribeProgress(listener: (p: JobProgress) => void): () => void {
   progressListeners.add(listener)
@@ -825,7 +1095,7 @@ function startJob(kind: string, total: number, onComplete: () => unknown): strin
   const phases: JobProgress['phase'][] =
     kind === 'cleanup'
       ? ['cleaning']
-      : kind === 'backup' || kind === 'restore' || kind === 'version_summary'
+      : kind === 'backup' || kind === 'restore' || kind === 'version_summary' || kind === 'period_summary'
         ? ['hashing', 'snapshotting']
         : ['scanning', 'hashing', 'snapshotting']
   let done = 0
@@ -932,6 +1202,44 @@ function autoEnqueueSummary(documentId: number, fromVersionId: number, toVersion
   db.summaries.push(summary)
   emitSummaryStatus(summary.id, '待处理')
   runSummaryJob(summary)
+}
+
+// —— S4d：周期工作总结作业辅助 ——
+function enrichPeriodSummary(s: PeriodSummary): PeriodSummary {
+  const model = s.modelId != null ? db.models.find((m) => m.id === s.modelId) : undefined
+  return { ...s, modelName: model?.name ?? null }
+}
+
+function periodSummaryKey(
+  periodKind: PeriodKind,
+  start: string,
+  end: string,
+  scope: PeriodScope | null,
+  modelId: number | null,
+  promptVersion: string,
+): string {
+  return JSON.stringify({ periodKind, start, end, scope: scope ?? null, modelId, promptVersion })
+}
+
+/** 启动（或重跑）周期总结作业：待处理/分析中 → 已完成，生成 contentJson + originalJson。 */
+function runPeriodJob(summary: PeriodSummary): string {
+  summary.error = null
+  summary.contentJson = null
+  summary.originalJson = null
+  summary.status = '分析中'
+  const jobId = startJob('period_summary', 3, () => {
+    const content = buildPeriodContentFrom(db, summary.periodKind, summary.start, summary.end, summary.scopeJson)
+    summary.contentJson = cloneJson(content)
+    summary.originalJson = cloneJson(content)
+    summary.status = '已完成'
+    summary.error = null
+    save()
+    return { summaryId: summary.id }
+  })
+  periodJobSummary.set(jobId, summary.id)
+  periodSummaryJob.set(summary.id, jobId)
+  save()
+  return jobId
 }
 
 // —— S3 归档校验与活动辅助 ——
@@ -1993,6 +2301,128 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const s = db.summaries.find((x) => x.id === Number(args.id))
       if (!s) return err('NOT_FOUND', '变更总结不存在')
       return ok(enrichSummary(s))
+    }
+
+    // ===== S4d：周期工作总结 =====
+    case 'enqueue_period_summary': {
+      const periodKind = args.periodKind as PeriodKind
+      if (!['week', 'month', 'quarter', 'halfyear', 'year'].includes(periodKind)) {
+        return err('INVALID_ARG', `不支持的周期类型：${String(args.periodKind)}`)
+      }
+      const start = String(args.start ?? '').trim()
+      const end = String(args.end ?? '').trim()
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+        return err('INVALID_ARG', '起止日期须为 YYYY-MM-DD')
+      }
+      if (start > end) return err('VALIDATION', '起始日期不能晚于结束日期')
+      const rawScope = args.scope as PeriodScope | null | undefined
+      const scope: PeriodScope | null =
+        rawScope && ((rawScope.topicIds?.length ?? 0) > 0 || (rawScope.taskIds?.length ?? 0) > 0)
+          ? { topicIds: rawScope.topicIds ?? [], taskIds: rawScope.taskIds ?? [] }
+          : null
+      // 周期总结场景须有可用模型（未配置则功能关闭并提示）
+      const route = db.modelRoutes.find((r) => r.scenario === 'period_summary')
+      const model = route?.modelId != null ? db.models.find((m) => m.id === route.modelId) : undefined
+      if (!model || !model.enabled) {
+        return err('VALIDATION', '周期总结场景尚未配置可用模型，请先在「模型管理」启用模型并配置场景路由')
+      }
+      const modelId = model.id
+      const promptVersion = 'v1'
+      const existing = db.periodSummaries.find(
+        (s) =>
+          periodSummaryKey(s.periodKind, s.start, s.end, s.scopeJson, s.modelId, s.promptVersion) ===
+          periodSummaryKey(periodKind, start, end, scope, modelId, promptVersion),
+      )
+      if (existing) {
+        if (existing.status === '已完成') {
+          const last = periodSummaryJob.get(existing.id)
+          if (last && jobs.get(last)) return ok<JobHandle>({ jobId: last })
+          const noop = `job-${++jobSeq}`
+          jobs.set(noop, { jobId: noop, kind: 'period_summary', status: 'completed', result: { summaryId: existing.id } })
+          return ok<JobHandle>({ jobId: noop })
+        }
+        if (existing.status === '分析中') {
+          const running = periodSummaryJob.get(existing.id)
+          if (running && jobs.get(running)?.status === 'running') return ok<JobHandle>({ jobId: running })
+        }
+        return ok<JobHandle>({ jobId: runPeriodJob(existing) })
+      }
+      const summary: PeriodSummary = {
+        id: db.nextPeriodSummaryId++,
+        periodKind,
+        start,
+        end,
+        scopeJson: scope,
+        modelId,
+        promptVersion,
+        status: '待处理',
+        contentJson: null,
+        originalJson: null,
+        error: null,
+        createdAt: nowStamp(),
+      }
+      db.periodSummaries.push(summary)
+      return ok<JobHandle>({ jobId: runPeriodJob(summary) })
+    }
+
+    case 'list_period_summaries': {
+      const kind = args.periodKind as PeriodKind | undefined
+      let list = db.periodSummaries.filter((s) => !kind || s.periodKind === kind)
+      list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id)
+      return ok(list.map(enrichPeriodSummary))
+    }
+
+    case 'get_period_summary': {
+      const s = db.periodSummaries.find((x) => x.id === Number(args.id))
+      if (!s) return err('NOT_FOUND', '周期总结不存在')
+      return ok(enrichPeriodSummary(s))
+    }
+
+    case 'update_period_summary': {
+      const s = db.periodSummaries.find((x) => x.id === Number(args.id))
+      if (!s) return err('NOT_FOUND', '周期总结不存在')
+      if (!s.originalJson) return err('VALIDATION', '尚未生成 AI 草稿，无法编辑')
+      const raw = args.content as Partial<PeriodContent> | undefined
+      if (!raw || typeof raw !== 'object') return err('INVALID_ARG', 'content 须为对象')
+      const normalizeItems = (items: unknown): PeriodContentItem[] =>
+        Array.isArray(items)
+          ? (items as PeriodContentItem[])
+              .filter((it) => it && typeof it.text === 'string' && it.text.trim() !== '')
+              .map((it) => ({
+                text: it.text.trim(),
+                sources: Array.isArray(it.sources) ? it.sources : [],
+              }))
+          : []
+      const content: PeriodContent = {
+        overview: typeof raw.overview === 'string' ? raw.overview : (s.contentJson?.overview ?? ''),
+        progress: normalizeItems(raw.progress),
+        results: normalizeItems(raw.results),
+        changes: normalizeItems(raw.changes),
+        risks: normalizeItems(raw.risks),
+        nextPlans: normalizeItems(raw.nextPlans),
+        notes: raw.notes != null && String(raw.notes).trim() !== '' ? String(raw.notes) : null,
+        limitations: Array.isArray(raw.limitations)
+          ? (raw.limitations as string[])
+          : (s.contentJson?.limitations ?? []),
+      }
+      // 人工编辑仅更新 contentJson；originalJson（AI 原文）保持不变
+      s.contentJson = content
+      save()
+      return ok(enrichPeriodSummary(s))
+    }
+
+    case 'retry_period_summary': {
+      const s = db.periodSummaries.find((x) => x.id === Number(args.id))
+      if (!s) return err('NOT_FOUND', '周期总结不存在')
+      if (s.status === '分析中') {
+        const running = periodSummaryJob.get(s.id)
+        if (running && jobs.get(running)?.status === 'running') return ok<JobHandle>({ jobId: running })
+      }
+      s.status = '待处理'
+      s.error = null
+      s.contentJson = null
+      s.originalJson = null
+      return ok<JobHandle>({ jobId: runPeriodJob(s) })
     }
 
     default:

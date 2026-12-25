@@ -51,9 +51,14 @@ pub fn job_by_id(conn: &Connection, job_id: i64) -> Result<(String, Option<i64>,
 }
 
 pub fn latest_job_for_summary(conn: &Connection, summary_id: i64) -> Result<Option<i64>> {
+    latest_job_for(conn, "version_summary", summary_id)
+}
+
+/// 某类作业针对 reference_id 的最新作业 id。
+pub fn latest_job_for(conn: &Connection, kind: &str, reference_id: i64) -> Result<Option<i64>> {
     conn.query_row(
-        "SELECT id FROM ai_job WHERE kind = 'version_summary' AND reference_id = ?1 ORDER BY id DESC LIMIT 1",
-        [summary_id],
+        "SELECT id FROM ai_job WHERE kind = ?1 AND reference_id = ?2 ORDER BY id DESC LIMIT 1",
+        params![kind, reference_id],
         |r| r.get(0),
     )
     .optional()
