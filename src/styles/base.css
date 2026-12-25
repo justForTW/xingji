@@ -768,3 +768,8 @@ tr:last-child td {
     scroll-behavior: auto !important;
   }
 }
+
+/* Safari/WKWebView：确保带 draggable 的元素可起拖（内部 HTML5 拖拽） */
+[draggable='true'] {
+  -webkit-user-drag: element;
+}
