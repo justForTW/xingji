@@ -8,13 +8,13 @@ import { useTopicsStore } from '@/stores/topics'
 import { STATUS_DOT } from '@/lib/meta'
 import { currentMonth, monthRange, shiftMonth, todayStr } from '@/lib/dates'
 import { toast } from '@/components/toast'
-import { confirm } from '@/components/confirm'
 import KanbanBoard from '@/components/KanbanBoard.vue'
 import TaskFormModal from '@/components/TaskFormModal.vue'
 import type { TaskFormPayload } from '@/components/forms'
 import TaskCalendar from '@/components/TaskCalendar.vue'
 import TaskTimeline from '@/components/TaskTimeline.vue'
 import ExportTasksModal from '@/components/ExportTasksModal.vue'
+import DeleteChoiceModal from '@/components/DeleteChoiceModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 type ViewMode = '看板' | '列表' | '日历' | '时间线'
@@ -48,6 +48,11 @@ const calLoading = ref(false)
 const tlTasks = ref<TimelineTask[]>([])
 const tlLoading = ref(false)
 const exportOpen = ref(false)
+// S6：删除任务（两选项：保留 / 同时删除本地文件）
+const deleteOpen = ref(false)
+const deleteTarget = ref<Pick<Task, 'id' | 'code' | 'title'> | null>(null)
+const deleteBusy = ref(false)
+const deleteError = ref('')
 
 async function loadCalendar() {
   calLoading.value = true
@@ -111,21 +116,32 @@ function openTask(task: { id: number }) {
   router.push({ name: 'task', params: { id: String(task.id) } })
 }
 
-/** S5：删除任务（二次确认 → delete_task → 刷新看板/列表/日历/时间线）。 */
-async function onDeleteTask(task: Pick<Task, 'id' | 'code' | 'title'>) {
-  const yes = await confirm({
-    title: '删除任务',
-    message: `确认删除任务 ${task.code}「${task.title}」？其子任务与关联的文档、版本、成果记录将一并删除（本地磁盘文件保留不删），操作不可恢复。`,
-    confirmText: '确认删除',
-    danger: true,
-  })
-  if (!yes) return
+/** S6：打开删除任务弹窗（保留本地文件 / 同时删除本地文件）。 */
+function openDeleteTask(task: Pick<Task, 'id' | 'code' | 'title'>) {
+  deleteTarget.value = task
+  deleteError.value = ''
+  deleteOpen.value = true
+}
+
+async function confirmDeleteTask(deleteFiles: boolean) {
+  const task = deleteTarget.value
+  if (!task || deleteBusy.value) return
+  deleteBusy.value = true
+  deleteError.value = ''
   try {
-    await tasks.deleteTask(task.id)
-    toast('任务已删除', 'success')
+    const res = await tasks.deleteTask(task.id, deleteFiles)
+    deleteOpen.value = false
+    deleteTarget.value = null
+    if (deleteFiles) {
+      toast(res.filesDeleted ? '任务已删除，任务自有本地文件已移入回收站' : '任务已删除（该任务无自有工作目录，未删除本地文件）', 'success')
+    } else {
+      toast('任务已删除，本地文件已保留', 'success')
+    }
     await refresh()
   } catch (e) {
-    toast(errorMessage(e), 'error')
+    deleteError.value = errorMessage(e)
+  } finally {
+    deleteBusy.value = false
   }
 }
 
@@ -223,7 +239,7 @@ function clearFilters() {
       @move="onMove"
       @open="openTask"
       @create="openNew"
-      @delete="onDeleteTask"
+      @delete="openDeleteTask"
     />
 
     <div v-else-if="view === '列表'" class="tablewrap listview">
@@ -255,7 +271,7 @@ function clearFilters() {
             <td>{{ t.fileCount ?? '—' }} / {{ t.versionCount ?? '—' }}</td>
             <td class="listops">
               <button type="button" class="ghost op" @click.stop="openTask(t)">查看</button>
-              <button type="button" class="ghost op danger-text" @click.stop="onDeleteTask(t)">删除</button>
+              <button type="button" class="ghost op danger-text" @click.stop="openDeleteTask(t)">删除</button>
             </td>
           </tr>
         </tbody>
@@ -298,6 +314,20 @@ function clearFilters() {
   />
 
   <ExportTasksModal :open="exportOpen" :topics="topics.topics" @close="exportOpen = false" />
+
+  <DeleteChoiceModal
+    :open="deleteOpen"
+    title="删除任务"
+    :message="deleteTarget ? `确认删除任务 ${deleteTarget.code}「${deleteTarget.title}」？其子任务与关联的文档、版本、成果记录将一并删除，操作不可恢复。` : ''"
+    keep-title="保留本地文件"
+    keep-hint="仅删除应用内任务与关联记录；本地工作目录与文件保留原处（推荐）"
+    remove-title="同时删除本地文件"
+    remove-hint="将任务自有主工作目录（含其中全部文件）移入系统回收站；不影响其他任务目录"
+    :busy="deleteBusy"
+    :error="deleteError"
+    @close="deleteOpen = false"
+    @confirm="confirmDeleteTask"
+  />
 </template>
 
 <style scoped>

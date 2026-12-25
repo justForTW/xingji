@@ -70,25 +70,20 @@ function onKeydown(e: KeyboardEvent) {
   height: 170px;
   padding: 13px 14px 12px;
   margin-bottom: 10px;
-  background: linear-gradient(180deg, #131f34, #0e1829);
-  border: 1px solid var(--border-soft);
-  border-left: 2px solid var(--border-strong);
-  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
   cursor: grab;
   overflow: hidden;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
-}
-.task.high {
-  border-left-color: var(--signal);
-}
-.task.urgent {
-  border-left-color: var(--danger);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
+    background-color var(--dur-base) ease;
 }
 .task:hover,
 .task:focus-visible {
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 1px rgba(45, 212, 191, 0.18), 0 12px 28px rgba(2, 5, 12, 0.45);
-  background: linear-gradient(180deg, #16263f, #101b2d);
+  box-shadow: var(--shadow-card-hover);
+  background: var(--surface);
 }
 .task:active {
   cursor: grabbing;
@@ -101,9 +96,8 @@ function onKeydown(e: KeyboardEvent) {
   gap: 6px;
 }
 .code {
-  color: var(--holo-bright);
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  font-size: 11px;
 }
 .cardtools {
   display: inline-flex;
@@ -118,10 +112,11 @@ function onKeydown(e: KeyboardEvent) {
   border-radius: 4px;
   font-size: 11px;
   line-height: 1.2;
+  box-shadow: none;
 }
 .carddel:hover {
-  color: var(--danger-bright);
-  background: var(--danger-tint);
+  color: var(--danger);
+  background: var(--danger-subtle);
   box-shadow: none;
 }
 .task h3 {

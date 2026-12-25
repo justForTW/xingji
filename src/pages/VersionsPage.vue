@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { AiChangeSummary, BizKind, Version, VersionDiff } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
+import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
@@ -359,6 +360,24 @@ function askAi() {
   }
   router.push({ name: 'chat', query })
 }
+
+/** S6：自动版本/文件变化 → 刷新文档列表与当前文档版本（事件 + 8s 轮询兜底；保留选中文档）。 */
+async function refreshVersionsAuto() {
+  const id = taskId.value
+  if (id == null) return
+  await filesStore.fetchDocuments(id)
+  const wanted = documentId.value
+  if (wanted == null || !filesStore.documents.some((d) => d.id === wanted)) {
+    documentId.value = filesStore.documents[0]?.id ?? null
+  } else {
+    await versionsStore.fetchVersions({ documentId: wanted })
+    await versionsStore.fetchSummaries(wanted)
+    ensureCompareDefaults()
+  }
+  await tasksStore.fetchTask(id).catch(() => undefined)
+}
+
+useFilesAutoRefresh(refreshVersionsAuto, { taskId: () => taskId.value })
 
 function gotoFiles() {
   router.push({ name: 'files' })

@@ -681,7 +681,10 @@ function roleLabel(m: ChatMessage): string {
 }
 .sessionrow.active .session {
   font-weight: 700;
-  color: var(--holo-bright);
+  color: #0550ae;
+}
+.sessionrow.active .sessacts .op {
+  color: #0550ae;
 }
 .sessacts {
   display: inline-flex;
@@ -715,9 +718,9 @@ function roleLabel(m: ChatMessage): string {
 }
 .livepill {
   font-size: 12px;
-  color: var(--holo);
+  color: #0550ae;
   background: var(--holo-tint-strong);
-  border-radius: 20px;
+  border-radius: 6px;
   padding: 4px 10px;
 }
 .messages {
@@ -737,11 +740,11 @@ function roleLabel(m: ChatMessage): string {
 }
 .message.user {
   margin-left: auto;
-  background: var(--holo-tint-strong);
-  border: 0;
+  background: var(--accent-subtle);
+  border: 1px solid #b6e3ff;
 }
 .message.failed {
-  border-color: rgba(244,80,106,.4);
+  border-color: #ffcecb;
 }
 .message h4 {
   margin: 0 0 8px;
@@ -779,7 +782,7 @@ function roleLabel(m: ChatMessage): string {
 }
 .toolchip.denied {
   background: var(--danger-tint);
-  border-color: rgba(244,80,106,.4);
+  border-color: #ffcecb;
   color: var(--danger-bright);
 }
 .cites {
@@ -803,6 +806,7 @@ function roleLabel(m: ChatMessage): string {
 }
 .ref:hover {
   background: var(--holo-tint-strong);
+  color: #0550ae;
 }
 .reftype {
   flex: none;
@@ -837,8 +841,8 @@ function roleLabel(m: ChatMessage): string {
 }
 .chip.active {
   background: var(--holo-tint-strong);
-  color: var(--holo-bright);
-  border-color: var(--border-strong);
+  color: #0550ae;
+  border-color: #54aeff;
 }
 .composer {
   border-top: 1px solid var(--border-soft);

@@ -156,7 +156,7 @@ function go(delta: number) {
 }
 .calcell.today {
   background: var(--holo-tint);
-  box-shadow: inset 0 0 0 1px rgba(45,212,191,.35);
+  box-shadow: inset 0 0 0 1px #54aeff;
 }
 .calday {
   display: flex;
@@ -173,7 +173,7 @@ function go(delta: number) {
 .calday small {
   font-weight: 500;
   font-size: 10px;
-  color: var(--holo);
+  color: #0550ae;
   background: var(--holo-tint-strong);
   border-radius: 4px;
   padding: 0 4px;
@@ -205,7 +205,7 @@ function go(delta: number) {
   opacity: 0.72;
 }
 .calchip.overdue {
-  border-color: rgba(244,80,106,.4);
+  border-color: #ffcecb;
   border-left-color: var(--danger);
   background: var(--danger-tint);
 }

@@ -187,7 +187,7 @@ watch(
 .topsearch:focus-within {
   background: var(--surface);
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 2px rgba(45,212,191,.18);
+  box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.16);
 }
 .sicon {
   color: var(--text-muted);
@@ -226,6 +226,7 @@ watch(
 }
 .sgo:hover {
   background: var(--holo-tint-strong);
+  color: #0550ae;
 }
 .sdrop {
   position: absolute;
@@ -235,10 +236,10 @@ watch(
   max-width: 92vw;
   max-height: 440px;
   overflow-y: auto;
-  background: linear-gradient(180deg, #111d31, #0c1526);
-  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  box-shadow: 0 18px 46px rgba(2, 5, 12, 0.62), 0 0 0 1px rgba(45, 212, 191, 0.08);
+  box-shadow: var(--shadow-dialog);
   padding: 6px;
   z-index: 60;
 }
@@ -318,8 +319,8 @@ watch(
   white-space: nowrap;
 }
 mark {
-  background: rgba(245,165,36,.32);
-  color: inherit;
+  background: #ffec99;
+  color: var(--text-head);
   padding: 0 1px;
   border-radius: 2px;
 }

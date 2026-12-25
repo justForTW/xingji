@@ -11,8 +11,9 @@ const props = withDefaults(
     basePath: string
     selectable?: boolean
     selectedIds?: number[]
+    draggingId?: number | null
   }>(),
-  { selectable: false, selectedIds: () => [] },
+  { selectable: false, selectedIds: () => [], draggingId: null },
 )
 const emit = defineEmits<{
   (e: 'open', file: PhysicalFile): void
@@ -20,6 +21,9 @@ const emit = defineEmits<{
   (e: 'preview', file: PhysicalFile): void
   (e: 'versions', file: PhysicalFile): void
   (e: 'ungroup', file: PhysicalFile): void
+  (e: 'delete', file: PhysicalFile): void
+  (e: 'drag-start', file: PhysicalFile): void
+  (e: 'drag-end'): void
   (e: 'toggle', fileId: number, checked: boolean): void
   (e: 'selectAll', checked: boolean): void
 }>()
@@ -46,6 +50,16 @@ function fullPath(f: PhysicalFile): string {
   const base = props.basePath.replace(/\/$/, '')
   return `${base}/${f.relativePath}`
 }
+
+// S6：文件行可拖到左侧目录树（01~04）移动归类
+function onDragStart(f: PhysicalFile, e: DragEvent) {
+  if (f.state !== 'active') return
+  if (e.dataTransfer) {
+    e.dataTransfer.setData('text/plain', `file:${f.id}`)
+    e.dataTransfer.effectAllowed = 'move'
+  }
+  emit('drag-start', f)
+}
 </script>
 
 <template>
@@ -59,10 +73,10 @@ function fullPath(f: PhysicalFile): string {
       <colgroup>
         <col v-if="selectable" style="width: 42px" />
         <col />
-        <col style="width: 106px" />
-        <col style="width: 80px" />
-        <col style="width: 78px" />
-        <col style="width: 238px" />
+        <col style="width: 96px" />
+        <col style="width: 72px" />
+        <col style="width: 66px" />
+        <col style="width: 268px" />
       </colgroup>
       <thead>
         <tr>
@@ -85,7 +99,15 @@ function fullPath(f: PhysicalFile): string {
         <tr v-if="virtualEnabled && padTop > 0" class="vspacer" :style="{ height: padTop + 'px' }">
           <td :colspan="colCount"></td>
         </tr>
-        <tr v-for="f in visible" :key="f.id" :class="{ missing: f.state === 'missing' }">
+        <tr
+          v-for="f in visible"
+          :key="f.id"
+          :class="{ missing: f.state === 'missing', dragging: draggingId === f.id }"
+          :draggable="f.state === 'active'"
+          :title="f.state === 'active' ? '可拖到左侧文件夹移动归类' : undefined"
+          @dragstart="onDragStart(f, $event)"
+          @dragend="emit('drag-end')"
+        >
           <td v-if="selectable" class="checkcol">
             <input
               type="checkbox"
@@ -112,8 +134,11 @@ function fullPath(f: PhysicalFile): string {
             <button v-if="f.documentId != null || f.currentVersionLabel" class="ghost op" @click="emit('versions', f)">
               版本
             </button>
-            <button v-if="f.documentId != null" class="ghost op danger-text" @click="emit('ungroup', f)">
+            <button v-if="f.documentId != null" class="ghost op" @click="emit('ungroup', f)">
               移出
+            </button>
+            <button v-if="f.state === 'active'" class="ghost op danger-text" @click="emit('delete', f)">
+              删除
             </button>
           </td>
         </tr>
@@ -125,7 +150,7 @@ function fullPath(f: PhysicalFile): string {
     <EmptyState
       v-if="files.length === 0"
       title="当前目录暂无文件"
-      hint="可点击「关联文件夹」绑定目录后刷新扫描"
+      hint="可点击「新建文件」直接创建，或「关联文件夹」绑定目录后刷新扫描"
     />
   </div>
 </template>
@@ -137,10 +162,10 @@ function fullPath(f: PhysicalFile): string {
   width: 32px;
   height: 34px;
   flex: none;
-  background: var(--info-tint);
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: var(--accent-subtle);
+  border: 1px solid #b6e3ff;
   border-radius: 5px;
-  color: #9bd9ff;
+  color: #0550ae;
   font-family: var(--font-data);
   font-size: 9.5px;
   font-weight: 800;
@@ -148,24 +173,24 @@ function fullPath(f: PhysicalFile): string {
   margin-right: 8px;
 }
 .fileicon.pdf {
-  background: var(--danger-tint);
-  border-color: rgba(244, 80, 106, 0.32);
-  color: var(--danger-bright);
+  background: var(--danger-subtle);
+  border-color: #ffcecb;
+  color: var(--danger-emphasis);
 }
 .fileicon.xls {
-  background: var(--holo-tint);
-  border-color: rgba(45, 212, 191, 0.3);
-  color: var(--holo-bright);
+  background: var(--success-subtle);
+  border-color: #aceebb;
+  color: var(--success-emphasis);
 }
 .fileicon.ppt {
-  background: var(--signal-tint);
-  border-color: rgba(245, 165, 36, 0.32);
-  color: var(--signal-bright);
+  background: var(--warning-subtle);
+  border-color: #f0d58c;
+  color: var(--warning-emphasis);
 }
 .fileicon.doc {
-  background: var(--info-tint);
-  border-color: rgba(56, 189, 248, 0.3);
-  color: #9bd9ff;
+  background: var(--accent-subtle);
+  border-color: #b6e3ff;
+  color: #0550ae;
 }
 .tablewrap.vtable {
   --vrow-h: 52px;
@@ -180,7 +205,7 @@ function fullPath(f: PhysicalFile): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text);
+  color: var(--text-head);
   font-weight: 500;
   min-width: 0;
 }
@@ -201,15 +226,21 @@ function fullPath(f: PhysicalFile): string {
 .op {
   padding: 4px 7px;
   font-size: 12px;
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 .op.danger-text {
-  color: var(--danger-bright);
+  color: var(--danger);
+}
+tr.dragging td {
+  background: var(--accent-subtle) !important;
+}
+tr.dragging {
+  opacity: 0.72;
 }
 tr.missing .fname {
   color: var(--text-faint);
   text-decoration: line-through;
-  text-decoration-color: rgba(140, 154, 176, 0.5);
+  text-decoration-color: #8c959f;
 }
 tr.missing .fileicon {
   opacity: 0.45;

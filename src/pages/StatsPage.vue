@@ -285,16 +285,17 @@ const exportPreset = computed(() => ({
   margin-bottom: 14px;
 }
 .kpi {
-  background: linear-gradient(180deg, rgba(18, 30, 50, 0.94), rgba(12, 20, 35, 0.96));
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
   padding: 14px 16px;
   display: grid;
   gap: 4px;
 }
 .kpi.accent {
-  background: var(--holo-tint);
-  border-color: var(--border-strong);
+  background: var(--accent-subtle);
+  border-color: #54aeff;
 }
 .kpi small {
   font-size: 11.5px;

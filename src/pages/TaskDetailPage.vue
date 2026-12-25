@@ -11,6 +11,7 @@ import { useVersionsStore } from '@/stores/versions'
 import { useActivitiesStore } from '@/stores/activities'
 import { useArchiveStore } from '@/stores/archive'
 import { STATUS_DOT } from '@/lib/meta'
+import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import ProgressBar from '@/components/ProgressBar.vue'
@@ -21,6 +22,8 @@ import FileTable from '@/components/FileTable.vue'
 import VersionTable from '@/components/VersionTable.vue'
 import ActivityTimeline from '@/components/ActivityTimeline.vue'
 import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
+import DeleteChoiceModal from '@/components/DeleteChoiceModal.vue'
+import NewFileModal from '@/components/NewFileModal.vue'
 
 type Tab = '任务详情' | '工作文件' | '文档版本' | '办理记录'
 const TABS: Tab[] = ['任务详情', '工作文件', '文档版本', '办理记录']
@@ -80,6 +83,11 @@ const archiveForm = reactive({ noResultReason: '', error: '' })
 
 // S4b：AI 变更详情弹窗
 const summaryModal = reactive({ open: false, summary: null as AiChangeSummary | null, busy: false })
+
+// S6：删除任务（两选项）
+const deleteOpen = ref(false)
+const deleteBusy = ref(false)
+const deleteError = ref('')
 
 const taskId = computed(() => Number(route.params.id))
 
@@ -146,6 +154,23 @@ async function loadS3() {
   archive.resetValidation()
   await Promise.all([activities.fetchList(id), archive.fetchResults({ taskId: id })])
 }
+
+/** S6：自动版本/文件变化 → 刷新工作文件、文档与版本（事件 + 8s 轮询兜底；保留当前选中文档）。 */
+async function refreshFilesAuto() {
+  const id = taskId.value
+  await files.fetchFiles(id, fileFolder.value === '全部' ? undefined : fileFolder.value, undefined, true)
+  await files.fetchDocuments(id)
+  const wanted = docId.value
+  if (wanted == null || !files.documents.some((d) => d.id === wanted)) {
+    docId.value = files.documents.length > 0 ? files.documents[0].id : null
+  } else {
+    await versions.fetchVersions({ documentId: wanted })
+    await versions.fetchSummaries(wanted)
+  }
+  await tasks.fetchTask(id).catch(() => undefined)
+}
+
+useFilesAutoRefresh(refreshFilesAuto, { taskId: () => taskId.value })
 
 watch(fileFolder, () => {
   void files.fetchFiles(taskId.value, fileFolder.value === '全部' ? undefined : fileFolder.value, undefined, true)
@@ -439,23 +464,114 @@ async function openSummaryById(id: number) {
   }
 }
 
-/** S5：删除当前任务（二次确认 → delete_task → 返回任务工作台）。 */
-async function onDeleteTask() {
-  const t = detail.value?.task
-  if (!t) return
-  const yes = await confirm({
-    title: '删除任务',
-    message: `确认删除任务 ${t.code}「${t.title}」？其子任务与关联的文档、版本、成果记录将一并删除（本地磁盘文件保留不删），操作不可恢复。`,
-    confirmText: '确认删除',
-    danger: true,
-  })
-  if (!yes) return
+// S6：工作文件新建 / 拖动归类 / 单文件删除
+const newFileOpen = ref(false)
+const draggingFile = ref<PhysicalFile | null>(null)
+const fileDeleteOpen = ref(false)
+const fileDeleteTarget = ref<PhysicalFile | null>(null)
+const fileDeleteBusy = ref(false)
+const fileDeleteError = ref('')
+
+function openNewFile() {
+  if (!detail.value?.workspace) {
+    toast('请先关联本地工作文件夹', 'info')
+    return
+  }
+  newFileOpen.value = true
+}
+
+async function onWorkFileCreated(file: PhysicalFile) {
+  newFileOpen.value = false
+  const id = taskId.value
+  fileFolder.value = '全部'
+  await Promise.all([
+    files.fetchFiles(id, undefined, undefined, true),
+    files.fetchDocuments(id),
+    tasks.fetchTask(id).catch(() => undefined),
+  ])
+  if (file.documentId != null) docId.value = file.documentId
+  toast(`已新建文件「${file.name}」，已生成初始版本`, 'success')
+}
+
+function onWorkDragStart(f: PhysicalFile) {
+  draggingFile.value = f
+}
+function onWorkDragEnd() {
+  draggingFile.value = null
+}
+
+async function onWorkDropFile(targetFolder: string) {
+  const f = draggingFile.value
+  draggingFile.value = null
+  const id = taskId.value
+  if (!f) return
+  if (f.folder === targetFolder) {
+    toast(`文件已在「${targetFolder}」中`, 'info')
+    return
+  }
   try {
-    await tasks.deleteTask(t.id)
-    toast('任务已删除', 'success')
-    router.push({ name: 'board' })
+    const moved = await client.move_file(f.id, targetFolder)
+    toast(`已移动到「${moved.folder}」${moved.documentId != null ? '（保留文档归组）' : ''}`, 'success')
+    await refreshFilesAuto()
   } catch (e) {
     toast(errorMessage(e), 'error')
+  }
+}
+
+function openDeleteWorkFile(f: PhysicalFile) {
+  fileDeleteTarget.value = f
+  fileDeleteError.value = ''
+  fileDeleteOpen.value = true
+}
+
+async function confirmDeleteWorkFile(deleteLocal: boolean) {
+  const f = fileDeleteTarget.value
+  const id = taskId.value
+  if (!f || fileDeleteBusy.value) return
+  fileDeleteBusy.value = true
+  fileDeleteError.value = ''
+  try {
+    const res = await client.delete_file(f.id, deleteLocal)
+    fileDeleteOpen.value = false
+    fileDeleteTarget.value = null
+    toast(
+      deleteLocal
+        ? `文件已删除${res.fileDeleted ? '，本地文件已移入回收站' : ''}`
+        : '文件记录已删除，本地文件已保留',
+      'success',
+    )
+    await refreshFilesAuto()
+  } catch (e) {
+    fileDeleteError.value = errorMessage(e)
+  } finally {
+    fileDeleteBusy.value = false
+  }
+}
+
+/** S6：打开删除任务弹窗（保留本地文件 / 同时删除本地文件）。 */
+function openDeleteTask() {
+  deleteError.value = ''
+  deleteOpen.value = true
+}
+
+async function confirmDeleteTask(deleteFiles: boolean) {
+  const t = detail.value?.task
+  if (!t || deleteBusy.value) return
+  deleteBusy.value = true
+  deleteError.value = ''
+  try {
+    const res = await tasks.deleteTask(t.id, deleteFiles)
+    deleteOpen.value = false
+    if (deleteFiles) {
+      toast(res.filesDeleted ? '任务已删除，任务自有本地文件已移入回收站' : '任务已删除（该任务无自有工作目录，未删除本地文件）', 'success')
+    } else {
+      toast('任务已删除，本地文件已保留', 'success')
+    }
+    router.push({ name: 'board' })
+  } catch (e) {
+    deleteError.value = errorMessage(e)
+  } finally {
+    deleteBusy.value = false
   }
 }
 
@@ -516,7 +632,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
       <div class="heading-actions">
         <button type="button" @click="askAi">AI 对话</button>
         <button type="button" @click="router.push('/board')">返回任务</button>
-        <button type="button" class="danger" @click="onDeleteTask">删除任务</button>
+        <button type="button" class="danger" @click="openDeleteTask">删除任务</button>
       </div>
     </div>
 
@@ -662,17 +778,30 @@ async function onCancelSummary(summary: AiChangeSummary) {
       <!-- 工作文件 -->
       <div v-else-if="activeTab === '工作文件'" class="filetab">
         <div v-if="detail.workspace" class="subgrid">
-          <FolderTree :folders="FILE_FOLDERS" :active="fileFolder" @select="fileFolder = $event" />
+          <FolderTree
+            :folders="FILE_FOLDERS"
+            :active="fileFolder"
+            :dragging="!!draggingFile"
+            @select="fileFolder = $event"
+            @drop-file="onWorkDropFile"
+          />
           <div class="minw">
             <div class="toolbar">
               <span class="pathblock"><b>{{ fileFolder === '全部' ? '全部文件' : fileFolder }}</b></span>
+              <span v-if="draggingFile" class="dragtip">拖动「{{ draggingFile.name }}」到左侧 01~04 文件夹</span>
+              <div class="spacer"></div>
+              <button type="button" class="primary small" @click="openNewFile">＋ 新建文件</button>
             </div>
             <FileTable
               :files="files.files"
               :base-path="detail.workspace.rootPath"
+              :dragging-id="draggingFile?.id ?? null"
               @open="openWorkFile"
               @locate="locateWorkFile"
               @versions="onVersionRestore"
+              @delete="openDeleteWorkFile"
+              @drag-start="onWorkDragStart"
+              @drag-end="onWorkDragEnd"
             />
           </div>
         </div>
@@ -819,9 +948,58 @@ async function onCancelSummary(summary: AiChangeSummary) {
     @close="summaryModal.open = false"
     @retry="onRetrySummaryById"
   />
+
+  <DeleteChoiceModal
+    :open="deleteOpen"
+    title="删除任务"
+    :message="detail ? `确认删除任务 ${detail.task.code}「${detail.task.title}」？其子任务与关联的文档、版本、成果记录将一并删除，操作不可恢复。` : ''"
+    keep-title="保留本地文件"
+    keep-hint="仅删除应用内任务与关联记录；本地工作目录与文件保留原处（推荐）"
+    remove-title="同时删除本地文件"
+    remove-hint="将任务自有主工作目录（含其中全部文件）移入系统回收站；不影响其他任务目录"
+    :busy="deleteBusy"
+    :error="deleteError"
+    @close="deleteOpen = false"
+    @confirm="confirmDeleteTask"
+  />
+
+  <NewFileModal
+    :open="newFileOpen"
+    :task-id="taskId"
+    :base-path="detail?.workspace?.rootPath ?? ''"
+    :default-folder="fileFolder !== '全部' ? fileFolder : '01-任务要求'"
+    @close="newFileOpen = false"
+    @created="onWorkFileCreated"
+  />
+
+  <DeleteChoiceModal
+    :open="fileDeleteOpen"
+    title="删除文件"
+    :message="fileDeleteTarget ? `确认删除文件「${fileDeleteTarget.name}」？${fileDeleteTarget.documentId != null ? '该文件已归组到逻辑文档：删除后将同时移除它的版本记录；若文档无其他文件，文档记录也会一并移除。' : '该文件尚未归组，仅移除文件记录。'}操作不可恢复。` : ''"
+    keep-title="保留本地文件"
+    keep-hint="仅删除应用内文件记录与版本；本地磁盘文件保留原处（推荐）"
+    remove-title="同时删除本地文件"
+    remove-hint="将本地磁盘文件移入系统回收站（不可恢复）；不影响其他文件"
+    :busy="fileDeleteBusy"
+    :error="fileDeleteError"
+    @close="fileDeleteOpen = false"
+    @confirm="confirmDeleteWorkFile"
+  />
 </template>
 
 <style scoped>
+.dragtip {
+  font-size: 12px;
+  color: #0550ae;
+  background: var(--accent-subtle);
+  border: 1px dashed #54aeff;
+  border-radius: 6px;
+  padding: 3px 9px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .detailgrid {
   display: grid;
   grid-template-columns: 1.45fr 1fr;

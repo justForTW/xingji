@@ -85,22 +85,13 @@ function onDrop(status: TaskStatus, e: DragEvent) {
 }
 .lane {
   position: relative;
-  background: linear-gradient(180deg, rgba(23, 38, 62, 0.72), rgba(14, 24, 41, 0.86));
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
   min-height: 400px;
   padding: 10px;
   display: flex;
   flex-direction: column;
-}
-.lane::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 12px;
-  right: 12px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(45, 212, 191, 0.28), transparent);
 }
 .lanehead {
   display: flex;
@@ -116,13 +107,12 @@ function onDrop(status: TaskStatus, e: DragEvent) {
   color: var(--text-head);
 }
 .count {
-  color: var(--holo-bright);
-  background: var(--holo-tint);
-  border: 1px solid rgba(45, 212, 191, 0.22);
-  border-radius: var(--radius-chip);
-  padding: 1px 7px;
-  font-family: var(--font-data);
-  font-size: 11px;
+  color: #57606a;
+  background: #eaeef2;
+  border-radius: 10px;
+  padding: 1px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
   margin-left: auto;
 }
 .lanebody {
@@ -133,11 +123,14 @@ function onDrop(status: TaskStatus, e: DragEvent) {
   width: 100%;
   text-align: left;
   border-style: dashed;
-  border-color: var(--border-faint);
+  border-color: var(--border);
   margin-top: auto;
+  background: transparent;
+  box-shadow: none;
 }
 .add:hover {
-  color: var(--holo-bright);
+  color: var(--text-head);
+  background: var(--surface);
   border-color: var(--border-strong);
 }
 @media (max-width: 1000px) {

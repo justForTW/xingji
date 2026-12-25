@@ -165,7 +165,7 @@ const rows = computed(() =>
 .version-stamp {
   color: var(--holo-bright);
   background: var(--holo-tint);
-  border: 1px solid rgba(45, 212, 191, 0.24);
+  border: 1px solid #b6e3ff;
   border-radius: var(--radius-chip);
   padding: 2px 7px;
   margin-left: 6px;
@@ -197,7 +197,7 @@ const rows = computed(() =>
 .op {
   padding: 4px 7px;
   font-size: 12px;
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 .ai-cell {
   overflow: hidden;

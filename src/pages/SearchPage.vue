@@ -279,8 +279,8 @@ onMounted(async () => {
 }
 .chip.active {
   background: var(--holo-tint-strong);
-  color: var(--holo-bright);
-  border-color: var(--border-strong);
+  color: #0550ae;
+  border-color: #54aeff;
 }
 .chip small {
   font-size: 10px;
@@ -403,8 +403,8 @@ onMounted(async () => {
   padding-top: 1px;
 }
 mark {
-  background: rgba(245,165,36,.32);
-  color: inherit;
+  background: #ffec99;
+  color: var(--text-head);
   padding: 0 1px;
   border-radius: 2px;
 }

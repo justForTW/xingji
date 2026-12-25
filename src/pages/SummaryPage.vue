@@ -649,8 +649,8 @@ async function saveEdit() {
 }
 .chip.active {
   background: var(--holo-tint-strong);
-  color: var(--holo-bright);
-  border-color: var(--border-strong);
+  color: #0550ae;
+  border-color: #54aeff;
 }
 .jobbar {
   display: flex;
@@ -793,6 +793,7 @@ async function saveEdit() {
 }
 .srcchip:hover {
   background: var(--holo-tint-strong);
+  color: #0550ae;
 }
 .srcchip.static {
   cursor: default;

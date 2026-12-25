@@ -24,6 +24,7 @@ import type {
   Document,
   ErrorCode,
   ExportFormat,
+  FilesChangedEvent,
   FolderStrategy,
   Grant,
   GrantMode,
@@ -974,6 +975,8 @@ export function resetMockDb(): void {
   periodSummaryJob.clear()
   clearAllChatTurns()
   chatListeners.clear()
+  filesChangedListeners.clear()
+  mockFileContents.clear()
   db = seedDb()
   credentialStore.clear()
   save()
@@ -1212,6 +1215,19 @@ const periodJobSummary = new Map<string, number>()
 const periodSummaryJob = new Map<number, string>()
 const chatListeners = new Set<(e: ChatEvent) => void>()
 const chatActiveTurns = new Map<number, ChatActiveTurn>()
+const filesChangedListeners = new Set<(e: FilesChangedEvent) => void>()
+// 新建文本类文件的内容（用于文本预览与全文检索；真实后端写磁盘）
+const mockFileContents = new Map<number, string>()
+
+export function mockSubscribeFilesChanged(listener: (e: FilesChangedEvent) => void): () => void {
+  filesChangedListeners.add(listener)
+  return () => {
+    filesChangedListeners.delete(listener)
+  }
+}
+function emitFilesChanged(workspaceId: number | null, taskId: number | null, lastScanAt: string | null): void {
+  filesChangedListeners.forEach((l) => l({ workspaceId, taskId, lastScanAt }))
+}
 
 export function mockSubscribeChatEvent(listener: (e: ChatEvent) => void): () => void {
   chatListeners.add(listener)
@@ -1744,6 +1760,80 @@ function taskTreeIds(rootId: number): number[] {
   return ids
 }
 
+// —— S6：文件移动/删除/自动版本辅助 ——
+const TARGET_FOLDERS = ['01-任务要求', '02-参考资料', '03-过程材料', '04-正式成果'] as const
+
+/**
+ * 模拟文件被外部修改（watcher 补扫 + 自动版本；对应后端 task-24 自动版本修复）：
+ * - 未归组文件：自动创建单文件逻辑文档（不合并多文件）并记录快照；
+ * - 已归组文件：在其文档下追加快照版本并设为当前；
+ * - 更新文件 mtime/hash 与工作目录 lastScanAt，默认发出 files://changed（emit=false 仅改数据，供轮询测试）。
+ */
+export function mockSimulateFileChange(
+  fileId: number,
+  options: { emit?: boolean } = {},
+): { documentId: number; versionId: number; lastScanAt: string } | null {
+  const f = fileById(fileId)
+  if (!f) return null
+  const ws = db.workspaces.find((w) => w.id === f.workspaceId)
+  const taskId = ws?.taskId ?? null
+  const now = nowStamp()
+  let doc = f.documentId != null ? db.documents.find((d) => d.id === f.documentId) : undefined
+  if (!doc) {
+    doc = {
+      id: db.nextDocumentId++,
+      taskId,
+      title: f.name,
+      currentVersionId: null,
+      fileCount: 1,
+      versionCount: 0,
+      createdAt: now,
+    }
+    db.documents.push(doc)
+    f.documentId = doc.id
+  }
+  const priorCurrentId = doc.currentVersionId
+  for (const v of db.versions) {
+    if (v.documentId === doc.id) v.isCurrent = false
+  }
+  const versionId = db.nextVersionId++
+  const version: Version = {
+    id: versionId,
+    documentId: doc.id,
+    fileId: f.id,
+    blobHash: `sha256-auto-${f.id}-${versionId}`,
+    label: null,
+    kind: 'snapshot',
+    note: null,
+    trigger: 'scan',
+    createdAt: now,
+    protected: false,
+    restoredFrom: null,
+    size: f.size + 128,
+    sourcePath: f.relativePath,
+    isCurrent: true,
+    bizKind: null,
+  }
+  db.versions.push(version)
+  doc.currentVersionId = version.id
+  doc.versionCount = db.versions.filter((v) => v.documentId === doc.id).length
+  doc.fileCount = db.physicalFiles.filter((x) => x.documentId === doc.id).length
+  f.mtime = now
+  f.hash = version.blobHash
+  f.size = version.size
+  f.currentVersionLabel = null
+  if (ws) ws.scannedAt = now
+  // 与后端一致：快照成功且存在前一有效版本 → 自动入队 AI 变更总结（best-effort）
+  if (priorCurrentId != null) {
+    save()
+    autoEnqueueSummary(doc.id, priorCurrentId, versionId)
+  } else {
+    save()
+  }
+  if (options.emit !== false) emitFilesChanged(ws?.id ?? null, taskId, now)
+  return { documentId: doc.id, versionId, lastScanAt: now }
+}
+
 // —— S3 归档校验与活动辅助 ——
 const ACTIVITY_KIND_ACTION: Record<ActivityKind, string> = {
   work: '办理记录',
@@ -1898,6 +1988,8 @@ function versionExt(v: Version): string {
 }
 
 function fileTextContent(f: PhysicalFile): string {
+  const custom = mockFileContents.get(f.id)
+  if (custom != null) return custom
   if (TEXT_EXTS.includes(f.ext)) {
     if (f.id === 9) return TXT_FILE_CONTENT
     return `文件：${f.name}\n路径：${f.relativePath}\n（浏览器演示：未读取真实文件内容，仅展示模拟文本。）`
@@ -3754,13 +3846,17 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
     // ===== S5：P1 增强 =====
     case 'delete_task': {
       const id = Number(args.id)
+      const deleteFiles = args.deleteFiles === true
       const task = db.tasks.find((t) => t.id === id)
       if (!task) return err('NOT_FOUND', '任务不存在')
       const ids = taskTreeIds(id)
       const idSet = new Set(ids)
       const wsIds = new Set(db.workspaces.filter((w) => idSet.has(w.taskId)).map((w) => w.id))
       const docIds = new Set(db.documents.filter((d) => d.taskId != null && idSet.has(d.taskId)).map((d) => d.id))
-      // 清理任务及其子任务的数据库记录与绑定；本地磁盘上的真实文件不删除（mock 不触达文件系统）
+      // 统计将清理的版本（孤儿快照 blob 语义）；deleteFiles=true 时删除任务自有主工作目录（真实磁盘，优先回收站）
+      const removedVersionIds = new Set(db.versions.filter((v) => docIds.has(v.documentId)).map((v) => v.id))
+      const primaryRoots = db.workspaces.filter((w) => idSet.has(w.taskId) && w.mode === 'primary').map((w) => w.rootPath)
+      // 清理任务及其子任务的数据库记录与绑定（磁盘文件仅在 deleteFiles=true 时随主工作目录移除；mock 不触达文件系统）
       db.tasks = db.tasks.filter((t) => !idSet.has(t.id))
       db.workspaces = db.workspaces.filter((w) => !idSet.has(w.taskId))
       db.physicalFiles = db.physicalFiles.filter((f) => !wsIds.has(f.workspaceId))
@@ -3771,7 +3867,163 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       db.archives = db.archives.filter((a) => !idSet.has(a.taskId))
       db.activities = db.activities.filter((a) => !idSet.has(a.taskId))
       save()
-      return ok({ deleted: true })
+      return ok({ deleted: true, freedBlobs: removedVersionIds.size, filesDeleted: deleteFiles && primaryRoots.length > 0 })
+    }
+
+    case 'create_file': {
+      const taskId = Number(args.taskId)
+      const task = db.tasks.find((t) => t.id === taskId && t.parentId == null)
+      if (!task) return err('NOT_FOUND', '任务不存在')
+      const ws = workspaceOfTask(taskId)
+      if (!ws) return err('NOT_FOUND', '任务未绑定工作目录')
+      const rawFolder = args.folder != null ? String(args.folder).trim() : ''
+      const folder = rawFolder === '根目录' || rawFolder === '/' ? '' : rawFolder
+      if (folder !== '' && !(TARGET_FOLDERS as readonly string[]).includes(folder)) {
+        return err('INVALID_ARG', `目标文件夹不合法：${rawFolder}`)
+      }
+      let name = String(args.name ?? '').trim()
+      if (!name) return err('INVALID_ARG', '文件名非法或为空')
+      if (/[/\\]/.test(name) || name.includes('..')) {
+        return err('INVALID_ARG', '文件名不得含路径分隔符或穿越（..）')
+      }
+      name = sanitizeName(name)
+      if (!name) return err('INVALID_ARG', '文件名非法或为空')
+      const ext = name.includes('.') ? (name.split('.').pop() ?? '').toLowerCase() : ''
+      const relativePath = folder ? `${folder}/${name}` : name
+      if (db.physicalFiles.some((f) => f.workspaceId === ws.id && f.relativePath === relativePath)) {
+        return err('CONFLICT', `同名文件已存在：${relativePath}`)
+      }
+      const content = args.content != null ? String(args.content) : ''
+      const now = nowStamp()
+      const fileId = db.nextFileId++
+      const size = content ? new TextEncoder().encode(content).length : 1024
+      const file: PhysicalFile = {
+        id: fileId,
+        documentId: null,
+        workspaceId: ws.id,
+        relativePath,
+        folder,
+        name,
+        ext,
+        size,
+        mtime: now,
+        hash: `sha256-new-${fileId}`,
+        state: 'active',
+        currentVersionLabel: null,
+        createdAt: now,
+      }
+      // 建后复用扫描自动版本逻辑：单文件逻辑文档 + 初始快照（与后端 create_file 一致）
+      const doc: Document = {
+        id: db.nextDocumentId++,
+        taskId,
+        title: name,
+        currentVersionId: null,
+        fileCount: 1,
+        versionCount: 1,
+        createdAt: now,
+      }
+      const version: Version = {
+        id: db.nextVersionId++,
+        documentId: doc.id,
+        fileId,
+        blobHash: `sha256-new-${fileId}-v1`,
+        label: null,
+        kind: 'snapshot',
+        note: null,
+        trigger: 'scan',
+        createdAt: now,
+        protected: false,
+        restoredFrom: null,
+        size,
+        sourcePath: relativePath,
+        isCurrent: true,
+        bizKind: null,
+      }
+      doc.currentVersionId = version.id
+      file.documentId = doc.id
+      db.documents.push(doc)
+      db.versions.push(version)
+      db.physicalFiles.push(file)
+      if (content) mockFileContents.set(fileId, content)
+      if (ws) ws.scannedAt = now
+      save()
+      return ok(file)
+    }
+
+    case 'move_file': {
+      const f = fileById(Number(args.fileId))
+      if (!f) return err('NOT_FOUND', '文件不存在')
+      if (f.state === 'missing') return err('VALIDATION', '文件缺失，无法移动')
+      const targetFolder = String(args.targetFolder ?? '').trim()
+      if (!(TARGET_FOLDERS as readonly string[]).includes(targetFolder)) {
+        return err('INVALID_ARG', `目标文件夹不合法：${targetFolder}（仅支持 01-任务要求 / 02-参考资料 / 03-过程材料 / 04-正式成果）`)
+      }
+      const ws = db.workspaces.find((w) => w.id === f.workspaceId)
+      if (!ws) return err('NOT_FOUND', '工作目录不存在')
+      if (f.folder === targetFolder) return ok(f)
+      const oldRel = f.relativePath
+      let newRel = `${targetFolder}/${f.name}`
+      // 与后端一致：目标目录存在同名文件时自动追加 -2/-3… 序号，不报 CONFLICT
+      if (db.physicalFiles.some((x) => x.workspaceId === f.workspaceId && x.id !== f.id && x.relativePath === newRel)) {
+        const dot = f.name.lastIndexOf('.')
+        const stem = dot > 0 ? f.name.slice(0, dot) : f.name
+        const ext = dot > 0 ? f.name.slice(dot) : ''
+        let k = 2
+        while (db.physicalFiles.some((x) => x.workspaceId === f.workspaceId && x.id !== f.id && x.relativePath === `${targetFolder}/${stem}-${k}${ext}`)) {
+          k += 1
+        }
+        newRel = `${targetFolder}/${stem}-${k}${ext}`
+      }
+      // 在工作目录内移动：更新 relativePath/folder，保留 document_id（归组关系不变）；同步该文件版本来源路径
+      f.folder = targetFolder
+      f.relativePath = newRel
+      for (const v of db.versions) {
+        const belongs = v.fileId === f.id || (f.documentId != null && v.documentId === f.documentId && v.sourcePath === oldRel)
+        if (belongs && (v.sourcePath === oldRel || v.fileId === f.id)) v.sourcePath = newRel
+      }
+      save()
+      return ok(f)
+    }
+
+    case 'delete_file': {
+      const f = fileById(Number(args.fileId))
+      if (!f) return err('NOT_FOUND', '文件不存在')
+      const deleteLocal = args.deleteLocal === true
+      const docId = f.documentId
+      const removedVersionIds = new Set<number>()
+      if (docId != null) {
+        const doc = db.documents.find((d) => d.id === docId)
+        if (doc) {
+          const siblingFiles = db.physicalFiles.filter((x) => x.documentId === docId && x.id !== f.id)
+          if (siblingFiles.length === 0) {
+            // 文档只剩此文件：移除该文件记录 + 该文档及其版本/摘要/相关成果（对应后端「文档变空则移除」）
+            for (const v of db.versions) if (v.documentId === docId) removedVersionIds.add(v.id)
+            db.versions = db.versions.filter((v) => v.documentId !== docId)
+            db.summaries = db.summaries.filter((s) => s.documentId !== docId)
+            db.documents = db.documents.filter((d) => d.id !== docId)
+          } else {
+            // 文档还有其他文件：仅移除该文件关联的版本
+            for (const v of db.versions) {
+              if (v.fileId === f.id || (v.documentId === docId && v.sourcePath === f.relativePath)) {
+                removedVersionIds.add(v.id)
+              }
+            }
+            db.versions = db.versions.filter((v) => !removedVersionIds.has(v.id))
+            db.summaries = db.summaries.filter(
+              (s) => !removedVersionIds.has(s.toVersionId) && !removedVersionIds.has(s.fromVersionId),
+            )
+            const remaining = db.versions.filter((v) => v.documentId === docId)
+            const current = remaining.find((v) => v.isCurrent) ?? remaining[remaining.length - 1] ?? null
+            doc.currentVersionId = current?.id ?? null
+            doc.fileCount = siblingFiles.length
+            doc.versionCount = remaining.length
+          }
+          db.results = db.results.filter((r) => !removedVersionIds.has(r.versionId))
+        }
+      }
+      db.physicalFiles = db.physicalFiles.filter((x) => x.id !== f.id)
+      save()
+      return ok({ deleted: true, freedBlobs: removedVersionIds.size, fileDeleted: deleteLocal })
     }
 
     case 'search': {

@@ -177,16 +177,16 @@ function prefix(t: DiffBlock['type']): string {
   padding: 2px 7px;
 }
 .count.add {
-  background: var(--holo-tint-strong);
-  color: var(--holo);
+  background: var(--success-subtle);
+  color: var(--success-emphasis);
 }
 .count.del {
-  background: var(--danger-tint);
-  color: var(--danger-bright);
+  background: var(--danger-subtle);
+  color: var(--danger-emphasis);
 }
 .count.mod {
-  background: var(--signal-tint);
-  color: var(--signal-bright);
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
 }
 .legend {
   display: flex;
@@ -211,39 +211,36 @@ function prefix(t: DiffBlock['type']): string {
   border: 1px solid var(--border-soft);
 }
 .swatch.added {
-  background: var(--holo-tint-strong);
-  border-color: rgba(74,222,128,.4);
+  background: var(--success-subtle);
+  border-color: #aceebb;
 }
 .swatch.deleted {
-  background: var(--danger-tint);
-  border-color: rgba(244,80,106,.4);
+  background: var(--danger-subtle);
+  border-color: #ffcecb;
 }
 .swatch.modified {
-  background: var(--signal-tint);
-  border-color: rgba(245,165,36,.4);
+  background: var(--warning-subtle);
+  border-color: #f0d58c;
 }
 .blocks {
   display: grid;
   gap: 7px;
 }
 .dblock {
-  border: 1px solid var(--border-soft);
-  border-left: 3px solid var(--border-soft);
-  border-radius: 8px;
-  padding: 7px 10px;
-  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--surface);
 }
 .dblock.added {
-  border-left-color: #4ade80;
-  background: var(--holo-tint);
+  border-left-color: var(--success);
 }
 .dblock.deleted {
   border-left-color: var(--danger);
-  background: var(--danger-tint);
 }
 .dblock.modified {
-  border-left-color: var(--signal);
-  background: var(--signal-tint);
+  border-left-color: var(--warning);
 }
 .bhead {
   display: flex;
@@ -252,24 +249,24 @@ function prefix(t: DiffBlock['type']): string {
   margin-bottom: 3px;
 }
 .btype {
-  font-size: 10px;
-  font-weight: 700;
-  border-radius: 4px;
-  padding: 1px 5px;
-  background: var(--surface-3);
-  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: #eaeef2;
+  color: #57606a;
 }
 .dblock.added .btype {
-  background: var(--holo-tint-strong);
-  color: #4ade80;
+  background: var(--success-subtle);
+  color: var(--success-emphasis);
 }
 .dblock.deleted .btype {
-  background: var(--danger-tint-strong);
-  color: var(--danger-bright);
+  background: var(--danger-subtle);
+  color: var(--danger-emphasis);
 }
 .dblock.modified .btype {
-  background: var(--signal-tint-strong);
-  color: var(--signal-bright);
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
 }
 .line {
   display: flex;
@@ -288,25 +285,25 @@ function prefix(t: DiffBlock['type']): string {
   color: var(--text-muted);
 }
 .line.old {
-  color: var(--danger-bright);
-  background: var(--danger-tint);
+  color: var(--danger-emphasis);
+  background: var(--danger-subtle);
   border-radius: 4px;
-  padding: 1px 4px;
+  padding: 2px 5px;
 }
 .line.old .mark {
   color: var(--danger);
 }
 .line.new {
-  color: #4ade80;
-  background: var(--holo-tint-strong);
+  color: var(--success-emphasis);
+  background: var(--success-subtle);
   border-radius: 4px;
-  padding: 1px 4px;
+  padding: 2px 5px;
 }
 .line.new .mark {
-  color: #4ade80;
+  color: var(--success);
 }
 .dblock.added .line .mark {
-  color: #4ade80;
+  color: var(--success);
 }
 .dblock.deleted .line .mark {
   color: var(--danger);
@@ -320,7 +317,7 @@ function prefix(t: DiffBlock['type']): string {
   vertical-align: top;
 }
 .metatable tr.changed td {
-  background: var(--signal-tint);
+  background: var(--warning-subtle);
 }
 .mval {
   font-size: 12px;

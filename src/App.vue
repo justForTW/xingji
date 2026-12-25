@@ -15,14 +15,12 @@ interface NavItem {
   label: string
 }
 interface NavGroup {
-  glyph: string
   group: string
   items: NavItem[]
 }
 
 const NAV: NavGroup[] = [
   {
-    glyph: '◈',
     group: '工作',
     items: [
       { key: 'board', to: '/board', icon: '▤', label: '任务工作台' },
@@ -33,7 +31,6 @@ const NAV: NavGroup[] = [
     ],
   },
   {
-    glyph: '✦',
     group: '智能能力',
     items: [
       { key: 'chat', to: '/chat', icon: '✦', label: 'AI 对话' },
@@ -42,7 +39,6 @@ const NAV: NavGroup[] = [
     ],
   },
   {
-    glyph: '◎',
     group: '辅助',
     items: [
       { key: 'stats', to: '/stats', icon: '▥', label: '工作统计' },
@@ -73,22 +69,18 @@ onMounted(async () => {
 
 <template>
   <div class="app">
-    <!-- 环境：淡网格 + 径向暗角 + 单一载入 sweep（静态氛围，无逐卡动画） -->
-    <div class="deck-bg" aria-hidden="true"></div>
-    <div class="deck-sweep" aria-hidden="true"></div>
-
     <aside class="side">
       <div class="brand">
         <div class="mark" aria-hidden="true">行</div>
         <div class="brandtext">
           <b>行迹</b>
-          <span class="sub">个人工作空间 · 指挥舱</span>
+          <span class="sub">个人工作空间</span>
         </div>
       </div>
 
       <nav class="navwrap" aria-label="主导航">
         <template v-for="g in NAV" :key="g.group">
-          <small class="navgroup"><i aria-hidden="true">{{ g.glyph }}</i>{{ g.group }}</small>
+          <small class="navgroup">{{ g.group }}</small>
           <RouterLink
             v-for="item in g.items"
             :key="item.key"
@@ -106,7 +98,7 @@ onMounted(async () => {
       </nav>
 
       <div class="local">
-        <em><i class="lamp on" aria-hidden="true"></i>本地链路 · 在线</em>
+        <em><i class="lamp" :class="watchRunning ? 'on' : 'off'" aria-hidden="true"></i>本地链路 · 在线</em>
         <small>数据驻留本机 · 只读受控访问</small>
       </div>
     </aside>
@@ -126,7 +118,7 @@ onMounted(async () => {
           </div>
           <GlobalSearch />
           <ReminderBell />
-          <span class="stardate" aria-label="星历日期">{{ stardate }}</span>
+          <span class="stardate" aria-label="日期">{{ stardate }}</span>
           <div class="avatar" title="本地工作空间">我</div>
         </div>
       </header>
@@ -142,133 +134,56 @@ onMounted(async () => {
 
 <style scoped>
 .app {
-  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
-  background: var(--void);
-  isolation: isolate;
+  background: var(--bg);
 }
 
-/* —— 环境：淡网格 + 上方/右下径向氛围光 + 暗角（静态，单一记忆点） —— */
-.deck-bg {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(var(--grid-line-major) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line-major) 1px, transparent 1px),
-    radial-gradient(ellipse 80% 60% at 50% -10%, rgba(45, 212, 191, 0.1), transparent 62%),
-    radial-gradient(ellipse 55% 45% at 100% 100%, rgba(139, 124, 246, 0.09), transparent 65%),
-    radial-gradient(ellipse 60% 50% at 0% 86%, rgba(56, 189, 248, 0.055), transparent 60%);
-  background-size: var(--grid-size) var(--grid-size), var(--grid-size) var(--grid-size),
-    calc(var(--grid-size) * 4) calc(var(--grid-size) * 4), calc(var(--grid-size) * 4) calc(var(--grid-size) * 4),
-    100% 100%, 100% 100%, 100% 100%;
-}
-.deck-bg::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse 120% 90% at 50% 45%, transparent 42%, rgba(4, 7, 15, 0.72) 100%);
-}
-
-/* —— 单一载入时刻：一道全息扫描光自上而下扫过（仅应用载入一次） —— */
-.deck-sweep {
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 220px;
-  z-index: 3;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    transparent 0%,
-    rgba(45, 212, 191, 0.05) 38%,
-    rgba(45, 212, 191, 0.16) 49%,
-    rgba(94, 234, 212, 0.42) 50%,
-    rgba(45, 212, 191, 0.14) 51%,
-    rgba(45, 212, 191, 0.04) 64%,
-    transparent 100%
-  );
-  transform: translateY(-240px);
-  animation: deck-sweep 1.5s cubic-bezier(0.25, 0.6, 0.2, 1) 0.12s 1 both;
-}
-@keyframes deck-sweep {
-  0% {
-    transform: translateY(-240px);
-    opacity: 0;
-  }
-  12% {
-    opacity: 1;
-  }
-  88% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(105vh);
-    opacity: 0;
-  }
-}
-
-/* —— 指挥舱导航 —— */
+/* —— 侧栏（GitHub 导航风：浅底 + 激活蓝浅底 + 左蓝条 + 蓝字） —— */
 .side {
-  position: relative;
-  z-index: 2;
-  background: linear-gradient(180deg, rgba(10, 19, 34, 0.96) 0%, rgba(7, 13, 24, 0.98) 100%);
-  border-right: 1px solid var(--border-soft);
-  box-shadow: inset -1px 0 0 rgba(45, 212, 191, 0.05), 16px 0 42px rgba(2, 5, 12, 0.4);
-  padding: 22px 14px 18px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border);
+  padding: 18px 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-height: 100vh;
-}
-.side::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(45, 212, 191, 0.55), transparent);
+  gap: 2px;
 }
 .brand {
   display: flex;
-  gap: 11px;
+  gap: 10px;
   align-items: center;
-  margin-bottom: 26px;
-  padding: 0 6px;
+  margin-bottom: 18px;
+  padding: 2px 8px 12px;
+  border-bottom: 1px solid var(--border-faint);
 }
 .mark {
-  position: relative;
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   flex: none;
-  background: linear-gradient(145deg, var(--holo-bright), var(--holo) 55%, var(--primary-strong));
-  color: var(--ink);
-  font-weight: 800;
-  font-size: 19px;
-  border-radius: 9px 2px 9px 2px;
-  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
-  box-shadow: var(--glow-holo-soft);
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 17px;
+  border-radius: 8px;
 }
 .brandtext b {
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.01em;
   color: var(--text-head);
   display: block;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 .brand .sub {
-  font-size: 10.5px;
-  color: var(--text-faint);
-  letter-spacing: 0.02em;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 .navwrap {
   display: flex;
@@ -276,84 +191,73 @@ onMounted(async () => {
   gap: 2px;
 }
 .navgroup {
-  color: var(--text-faint);
+  color: var(--text-muted);
   margin: 14px 10px 4px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.navgroup i {
-  font-style: normal;
-  color: var(--holo);
-  opacity: 0.75;
-  font-size: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 .nav {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 9px 11px;
+  gap: 10px;
+  padding: 8px 10px;
   border-radius: 6px;
-  color: var(--nav-text);
-  font-size: 13.5px;
+  color: var(--text-strong);
+  font-size: 14px;
   text-decoration: none;
-  border: 1px solid transparent;
-  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  transition: background-color var(--dur-base) ease, color var(--dur-base) ease;
 }
 .nav:hover {
-  background: var(--holo-tint);
+  background: var(--nav-hover);
   color: var(--text-head);
+  text-decoration: none;
 }
 .nav.active {
-  background: linear-gradient(90deg, rgba(45, 212, 191, 0.18), rgba(45, 212, 191, 0.03) 78%);
-  border-color: rgba(45, 212, 191, 0.26);
-  color: var(--holo-bright);
+  background: var(--accent-subtle);
+  color: #0550ae;
   font-weight: 600;
-  box-shadow: inset 0 0 20px rgba(45, 212, 191, 0.08);
 }
 .nav.active::before {
   content: '';
   position: absolute;
-  left: -1px;
-  top: 6px;
-  bottom: 6px;
+  left: -12px;
+  top: 5px;
+  bottom: 5px;
   width: 3px;
-  border-radius: 3px;
-  background: var(--holo);
-  box-shadow: 0 0 12px 1px var(--nav-active-glow);
+  border-radius: 0 3px 3px 0;
+  background: var(--primary);
 }
 .ico {
-  width: 20px;
+  width: 18px;
   text-align: center;
   font-size: 14px;
   flex: none;
-  opacity: 0.9;
+  opacity: 0.85;
 }
 .nav.active .ico {
   opacity: 1;
-  text-shadow: 0 0 12px rgba(45, 212, 191, 0.55);
 }
 .local {
   margin-top: auto;
-  border-top: 1px solid var(--border-soft);
-  padding: 16px 8px 0;
+  border-top: 1px solid var(--border-faint);
+  padding: 14px 10px 0;
 }
 .local em {
   font-style: normal;
-  color: var(--holo-bright);
+  color: var(--success);
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  margin-bottom: 5px;
+  font-weight: 600;
+  margin-bottom: 4px;
 }
 .local small {
   margin: 0;
-  color: var(--text-faint);
-  font-size: 10.5px;
+  color: var(--text-muted);
+  font-size: 11px;
   line-height: 1.5;
 }
 .lamp {
@@ -365,60 +269,36 @@ onMounted(async () => {
   flex: none;
 }
 .lamp.on {
-  background: var(--holo);
-  box-shadow: 0 0 8px rgba(45, 212, 191, 0.8);
-  animation: lamp-pulse 3.2s ease-in-out infinite;
+  background: var(--success);
 }
 .lamp.off {
-  background: var(--signal);
-  box-shadow: 0 0 8px rgba(245, 165, 36, 0.6);
-}
-@keyframes lamp-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
+  background: var(--warning);
 }
 
-/* —— 顶栏 —— */
+/* —— 顶栏（白底 + 下边框，GitHub 风） —— */
 .main {
-  position: relative;
-  z-index: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  background: var(--bg);
 }
 .topbar {
   position: sticky;
   top: 0;
   z-index: 40;
   height: var(--topbar-height);
-  background: rgba(7, 11, 22, 0.82);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border-soft);
-  box-shadow: 0 12px 30px -22px rgba(2, 5, 12, 0.9);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 14px;
-  padding: 0 28px;
-}
-.topbar::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(45, 212, 191, 0.34) 18%, rgba(45, 212, 191, 0.08) 60%, transparent);
-  pointer-events: none;
+  padding: 0 32px;
 }
 .crumb {
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 13.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -431,7 +311,6 @@ onMounted(async () => {
 .crumbnow {
   color: var(--text-head);
   font-weight: 600;
-  letter-spacing: 0.01em;
 }
 .topright {
   display: flex;
@@ -445,11 +324,11 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 5px 10px;
-  border: 1px solid var(--border-faint);
-  border-radius: var(--radius-chip);
-  background: rgba(10, 18, 32, 0.7);
-  font-size: 11px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  font-size: 11.5px;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -457,37 +336,41 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-family: var(--font-data);
-  letter-spacing: 0.02em;
 }
 .stardate {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 12.5px;
   white-space: nowrap;
-  font-family: var(--font-data);
-  letter-spacing: 0.02em;
 }
 .avatar {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex: none;
-  border-radius: 9px 2px 9px 2px;
-  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
-  background: linear-gradient(145deg, rgba(45, 212, 191, 0.22), rgba(139, 124, 246, 0.2));
-  border: 1px solid var(--border-strong);
-  color: var(--holo-bright);
-  font-weight: 700;
+  border-radius: 50%;
+  background: var(--accent-subtle);
+  border: 1px solid #b6e3ff;
+  color: #0550ae;
+  font-weight: 600;
   font-size: 13px;
 }
 .content {
-  padding: 26px 30px 40px;
+  padding: 28px 32px 44px;
   max-width: var(--content-max);
   width: 100%;
   margin: 0 auto;
-  position: relative;
-  z-index: 1;
+  animation: content-in 0.18s ease both;
+}
+@keyframes content-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* —— 响应式：窄屏收为图标导航轨，顶栏精简 —— */
@@ -501,12 +384,14 @@ onMounted(async () => {
     grid-template-columns: 68px minmax(0, 1fr);
   }
   .side {
-    padding: 16px 9px 12px;
+    padding: 14px 9px 12px;
     align-items: center;
   }
   .brand {
-    padding: 0;
-    margin-bottom: 16px;
+    padding: 0 0 10px;
+    margin-bottom: 12px;
+    justify-content: center;
+    width: 100%;
   }
   .brandtext,
   .navgroup,
@@ -516,22 +401,21 @@ onMounted(async () => {
   }
   .nav {
     justify-content: center;
-    padding: 10px;
+    padding: 9px;
     width: 100%;
   }
   .nav.active::before {
-    top: 10px;
-    bottom: 10px;
+    left: -9px;
   }
   .ico {
     width: auto;
-    font-size: 16px;
+    font-size: 15px;
   }
   .stardate {
     display: none;
   }
   .content {
-    padding: 18px 18px 30px;
+    padding: 18px 18px 32px;
   }
   .topbar {
     padding: 0 16px;

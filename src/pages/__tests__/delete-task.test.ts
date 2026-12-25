@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { mockInvoke, resetMockDb } from '@/api/mock'
+import { client } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import TaskDetailPage from '@/pages/TaskDetailPage.vue'
 import BoardPage from '@/pages/BoardPage.vue'
@@ -118,8 +119,16 @@ describe('S5 —— 任务删除键', () => {
     expect(still.ok).toBe(true)
     expect(router.currentRoute.value.path).toBe('/task/1')
 
-    // 再确认删除
+    // 再打开：两选项（保留 / 同时删除本地文件）→ 选择「同时删除本地文件」
+    const delSpy = vi.spyOn(client, 'delete_task')
     await wrapper.findAll('button').find((b) => b.text() === '删除任务')!.trigger('click')
+    await flushPromises()
+    const dlgText = document.querySelector('.dialog')?.textContent ?? ''
+    expect(dlgText).toContain('保留本地文件')
+    expect(dlgText).toContain('同时删除本地文件')
+    // 默认选中「保留本地文件」
+    expect((document.querySelector('.dialog input[value="keep"]') as HTMLInputElement).checked).toBe(true)
+    ;(document.querySelector('.dialog input[value="remove"]') as HTMLInputElement).click()
     await flushPromises()
     const confirmBtn = dialogButton('确认删除')!
     expect(confirmBtn).toBeTruthy()
@@ -129,6 +138,7 @@ describe('S5 —— 任务删除键', () => {
     await flushPromises()
     await flushPromises()
 
+    expect(delSpy).toHaveBeenCalledWith(1, true)
     expect(router.currentRoute.value.path).toBe('/board')
     expect(store.detail).toBeNull()
     const gone = await mockInvoke<TaskDetail>('get_task', { id: 1 })
@@ -144,17 +154,23 @@ describe('S5 —— 任务删除键', () => {
     const store = useTasksStore()
     const before = wrapper.findAll('.task').length
     expect(before).toBe(8)
+    const delSpy = vi.spyOn(client, 'delete_task')
 
     const card = wrapper.findAll('.task').find((c) => c.text().includes('W-026'))!
     await card.find('.carddel').trigger('click')
     await flushPromises()
-    expect(document.querySelector('.dialog')?.textContent ?? '').toContain('确认删除任务 W-026')
+    const dlgText = document.querySelector('.dialog')?.textContent ?? ''
+    expect(dlgText).toContain('确认删除任务 W-026')
+    expect(dlgText).toContain('保留本地文件')
+    expect(dlgText).toContain('同时删除本地文件')
     dialogButton('确认删除')!.click()
     await flushPromises()
     await flushPromises()
     await flushPromises()
     await flushPromises()
 
+    // 默认「保留本地文件」→ deleteFiles=false
+    expect(delSpy).toHaveBeenCalledWith(1, false)
     expect(wrapper.findAll('.task')).toHaveLength(7)
     expect(wrapper.text()).not.toContain('W-026')
     expect(store.tasks).toHaveLength(7)
@@ -170,6 +186,7 @@ describe('S5 —— 任务删除键', () => {
     await wrapper.findAll('button').find((b) => b.text() === '列表')!.trigger('click')
     await flushPromises()
     expect(wrapper.findAll('tbody tr')).toHaveLength(8)
+    const delSpy = vi.spyOn(client, 'delete_task')
 
     const row = wrapper.findAll('tbody tr').find((r) => r.text().includes('W-031'))!
     expect(row.findAll('button').map((b) => b.text())).toEqual(['查看', '删除'])
@@ -182,6 +199,7 @@ describe('S5 —— 任务删除键', () => {
     await flushPromises()
     await flushPromises()
 
+    expect(delSpy).toHaveBeenCalledWith(6, false)
     expect(wrapper.findAll('tbody tr')).toHaveLength(7)
     expect(wrapper.text()).not.toContain('W-031')
     expect(store.tasks.some((t) => t.id === 6)).toBe(false)

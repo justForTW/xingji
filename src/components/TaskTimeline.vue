@@ -340,7 +340,7 @@ function missingLabel(t: TimelineTask): string {
   z-index: 2;
 }
 .tlbar:hover {
-  box-shadow: 0 0 0 2px rgba(45,212,191,.28);
+  box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.24);
 }
 .tlbar.done {
   opacity: 0.85;
@@ -366,7 +366,7 @@ function missingLabel(t: TimelineTask): string {
 }
 .unplanned {
   margin-top: 14px;
-  border: 1px solid rgba(245,165,36,.4);
+  border: 1px solid #f0d58c;
   background: var(--signal-tint);
   border-radius: 10px;
   padding: 10px 12px;
@@ -390,7 +390,7 @@ function missingLabel(t: TimelineTask): string {
   align-items: center;
   gap: 8px;
   padding: 7px 9px;
-  border: 1px solid rgba(245,165,36,.4);
+  border: 1px solid #f0d58c;
   border-radius: 7px;
   background: var(--surface);
   text-align: left;

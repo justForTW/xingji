@@ -16,6 +16,7 @@ import type {
   ChatSession,
   CmdResult,
   CorrectActivityInput,
+  CreateFileInput,
   CreateSessionInput,
   CreateTaskInput,
   CreateTopicInput,
@@ -27,6 +28,7 @@ import type {
   ExportLogsInput,
   ExportTasksInput,
   ExportTasksResult,
+  FilesChangedEvent,
   Grant,
   GrantRootInput,
   GroupFilesInput,
@@ -78,7 +80,13 @@ import type {
   WatchStatus,
   Workspace,
 } from './types'
-import { mockInvoke, mockSubscribeChatEvent, mockSubscribeProgress, mockSubscribeSummaryStatus } from './mock'
+import {
+  mockInvoke,
+  mockSubscribeChatEvent,
+  mockSubscribeFilesChanged,
+  mockSubscribeProgress,
+  mockSubscribeSummaryStatus,
+} from './mock'
 
 /** 当前是否运行在 Tauri 桌面壳内。 */
 export function isTauri(): boolean {
@@ -146,7 +154,8 @@ export const client = {
   get_task: (id: number) => call<TaskDetail>('get_task', { id }),
   create_task: (input: CreateTaskInput) => callWithMessage<TaskDetail>('create_task', cleanArgs(input)),
   update_task: (input: UpdateTaskInput) => call<Task>('update_task', cleanArgs(input)),
-  delete_task: (id: number) => call<{ deleted: boolean }>('delete_task', { id }),
+  delete_task: (id: number, deleteFiles = false) =>
+    call<{ deleted: boolean; freedBlobs: number; filesDeleted: boolean }>('delete_task', { id, deleteFiles }),
   transition_task: (input: TransitionTaskInput) => call<Task>('transition_task', cleanArgs(input)),
   add_subtask: (parentId: number, title: string, dueAt?: string | null) =>
     call<Task>('add_subtask', cleanArgs({ parentId, title, dueAt })),
@@ -159,6 +168,11 @@ export const client = {
   // ===== S2：文件与版本 =====
   scan_workspace: (taskId: number) => call<JobHandle>('scan_workspace', { taskId }),
   list_files: (input: ListFilesInput) => call<PhysicalFile[]>('list_files', cleanArgs(input)),
+  create_file: (input: CreateFileInput) => call<PhysicalFile>('create_file', cleanArgs(input)),
+  move_file: (fileId: number, targetFolder: string) =>
+    call<PhysicalFile>('move_file', { fileId, targetFolder }),
+  delete_file: (fileId: number, deleteLocal = false) =>
+    call<{ deleted: boolean; freedBlobs: number; fileDeleted: boolean }>('delete_file', { fileId, deleteLocal }),
   get_watch_status: () => call<WatchStatus>('get_watch_status'),
   suggest_groups: (taskId: number) => call<GroupSuggestion[]>('suggest_groups', { taskId }),
   group_files: (input: GroupFilesInput) => call<Document>('group_files', cleanArgs(input)),
@@ -267,6 +281,14 @@ export function subscribeSummaryStatus(handler: (e: SummaryStatusEvent) => void)
     return listen<SummaryStatusEvent>('summary://status', (e) => handler(e.payload))
   }
   return Promise.resolve(mockSubscribeSummaryStatus(handler))
+}
+
+/** 订阅 files://changed：文件监听补扫后推送（前端刷新文件/文档/版本做自动版本展示）。 */
+export function subscribeFilesChanged(handler: (e: FilesChangedEvent) => void): Promise<UnlistenFn> {
+  if (isTauri()) {
+    return listen<FilesChangedEvent>('files://changed', (e) => handler(e.payload))
+  }
+  return Promise.resolve(mockSubscribeFilesChanged(handler))
 }
 
 /** 订阅 chat://event：AI 对话事件级进度（status/tool_call/message/citation/error）。 */

@@ -9,9 +9,12 @@ import { useFilesStore } from '@/stores/files'
 import { formatSize } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
+import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import FolderTree from '@/components/FolderTree.vue'
 import FileTable from '@/components/FileTable.vue'
 import AppModal from '@/components/AppModal.vue'
+import DeleteChoiceModal from '@/components/DeleteChoiceModal.vue'
+import NewFileModal from '@/components/NewFileModal.vue'
 
 type FolderItem = { key: string; label: string }
 
@@ -48,6 +51,18 @@ const showGroup = ref(false)
 const groupForm = reactive({ mode: 'existing' as 'existing' | 'new', documentId: null as number | null, newTitle: '' })
 
 const basePath = computed(() => tasksStore.detail?.workspace?.rootPath ?? '')
+
+// S6：拖动归类（文件行 → 左侧目录树 01~04）
+const draggingFile = ref<PhysicalFile | null>(null)
+
+// S6：新建文件
+const newFileOpen = ref(false)
+
+// S6：单文件删除（保留 / 同时删除本地文件）
+const deleteOpen = ref(false)
+const deleteTarget = ref<PhysicalFile | null>(null)
+const deleteBusy = ref(false)
+const deleteError = ref('')
 
 // S5：文件预览（preview_file）
 const previewOpen = ref(false)
@@ -94,6 +109,19 @@ async function refresh() {
 async function refreshDocs() {
   if (taskId.value != null) await filesStore.fetchDocuments(taskId.value)
 }
+
+/** S6：自动版本/文件变化 → 刷新文件列表、文档与任务计数（事件 + 8s 轮询兜底）。 */
+useFilesAutoRefresh(
+  async () => {
+    if (taskId.value == null) return
+    await Promise.all([
+      refresh(),
+      refreshDocs(),
+      tasksStore.fetchTask(taskId.value).catch(() => undefined),
+    ])
+  },
+  { taskId: () => taskId.value },
+)
 
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(query, () => {
@@ -168,6 +196,95 @@ async function openInLocal(f: PhysicalFile) {
     if (!tauri) toast('已模拟用本地默认应用打开', 'success')
   } catch (e) {
     toast(errorMessage(e), 'error')
+  }
+}
+
+// —— S6：拖动归类 ——
+function onDragStart(f: PhysicalFile) {
+  draggingFile.value = f
+}
+function onDragEnd() {
+  draggingFile.value = null
+}
+
+async function onDropFile(targetFolder: string) {
+  const f = draggingFile.value
+  draggingFile.value = null
+  if (!f || taskId.value == null) return
+  if (f.folder === targetFolder) {
+    toast(`文件已在「${targetFolder}」中`, 'info')
+    return
+  }
+  try {
+    const moved = await client.move_file(f.id, targetFolder)
+    toast(`已移动到「${moved.folder}」${moved.documentId != null ? '（保留文档归组）' : ''}`, 'success')
+    await Promise.all([
+      refresh(),
+      refreshDocs(),
+      tasksStore.fetchTask(taskId.value).catch(() => undefined),
+    ])
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+// —— S6：新建文件 ——
+function openNewFile() {
+  if (taskId.value == null) {
+    toast('请先选择任务', 'info')
+    return
+  }
+  newFileOpen.value = true
+}
+
+async function onFileCreated(file: PhysicalFile) {
+  newFileOpen.value = false
+  if (taskId.value == null) return
+  // 回到「全部」并清空搜索，确保新文件可见；选中新文件
+  folder.value = '全部'
+  query.value = ''
+  selectedIds.value = [file.id]
+  await Promise.all([
+    refresh(),
+    refreshDocs(),
+    tasksStore.fetchTask(taskId.value).catch(() => undefined),
+  ])
+  toast(`已新建文件「${file.name}」，已生成初始版本`, 'success')
+}
+
+// —— S6：单文件删除 ——
+function openDeleteFile(f: PhysicalFile) {
+  deleteTarget.value = f
+  deleteError.value = ''
+  deleteOpen.value = true
+}
+
+async function confirmDeleteFile(deleteLocal: boolean) {
+  const f = deleteTarget.value
+  if (!f || deleteBusy.value || taskId.value == null) return
+  deleteBusy.value = true
+  deleteError.value = ''
+  try {
+    const res = await client.delete_file(f.id, deleteLocal)
+    deleteOpen.value = false
+    deleteTarget.value = null
+    if (previewFile.value?.id === f.id) closePreview()
+    selectedIds.value = selectedIds.value.filter((id) => id !== f.id)
+    toast(
+      deleteLocal
+        ? `文件已删除${res.fileDeleted ? '，本地文件已移入回收站' : ''}`
+        : '文件记录已删除，本地文件已保留',
+      'success',
+    )
+    await Promise.all([
+      refresh(),
+      refreshDocs(),
+      tasksStore.fetchTask(taskId.value).catch(() => undefined),
+    ])
+  } catch (e) {
+    deleteError.value = errorMessage(e)
+  } finally {
+    deleteBusy.value = false
   }
 }
 
@@ -305,7 +422,8 @@ async function ungroupFile(f: PhysicalFile) {
     </div>
     <div class="heading-actions">
       <button type="button" @click="askAi">AI 对话</button>
-      <button class="primary" @click="openBind">＋ 关联文件夹</button>
+      <button type="button" @click="openBind">＋ 关联文件夹</button>
+      <button type="button" class="primary" @click="openNewFile">＋ 新建文件</button>
     </div>
   </div>
 
@@ -328,14 +446,21 @@ async function ungroupFile(f: PhysicalFile) {
   </div>
 
   <div class="panel subgrid">
-    <FolderTree :folders="FOLDERS" :active="folder" @select="folder = $event" />
+    <FolderTree
+      :folders="FOLDERS"
+      :active="folder"
+      :dragging="!!draggingFile"
+      @select="folder = $event"
+      @drop-file="onDropFile"
+    />
     <div class="minw">
       <div class="toolbar">
         <span class="pathblock">
           <b>{{ folder === '全部' ? '全部文件' : folder }}</b>
-          <span v-if="basePath" class="path" style="margin-left:8px">{{ basePath }}/</span>
+          <span v-if="basePath && !draggingFile" class="path" style="margin-left:8px">{{ basePath }}/</span>
         </span>
         <span class="muted" v-if="selectedIds.length">已选 {{ selectedIds.length }} 个文件</span>
+        <span v-if="draggingFile" class="dragtip">拖动「{{ draggingFile.name }}」到左侧 01~04 文件夹</span>
         <div class="spacer"></div>
         <input class="search" v-model="query" placeholder="搜索文件名称" />
       </div>
@@ -344,9 +469,13 @@ async function ungroupFile(f: PhysicalFile) {
         :base-path="basePath"
         selectable
         :selected-ids="selectedIds"
+        :dragging-id="draggingFile?.id ?? null"
         @open="openFile"
         @locate="locateFile"
         @preview="openPreview"
+        @delete="openDeleteFile"
+        @drag-start="onDragStart"
+        @drag-end="onDragEnd"
         @toggle="toggleSelect"
         @select-all="selectAll"
         @ungroup="ungroupFile"
@@ -466,9 +595,44 @@ async function ungroupFile(f: PhysicalFile) {
       <button type="button" class="primary" @click="confirmGroup">确认归组</button>
     </template>
   </AppModal>
+
+  <DeleteChoiceModal
+    :open="deleteOpen"
+    title="删除文件"
+    :message="deleteTarget ? `确认删除文件「${deleteTarget.name}」？${deleteTarget.documentId != null ? '该文件已归组到逻辑文档：删除后将同时移除它的版本记录；若文档无其他文件，文档记录也会一并移除。' : '该文件尚未归组，仅移除文件记录。'}操作不可恢复。` : ''"
+    keep-title="保留本地文件"
+    keep-hint="仅删除应用内文件记录与版本；本地磁盘文件保留原处（推荐）"
+    remove-title="同时删除本地文件"
+    remove-hint="将本地磁盘文件移入系统回收站（不可恢复）；不影响其他文件"
+    :busy="deleteBusy"
+    :error="deleteError"
+    @close="deleteOpen = false"
+    @confirm="confirmDeleteFile"
+  />
+
+  <NewFileModal
+    :open="newFileOpen"
+    :task-id="taskId"
+    :base-path="basePath"
+    :default-folder="folder !== '全部' ? folder : '01-任务要求'"
+    @close="newFileOpen = false"
+    @created="onFileCreated"
+  />
 </template>
 
 <style scoped>
+.dragtip {
+  font-size: 12px;
+  color: #0550ae;
+  background: var(--accent-subtle);
+  border: 1px dashed #54aeff;
+  border-radius: 6px;
+  padding: 3px 9px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .previewstate {
   padding: 24px 0;
   text-align: center;

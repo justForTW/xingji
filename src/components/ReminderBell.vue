@@ -282,10 +282,10 @@ onUnmounted(() => {
   max-height: 520px;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, #111d31, #0c1526);
-  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  box-shadow: 0 18px 46px rgba(2, 5, 12, 0.62), 0 0 0 1px rgba(45, 212, 191, 0.08);
+  box-shadow: var(--shadow-dialog);
   z-index: 60;
 }
 .bhead {

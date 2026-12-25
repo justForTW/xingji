@@ -150,6 +150,35 @@ export interface DeleteResult {
   deleted: boolean
 }
 
+/** delete_task 结果（S6）：freedBlobs=清理的孤儿快照数；filesDeleted=是否删除了任务自有磁盘目录。 */
+export interface DeleteTaskResult {
+  deleted: boolean
+  freedBlobs: number
+  filesDeleted: boolean
+}
+
+/** delete_file 结果（S6）：fileDeleted=是否删除了本地磁盘文件。 */
+export interface DeleteFileResult {
+  deleted: boolean
+  freedBlobs: number
+  fileDeleted: boolean
+}
+
+/** create_file 入参（S6）：folder 缺省/空 = 工作目录根；name 冲突 → CONFLICT；创建后自动生成初始版本。 */
+export interface CreateFileInput {
+  taskId: number
+  folder?: string
+  name: string
+  content?: string
+}
+
+/** files://changed 事件 payload（watcher 补扫后推送；前端据此刷新文件/文档/版本）。 */
+export interface FilesChangedEvent {
+  workspaceId: number | null
+  taskId: number | null
+  lastScanAt: string | null
+}
+
 export interface UpdateTaskInput {
   id: number
   title?: string
