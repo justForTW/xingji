@@ -3,6 +3,10 @@ node_modules/
 dist/
 src-tauri/target/
 spikes/**/target/
+spikes/**/.venv/
+spikes/**/node_modules/
+spikes/.pip-cache/
+spikes/harness/*home*/
 *.local
 .DS_Store
 *.db

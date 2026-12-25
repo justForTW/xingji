@@ -1,6 +1,13 @@
-# 共享契约 S2 草案（文件与版本）——待 S1 完成后冻结为 v2
+# 共享契约 v2（S2：文件与版本）——已冻结
 
-范围：FR-13~17、19~25；出口 AC-02~05、07。沿用 v1.1 包络/枚举/约定。本草案由 lead 维护，S2 波次启动前冻结。
+范围：FR-13~17、19~25；出口 AC-02~05、07。沿用 v1.1 包络（error_code 为 snake_case）/枚举/约定。
+
+## 0. 实现要点（后端）
+- 新增 crate：notify（监听）、sha2（哈希）；Cargo.toml 由后端维护，MSRV 感知解析（rust-version 1.94，.cargo/config.toml 已配）。
+- 作业存储：S2 用进程内 Mutex<HashMap<jobId, Job>> +  tokio 后台任务；job://progress 用 tauri Emitter 发事件；重启补扫兜底（启动时对已绑定 workspace 触发 scan）。
+- CAS 仓库：<dataDir>/snapshots/<hash[0..2]>/<hash[2..4]>/<hash>；写临时文件再 rename；snapshot_blob 与 version 同事务。
+- 监听去抖/稳定判定参数见 §4；测试用 tempfile 模拟文件增改移删，不依赖真实 Word。
+- 命令参数一律平铺（camelCase JS→snake_case Rust），与 S1 一致；长任务命令返回 {jobId}。
 
 ## 1. 长任务与事件（S2 引入）
 - 扫描/清理等长任务命令返回 `{ jobId: string }`。
