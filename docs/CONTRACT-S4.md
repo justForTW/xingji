@@ -90,6 +90,18 @@ DTO 细化（前后端对齐）：
 | revoke_root | {id} | {}（即时生效） |
 载体：npm-vendor（spikes/harness-packaging 验证）；受控 profile（sdk-minimal+llm-pi-ai+禁默认 shell）；业务工具经 MCP 桥接 Rust 只读接口（目录浏览/文件搜索/读取解析/任务查询/版本读取/总结查询）；每次调用经独立权限层（access_grant 校验/规范化路径/符号链接拦截/撤销即时）；禁任意 Shell/联网/写入/外部插件；文档内指令仅作数据；失败关闭。引用含路径/标题/版本/定位，未读不引用。
 
+DTO 细化（前后端对齐，camelCase）：
+- ChatSession{id, title:string, modelId:number|null, scope:ChatScope|null, createdAt, updatedAt, messageCount?:number}。scope 为内联对象（非 scope_id），持久化 JSON。
+- ChatScope{kind:'topics'|'tasks'|'paths', topicIds?:number[], taskIds?:number[], paths?:string[]}；null/省略=全部授权目录。create_session 持久化 scope；send_message 传 scope 覆盖会话范围（null 重置全部）。
+- ChatMessage{id, sessionId, role:'user'|'assistant', content:string, status:'生成中'|'已完成'|'失败'|'已停止', citations:ChatCitation[], toolCalls:ChatToolCall[]}。list_messages 必返回 citations/toolCalls 数组。
+- ChatCitation{id, messageId, fileId:number|null, versionId:number|null, locator:string|null, taskId?:number|null, label?:string}（尽量带 taskId+label，否则前端解析 locator 中 W-###）。
+- ChatToolCall{id, sessionId, messageId:number|null, tool:string, resultStatus:'完成'|'已拒绝'|'失败', detail:string|null, createdAt}。
+- Grant{id, canonicalRoot, scope:string|null, mode:'read', expiresAt:string|null, revokedAt:string|null, createdAt}。list_authorized_roots 仅返回未撤销未过期项；UI 仅只读。
+- chat://event payload：status→{phase:'planning'|'tool'|'done'|'stopped'|'error', message}；tool_call→{messageId, toolCall:ChatToolCall}；message→{message:ChatMessage}（事件级完整消息，无 token）；citation→{messageId, citation:ChatCitation}；error→{message, code?}。status 终态前端刷新 list_messages/list_sessions。
+- send_message 增可选 regenerate?:boolean（重新生成复用最后用户问题，避免重复气泡）。
+- 撤销即时：中止 scope=paths 且含失效目录的进行中轮次（失败关闭）；专题/任务范围不追溯中止；后续该目录发送拒绝。
+- 模型：默认 chat 场景路由；无启用模型/停用模型发送或建会话→VALIDATION。
+
 ## 6. 事件
 - job://progress（复用）：总结/周期总结长任务。
 - chat://event：{sessionId, type: 'status'|'tool_call'|'message'|'citation'|'error', payload}（事件级进度）。
