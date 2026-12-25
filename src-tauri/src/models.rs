@@ -461,3 +461,87 @@ impl Progress {
         }
     }
 }
+
+// ===== S3：办理记录 / 成果 / 归档 / 备份 / 诊断（契约 S3 §1）=====
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub id: i64,
+    pub task_id: i64,
+    pub actor: String,
+    pub kind: String,
+    pub action: String,
+    pub summary: Option<String>,
+    pub content: Option<String>,
+    pub occurred_at: String,
+    pub corrected_at: Option<String>,
+    pub original_content: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskResult {
+    pub id: i64,
+    pub task_id: i64,
+    pub version_id: i64,
+    pub name: String,
+    pub result_type: Option<String>,
+    pub formed_at: Option<String>,
+    pub purpose: Option<String>,
+    pub created_at: String,
+    pub document_title: String,
+    pub version_label: Option<String>,
+    pub blob_hash: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Archive {
+    pub id: i64,
+    pub task_id: i64,
+    pub manifest: String,
+    pub status: String,
+    pub archived_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveValidation {
+    pub pass: bool,
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingFile {
+    pub file_id: i64,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentError {
+    pub at: String,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    pub watch_running: bool,
+    pub last_scan_at: Option<String>,
+    pub missing_files: Vec<MissingFile>,
+    pub recent_errors: Vec<RecentError>,
+    pub db_size_bytes: i64,
+    pub snapshot_count: i64,
+    pub snapshot_bytes: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyResult {
+    pub ok: bool,
+    pub issues: Vec<String>,
+}

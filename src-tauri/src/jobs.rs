@@ -1,4 +1,4 @@
-use crate::models::{JobInfo, JobStatus, ProgressEvent};
+use crate::models::{JobInfo, JobStatus, ProgressEvent, RecentError};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +11,7 @@ pub struct Job {
     pub error_code: Option<String>,
     pub message: Option<String>,
     pub cancel: Arc<AtomicBool>,
+    pub created_at: String,
 }
 
 /// S2 作业存储在进程内（重启补扫兜底）。
@@ -38,6 +39,7 @@ impl JobRegistry {
                 error_code: None,
                 message: None,
                 cancel: Arc::new(AtomicBool::new(false)),
+                created_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             },
         );
         id
@@ -96,6 +98,22 @@ impl JobRegistry {
         map.get(id)
             .map(|j| j.cancel.load(Ordering::Relaxed))
             .unwrap_or(false)
+    }
+
+    /// 最近失败作业（供诊断 recentErrors）。
+    pub fn recent_errors(&self) -> Vec<RecentError> {
+        let map = self.0.lock().unwrap();
+        let mut out: Vec<RecentError> = map
+            .values()
+            .filter(|j| j.status == JobStatus::Failed)
+            .map(|j| RecentError {
+                at: j.created_at.clone(),
+                code: j.error_code.clone().unwrap_or_default(),
+                message: j.message.clone().unwrap_or_default(),
+            })
+            .collect();
+        out.sort_by(|a, b| b.at.cmp(&a.at));
+        out
     }
 }
 

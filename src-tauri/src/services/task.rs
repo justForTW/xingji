@@ -51,11 +51,7 @@ pub(crate) fn task_by_id(conn: &Connection, id: i64) -> Result<Task> {
 }
 
 fn write_activity(conn: &Connection, task_id: i64, action: &str, summary: &str) -> Result<()> {
-    conn.execute(
-        "INSERT INTO activity(task_id, actor, action, summary) VALUES (?1, 'user', ?2, ?3)",
-        params![task_id, action, summary],
-    )?;
-    Ok(())
+    crate::services::activity::log_event(conn, task_id, action, summary)
 }
 
 /// 生成编号 W-###（三位起，递增不变）。

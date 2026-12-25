@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { open } from '@tauri-apps/plugin-dialog'
 import { errorMessage, isTauri } from '@/api/client'
 import { useConfigStore } from '@/stores/config'
+import { useSystemStore } from '@/stores/system'
+import { formatSize } from '@/lib/format'
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 
 const configStore = useConfigStore()
+const system = useSystemStore()
 const tauri = isTauri()
 const rootInput = ref('')
 const saving = ref(false)
@@ -16,6 +19,24 @@ const retentionDays = ref(90)
 const capacityMb = ref(1024)
 const ignoreRules = ref('')
 const savingVersion = ref(false)
+
+// S3：备份 / 恢复 / 日志 / 诊断
+const backupDest = ref('')
+const includeOriginals = ref(false)
+const verifyPath = ref('')
+const restoreDest = ref('')
+const logDest = ref('')
+const verifyResult = ref<{ ok: boolean; issues: string[] } | null>(null)
+const backupMsg = ref('')
+const restoreMsg = ref('')
+const exportingLogs = ref(false)
+
+const job = computed(() => system.job)
+const jobPercent = computed(() => {
+  const j = system.job
+  if (!j || j.total <= 0) return 0
+  return Math.min(100, Math.round((j.done / j.total) * 100))
+})
 
 onMounted(async () => {
   try {
@@ -29,11 +50,16 @@ onMounted(async () => {
   } catch (e) {
     toast(errorMessage(e), 'error')
   }
+  void system.fetchDiagnostics().catch((e) => toast(errorMessage(e), 'error'))
 })
 
-async function pickDirectory() {
+async function pickDirectory(target: 'root' | 'backup' | 'restore' | 'log') {
   const selected = await open({ directory: true, multiple: false })
-  if (typeof selected === 'string' && selected.trim()) rootInput.value = selected
+  if (typeof selected !== 'string' || !selected.trim()) return
+  if (target === 'root') rootInput.value = selected
+  else if (target === 'backup') backupDest.value = selected
+  else if (target === 'restore') restoreDest.value = selected
+  else logDest.value = selected
 }
 
 async function saveRoot() {
@@ -73,13 +99,111 @@ async function saveVersionConfig() {
     savingVersion.value = false
   }
 }
+
+// —— S3：诊断 / 备份 / 恢复 / 日志 ——
+async function refreshDiag() {
+  try {
+    await system.fetchDiagnostics()
+    toast('诊断信息已刷新', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function runExportBackup() {
+  const dest = backupDest.value.trim()
+  if (!dest) {
+    toast('请填写备份目标目录', 'error')
+    return
+  }
+  backupMsg.value = ''
+  try {
+    const info = await system.exportBackup(dest, includeOriginals.value)
+    if (info.status === 'completed') {
+      const result = info.result as { path?: string } | undefined
+      const path = result?.path ?? ''
+      backupMsg.value = `备份已导出：${path}${includeOriginals.value ? '（含工作原文件）' : '（不含工作原文件）'}`
+      if (path) {
+        verifyPath.value = path
+        if (!restoreDest.value.trim()) restoreDest.value = `${dest.replace(/\/$/, '')}/restore`
+      }
+      toast('备份导出完成', 'success')
+      void system.fetchDiagnostics().catch(() => undefined)
+    } else {
+      backupMsg.value = `备份失败：${info.message ?? '未知错误'}`
+      toast('备份失败', 'error')
+    }
+  } catch (e) {
+    backupMsg.value = errorMessage(e)
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function runVerifyBackup() {
+  const path = verifyPath.value.trim()
+  if (!path) {
+    toast('请填写备份目录路径', 'error')
+    return
+  }
+  try {
+    verifyResult.value = await system.verifyBackup(path)
+    toast(verifyResult.value.ok ? '备份校验通过' : '备份校验未通过', verifyResult.value.ok ? 'success' : 'error')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function runRestoreBackup() {
+  const path = verifyPath.value.trim()
+  const dest = restoreDest.value.trim()
+  if (!path) {
+    toast('请填写备份目录路径', 'error')
+    return
+  }
+  if (!dest) {
+    toast('请填写恢复目标目录（新位置）', 'error')
+    return
+  }
+  restoreMsg.value = ''
+  try {
+    const info = await system.restoreBackup(path, dest)
+    if (info.status === 'completed') {
+      const result = info.result as { path?: string } | undefined
+      restoreMsg.value = `恢复完成：${result?.path ?? dest}（已校验快照哈希）`
+      toast('备份恢复完成', 'success')
+    } else {
+      restoreMsg.value = `恢复失败：${info.message ?? '未知错误'}`
+      toast('恢复失败', 'error')
+    }
+  } catch (e) {
+    restoreMsg.value = errorMessage(e)
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function runExportLogs() {
+  const dest = logDest.value.trim()
+  if (!dest) {
+    toast('请填写日志导出目录', 'error')
+    return
+  }
+  exportingLogs.value = true
+  try {
+    await system.exportLogs(dest)
+    toast('脱敏日志已导出（不含正文与凭据）', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    exportingLogs.value = false
+  }
+}
 </script>
 
 <template>
   <div class="heading">
     <div>
       <h1>系统设置</h1>
-      <p>本地工作根目录与版本策略配置</p>
+      <p>本地工作根目录、版本策略、系统诊断与备份恢复</p>
     </div>
   </div>
 
@@ -95,7 +219,7 @@ async function saveVersionConfig() {
         <label>设置路径</label>
         <div class="pathrow">
           <input v-model="rootInput" :placeholder="tauri ? '点击「选择目录」' : '输入本地目录路径'" :readonly="tauri" />
-          <button v-if="tauri" @click="pickDirectory">选择目录…</button>
+          <button v-if="tauri" @click="pickDirectory('root')">选择目录…</button>
           <button class="primary" :disabled="saving" @click="saveRoot">保存路径</button>
         </div>
       </div>
@@ -130,6 +254,130 @@ async function saveVersionConfig() {
       </div>
       <div class="notice">达到容量上限或保留期后，普通快照自动清理；关键版本与归档引用不可清理。</div>
     </div>
+
+    <div class="panel info">
+      <div class="phead">
+        <h3>系统诊断</h3>
+        <button :disabled="system.loadingDiag" @click="refreshDiag">刷新诊断</button>
+      </div>
+      <div v-if="system.diagnostics" class="diag">
+        <div class="diagrow">
+          <span class="muted">文件监听</span>
+          <b :class="system.diagnostics.watchRunning ? 'ok' : 'bad'">
+            {{ system.diagnostics.watchRunning ? '运行中' : '未运行' }}
+          </b>
+        </div>
+        <div class="diagrow">
+          <span class="muted">最近扫描</span>
+          <span>{{ system.diagnostics.lastScanAt ?? '—' }}</span>
+        </div>
+        <div class="diagrow">
+          <span class="muted">数据库大小</span>
+          <span>{{ formatSize(system.diagnostics.dbSizeBytes) }}</span>
+        </div>
+        <div class="diagrow">
+          <span class="muted">快照数量 / 容量</span>
+          <span>{{ system.diagnostics.snapshotCount }} 个 / {{ formatSize(system.diagnostics.snapshotBytes) }}</span>
+        </div>
+        <div class="diagblock">
+          <div class="muted">缺失文件（{{ system.diagnostics.missingFiles.length }}）</div>
+          <ul v-if="system.diagnostics.missingFiles.length" class="diaglist">
+            <li v-for="f in system.diagnostics.missingFiles" :key="f.fileId">
+              <span class="path">{{ f.path }}</span>
+            </li>
+          </ul>
+          <div v-else class="muted">无</div>
+        </div>
+        <div class="diagblock">
+          <div class="muted">最近错误（{{ system.diagnostics.recentErrors.length }}）</div>
+          <ul v-if="system.diagnostics.recentErrors.length" class="diaglist">
+            <li v-for="(e, i) in system.diagnostics.recentErrors" :key="i">
+              <small class="muted">{{ e.at }}</small>
+              <span class="tag high" style="margin: 0 6px">{{ e.code }}</span>{{ e.message }}
+            </li>
+          </ul>
+          <div v-else class="muted">无</div>
+        </div>
+      </div>
+      <div v-else class="muted">加载诊断信息中…</div>
+    </div>
+
+    <div class="panel info">
+      <h3>备份与恢复</h3>
+      <p class="muted">
+        备份包含元数据库、快照仓库与清单；勾选「含工作原文件」时一并备份工作原文件。恢复默认写入新目录，不覆盖现有数据，并校验快照哈希。
+      </p>
+      <div class="field">
+        <label>备份目标目录</label>
+        <div class="pathrow">
+          <input v-model="backupDest" :placeholder="tauri ? '点击「选择目录」' : '输入备份目标目录'" :readonly="tauri" />
+          <button v-if="tauri" @click="pickDirectory('backup')">选择目录…</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>工作原文件</label>
+        <label class="inline-check">
+          <input v-model="includeOriginals" type="checkbox" />
+          同时备份工作原文件（originals/）
+        </label>
+      </div>
+      <div class="bottom" style="justify-content: flex-start; margin-top: 6px">
+        <button class="primary" :disabled="system.running" @click="runExportBackup">
+          {{ system.running && job?.kind === 'backup' ? '备份中…' : '导出备份' }}
+        </button>
+      </div>
+      <div v-if="job" class="notice jobbar">
+        <span>{{ job.kind === 'backup' ? '备份' : job.kind === 'restore' ? '恢复' : job.kind }} · {{ job.message }}</span>
+        <div class="progress"><div :style="{ width: jobPercent + '%' }"></div></div>
+      </div>
+      <div v-if="backupMsg" class="notice" style="margin-top: 10px">{{ backupMsg }}</div>
+
+      <div class="sep"></div>
+
+      <div class="field">
+        <label>校验/恢复备份路径</label>
+        <div class="pathrow">
+          <input v-model="verifyPath" placeholder="已导出备份目录路径" />
+          <button :disabled="system.running" @click="runVerifyBackup">校验备份</button>
+        </div>
+      </div>
+      <div v-if="verifyResult" class="notice" :class="{ warn: !verifyResult.ok }" style="margin-bottom: 10px">
+        <template v-if="verifyResult.ok">备份校验通过（版本与快照哈希一致）。</template>
+        <template v-else>
+          备份校验未通过：
+          <ul class="misslist">
+            <li v-for="i in verifyResult.issues" :key="i">{{ i }}</li>
+          </ul>
+        </template>
+      </div>
+      <div class="field">
+        <label>恢复目标目录</label>
+        <div class="pathrow">
+          <input v-model="restoreDest" :placeholder="tauri ? '点击「选择目录」' : '输入恢复目标目录（新位置）'" :readonly="tauri" />
+          <button v-if="tauri" @click="pickDirectory('restore')">选择目录…</button>
+          <button class="primary" :disabled="system.running" @click="runRestoreBackup">
+            {{ system.running && job?.kind === 'restore' ? '恢复中…' : '恢复备份' }}
+          </button>
+        </div>
+      </div>
+      <div v-if="restoreMsg" class="notice" style="margin-top: 10px">{{ restoreMsg }}</div>
+      <div class="notice" style="margin-top: 10px">
+        仅备份数据库无法恢复文档：备份必须包含快照仓库；恢复后自动校验快照哈希，失败不留指向缺失内容的成功记录。
+      </div>
+    </div>
+
+    <div class="panel info">
+      <h3>日志导出</h3>
+      <p class="muted">导出脱敏运行日志，不含文档正文与凭据（NFR-05/06）。</p>
+      <div class="field">
+        <label>日志导出目录</label>
+        <div class="pathrow">
+          <input v-model="logDest" :placeholder="tauri ? '点击「选择目录」' : '输入日志导出目录'" :readonly="tauri" />
+          <button v-if="tauri" @click="pickDirectory('log')">选择目录…</button>
+          <button class="primary" :disabled="exportingLogs" @click="runExportLogs">导出日志</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <EmptyState v-else-if="configStore.loading" title="加载中…" />
@@ -156,5 +404,63 @@ async function saveVersionConfig() {
 .pathrow input {
   flex: 1;
   min-width: 240px;
+}
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #35433e;
+  cursor: pointer;
+}
+.phead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.diag {
+  display: grid;
+  gap: 6px;
+}
+.diagrow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px dashed #eef2ef;
+}
+.ok {
+  color: #2f7a5f;
+}
+.bad {
+  color: #a83d35;
+}
+.diagblock {
+  margin-top: 8px;
+}
+.diaglist {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.sep {
+  border-top: 1px solid #e6ebe7;
+  margin: 16px 0;
+}
+.jobbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.notice.warn {
+  background: #fdf1e3;
+  color: #8a5a16;
+}
+.misslist {
+  margin: 6px 0 0;
+  padding-left: 20px;
 }
 </style>

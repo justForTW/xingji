@@ -46,8 +46,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/archive',
     name: 'archive',
-    component: Placeholder,
-    meta: { title: '成果归档', nav: 'archive', phase: 'S3', desc: '按专题检索已完成任务与正式成果。' },
+    component: () => import('./pages/ArchivePage.vue'),
+    meta: { title: '成果归档', nav: 'archive' },
   },
   {
     path: '/chat',

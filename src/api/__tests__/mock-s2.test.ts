@@ -157,9 +157,11 @@ describe('S2 mock —— 归组治理（AC-04）', () => {
   })
 
   it('merge_documents 合并版本链', async () => {
-    await invoke<Document>('group_files', { fileIds: [1, 7], title: '调研报告文档组' })
-    // source=新文档(id 2), target=原报告文档(id 1)
-    const res = await invoke<Document>('merge_documents', { sourceId: 2, targetId: 1 })
+    const created = await invoke<Document>('group_files', { fileIds: [1, 7], title: '调研报告文档组' })
+    expect(created.ok).toBe(true)
+    const sourceId = created.ok ? created.data.id : 0
+    // 合并入原报告文档(id 1)
+    const res = await invoke<Document>('merge_documents', { sourceId, targetId: 1 })
     expect(res.ok).toBe(true)
     if (res.ok) expect(res.data.fileCount).toBeGreaterThanOrEqual(2)
 

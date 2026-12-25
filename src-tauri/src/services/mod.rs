@@ -1,5 +1,10 @@
+pub mod activity;
+pub mod archive;
+pub mod backup;
 pub mod config;
+pub mod diagnostics;
 pub mod file;
+pub mod result;
 pub mod task;
 pub mod topic;
 pub mod version;

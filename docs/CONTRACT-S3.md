@@ -15,6 +15,7 @@
 interface Activity { id: number; taskId: number; actor: 'user'|'system'; kind: 'work'|'opinion'|'plan'|'note'|'event'; action: string; summary: string | null; content: string | null; occurredAt: string; correctedAt: string | null; originalContent: string | null }
 interface Result { id: number; taskId: number; versionId: number; name: string; resultType: string | null; formedAt: string | null; purpose: string | null; createdAt: string; documentTitle: string; versionLabel: string | null; blobHash: string }
 interface Archive { id: number; taskId: number; manifest: string; status: '已归档'|'归档异常'; archivedAt: string }
+// TaskDetail（get_task）扩展 archive: Archive | null —— 该任务最新归档记录，刷新后可回查（AC-06）。
 interface ArchiveValidation { pass: boolean; missing: string[] }
 interface Diagnostics { watchRunning: boolean; lastScanAt: string | null; missingFiles: { fileId: number; path: string }[]; recentErrors: { at: string; code: string; message: string }[]; dbSizeBytes: number; snapshotCount: number; snapshotBytes: number }
 ```
@@ -29,6 +30,7 @@ interface Diagnostics { watchRunning: boolean; lastScanAt: string | null; missin
 | list_results | {taskId?, topicId?, resultType?} | Result[] |
 | validate_archive | {taskId} | ArchiveValidation（校验：状态待验收/已完成、无未完成子任务、至少一个成果或无成果说明、成果引用快照完整存在） |
 | archive_task | {taskId, noResultReason?} | Archive（先 validate_archive，失败 VALIDATION 列明缺项；通过生成 manifest+归档记录，锁定成果版本不可清理；不移动原目录） |
+| list_archives | {taskId?, topicId?} | Archive[]（归档记录回查，AC-06；按 archivedAt 倒序） |
 | export_backup | {destPath, includeOriginals} | {jobId}（导出 SQLite 元数据+快照仓库+清单；可选工作原文件；长任务） |
 | verify_backup | {backupPath} | {ok, issues: string[]}（校验备份版本与快照哈希） |
 | restore_backup | {backupPath, destDir} | {jobId}（默认恢复至新位置；恢复后校验哈希；不覆盖现有） |

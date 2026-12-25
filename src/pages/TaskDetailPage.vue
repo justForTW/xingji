@@ -2,12 +2,14 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import type { PhysicalFile, Priority, TaskStatus, Version } from '@/api/types'
+import type { Activity, ActivityKind, PhysicalFile, Priority, TaskStatus, Version } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useTopicsStore } from '@/stores/topics'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
+import { useActivitiesStore } from '@/stores/activities'
+import { useArchiveStore } from '@/stores/archive'
 import { STATUS_DOT } from '@/lib/meta'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
@@ -17,11 +19,19 @@ import AppModal from '@/components/AppModal.vue'
 import FolderTree from '@/components/FolderTree.vue'
 import FileTable from '@/components/FileTable.vue'
 import VersionTable from '@/components/VersionTable.vue'
+import ActivityTimeline from '@/components/ActivityTimeline.vue'
 
 type Tab = '任务详情' | '工作文件' | '文档版本' | '办理记录'
 const TABS: Tab[] = ['任务详情', '工作文件', '文档版本', '办理记录']
 const ALL_STATUSES: TaskStatus[] = ['待办', '进行中', '待验收', '已完成', '已取消']
 const ALL_PRIORITIES: Priority[] = ['普通', '高', '紧急']
+const ACTIVITY_KINDS: { value: ActivityKind; label: string }[] = [
+  { value: 'work', label: '办理记录' },
+  { value: 'opinion', label: '意见记录' },
+  { value: 'plan', label: '工作计划' },
+  { value: 'note', label: '备注' },
+]
+const RESULT_TYPES = ['报告', '方案', '制度', '清单', '技术文档', '其他']
 const FILE_FOLDERS = [
   { key: '全部', label: '全部文件' },
   { key: '01-任务要求', label: '01-任务要求' },
@@ -36,6 +46,8 @@ const tasks = useTasksStore()
 const topics = useTopicsStore()
 const files = useFilesStore()
 const versions = useVersionsStore()
+const activities = useActivitiesStore()
+const archive = useArchiveStore()
 const { detail, detailLoading } = storeToRefs(tasks)
 
 const activeTab = ref<Tab>('任务详情')
@@ -46,6 +58,24 @@ const newSubtask = ref('')
 const reason = reactive({ open: false, status: '待办' as TaskStatus, text: '' })
 const fileFolder = ref('全部')
 const docId = ref<number | null>(null)
+
+// S3：办理记录 / 成果归档
+const activityKind = ref<ActivityKind>('work')
+const activityContent = ref('')
+const activitySaving = ref(false)
+const correctForm = reactive({ open: false, activity: null as Activity | null, text: '' })
+const showMarkResult = ref(false)
+const markResultForm = reactive({
+  versions: [] as Array<{ version: Version; docTitle: string }>,
+  versionId: null as number | null,
+  name: '',
+  resultType: '报告',
+  formedAt: '',
+  purpose: '',
+  error: '',
+})
+const showArchive = ref(false)
+const archiveForm = reactive({ noResultReason: '', error: '' })
 
 const taskId = computed(() => Number(route.params.id))
 
@@ -72,6 +102,9 @@ onMounted(async () => {
   await topics.fetchList()
   await load()
   await loadS2()
+  await loadS3()
+  const tab = route.query.tab as string | undefined
+  if (tab && (TABS as string[]).includes(tab)) activeTab.value = tab as Tab
 })
 
 async function load() {
@@ -88,6 +121,12 @@ async function loadS2() {
   await files.fetchFiles(id, undefined, undefined, true)
   await files.fetchDocuments(id)
   docId.value = files.documents.length > 0 ? files.documents[0].id : null
+}
+
+async function loadS3() {
+  const id = taskId.value
+  archive.resetValidation()
+  await Promise.all([activities.fetchList(id), archive.fetchResults({ taskId: id })])
 }
 
 watch(fileFolder, () => {
@@ -229,6 +268,137 @@ async function removeSubtask(id: number) {
     toast(errorMessage(e), 'error')
   }
 }
+
+// —— S3：办理记录 ——
+async function addActivity() {
+  if (!detail.value) return
+  const content = activityContent.value.trim()
+  if (!content) {
+    toast('请输入记录内容', 'error')
+    return
+  }
+  activitySaving.value = true
+  try {
+    await activities.add(detail.value.task.id, activityKind.value, content)
+    activityContent.value = ''
+    toast('办理记录已添加', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    activitySaving.value = false
+  }
+}
+
+function openCorrect(a: Activity) {
+  correctForm.activity = a
+  correctForm.text = a.content ?? ''
+  correctForm.open = true
+}
+
+async function submitCorrect() {
+  if (!detail.value || !correctForm.activity) return
+  const text = correctForm.text.trim()
+  if (!text) {
+    toast('请填写更正内容', 'error')
+    return
+  }
+  try {
+    await activities.correct(detail.value.task.id, correctForm.activity.id, text)
+    correctForm.open = false
+    toast('已更正，原文已留痕', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+// —— S3：成果与归档 ——
+async function loadTaskBusinessVersions(): Promise<Array<{ version: Version; docTitle: string }>> {
+  const out: Array<{ version: Version; docTitle: string }> = []
+  for (const d of files.documents) {
+    const vs = await client.list_versions({ documentId: d.id, kind: 'business' })
+    for (const v of vs) out.push({ version: v, docTitle: d.title })
+  }
+  return out
+}
+
+async function openMarkResult() {
+  markResultForm.error = ''
+  markResultForm.versions = await loadTaskBusinessVersions()
+  markResultForm.versionId = markResultForm.versions.length > 0 ? markResultForm.versions[0].version.id : null
+  markResultForm.name = ''
+  markResultForm.resultType = '报告'
+  markResultForm.formedAt = ''
+  markResultForm.purpose = ''
+  showMarkResult.value = true
+}
+
+async function submitMarkResult() {
+  if (!detail.value) return
+  if (markResultForm.versionId == null) {
+    markResultForm.error = '请选择成果版本（需先在版本中心标记业务版本）'
+    return
+  }
+  if (!markResultForm.name.trim()) {
+    markResultForm.error = '请填写成果名称'
+    return
+  }
+  markResultForm.error = ''
+  try {
+    await archive.markResult({
+      taskId: detail.value.task.id,
+      versionId: markResultForm.versionId,
+      name: markResultForm.name.trim(),
+      resultType: markResultForm.resultType || null,
+      formedAt: markResultForm.formedAt || null,
+      purpose: markResultForm.purpose.trim() || null,
+    })
+    showMarkResult.value = false
+    await Promise.all([archive.fetchResults({ taskId: detail.value.task.id }), activities.fetchList(detail.value.task.id)])
+    toast('成果已登记（版本已锁定保护）', 'success')
+  } catch (e) {
+    markResultForm.error = errorMessage(e)
+  }
+}
+
+async function runValidate() {
+  if (!detail.value) return
+  try {
+    const v = await archive.validateArchive(detail.value.task.id)
+    toast(v.pass ? '归档校验通过' : '归档校验未通过，请查看缺项', v.pass ? 'success' : 'error')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function openArchive() {
+  if (!detail.value) return
+  archiveForm.noResultReason = ''
+  archiveForm.error = ''
+  try {
+    await archive.validateArchive(detail.value.task.id)
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+    return
+  }
+  showArchive.value = true
+}
+
+async function submitArchive() {
+  if (!detail.value) return
+  archiveForm.error = ''
+  try {
+    await archive.archiveTask({
+      taskId: detail.value.task.id,
+      noResultReason: archiveForm.noResultReason.trim() || null,
+    })
+    showArchive.value = false
+    await Promise.all([archive.fetchResults({ taskId: detail.value.task.id }), activities.fetchList(detail.value.task.id)])
+    toast('任务已归档', 'success')
+  } catch (e) {
+    archiveForm.error = errorMessage(e)
+    await archive.validateArchive(detail.value.task.id).catch(() => undefined)
+  }
+}
 </script>
 
 <template>
@@ -319,23 +489,64 @@ async function removeSubtask(id: number) {
           </div>
         </div>
 
-        <div class="panel info">
-          <h3>任务成果</h3>
-          <div class="stats2">
-            <div class="stat2">
-              <b>{{ detail.fileCount }}</b>
-              <small>工作文件</small>
+        <div>
+          <div class="panel info">
+            <h3>任务成果</h3>
+            <div class="stats2">
+              <div class="stat2">
+                <b>{{ detail.fileCount }}</b>
+                <small>工作文件</small>
+              </div>
+              <div class="stat2">
+                <b>{{ detail.versionCount }}</b>
+                <small>文档版本</small>
+              </div>
             </div>
-            <div class="stat2">
-              <b>{{ detail.versionCount }}</b>
-              <small>文档版本</small>
+            <div class="field"><label>任务编号</label><div>{{ detail.task.code }}</div></div>
+            <div class="field"><label>所属专题</label><div>{{ topicName }}</div></div>
+            <div class="field"><label>任务类型</label><div>{{ detail.task.taskType || '—' }}</div></div>
+            <div class="field"><label>创建时间</label><div>{{ detail.task.createdAt }}</div></div>
+            <div class="field"><label>完成时间</label><div>{{ detail.task.completedAt || '—' }}</div></div>
+          </div>
+
+          <div class="panel info" style="margin-top: 16px">
+            <h3>成果与归档</h3>
+            <div v-if="archive.results.length === 0" class="muted" style="margin-bottom: 10px">尚未登记成果</div>
+            <div v-for="r in archive.results" :key="r.id" class="resrow">
+              <div class="restop">
+                <b>{{ r.name }}</b>
+                <span class="tag">{{ r.resultType ?? '成果' }}</span>
+              </div>
+              <small class="muted">{{ r.versionLabel ?? '—' }} · {{ r.formedAt ?? '未填写形成时间' }}</small>
+              <small v-if="r.purpose" class="muted resnote">{{ r.purpose }}</small>
+            </div>
+            <div class="actions">
+              <button type="button" @click="openMarkResult">登记成果</button>
+              <button type="button" @click="runValidate">校验归档</button>
+              <button type="button" class="primary" @click="openArchive">归档任务</button>
+            </div>
+            <div
+              v-if="archive.validation"
+              class="notice"
+              :class="{ warn: !archive.validation.pass }"
+              style="margin-top: 12px"
+            >
+              <template v-if="archive.validation.pass">归档校验通过，可执行归档。</template>
+              <template v-else>
+                归档校验未通过：
+                <ul class="misslist">
+                  <li v-for="m in archive.validation.missing" :key="m">{{ m }}</li>
+                </ul>
+              </template>
+            </div>
+            <div
+              v-if="archive.lastArchive && archive.lastArchive.taskId === detail.task.id"
+              class="notice"
+              style="margin-top: 12px"
+            >
+              已归档于 {{ archive.lastArchive.archivedAt }}（{{ archive.lastArchive.status }}）
             </div>
           </div>
-          <div class="field"><label>任务编号</label><div>{{ detail.task.code }}</div></div>
-          <div class="field"><label>所属专题</label><div>{{ topicName }}</div></div>
-          <div class="field"><label>任务类型</label><div>{{ detail.task.taskType || '—' }}</div></div>
-          <div class="field"><label>创建时间</label><div>{{ detail.task.createdAt }}</div></div>
-          <div class="field"><label>完成时间</label><div>{{ detail.task.completedAt || '—' }}</div></div>
         </div>
       </div>
 
@@ -379,15 +590,19 @@ async function removeSubtask(id: number) {
       </div>
 
       <!-- 办理记录 -->
-      <div v-else class="info">
-        <h3>办理记录</h3>
-        <div class="timeline">
-          <div class="event">
-            <b>创建任务</b>
-            <small>{{ detail.task.createdAt }}</small>
-          </div>
+      <div v-else class="info activity-tab">
+        <div class="acthead">
+          <h3>办理记录</h3>
+          <span class="muted">手动记录与系统自动事件（状态变更、成果登记等）按时间倒序留痕</span>
         </div>
-        <div class="notice">完整办理记录与归档将在 S3 提供。</div>
+        <div class="addact">
+          <select v-model="activityKind" aria-label="记录类型">
+            <option v-for="k in ACTIVITY_KINDS" :key="k.value" :value="k.value">{{ k.label }}</option>
+          </select>
+          <textarea v-model="activityContent" rows="2" placeholder="记录本次工作、意见或下一步计划…"></textarea>
+          <button type="button" class="primary" :disabled="activitySaving" @click="addActivity">添加记录</button>
+        </div>
+        <ActivityTimeline :activities="activities.items" @correct="openCorrect" />
       </div>
     </div>
   </div>
@@ -403,6 +618,83 @@ async function removeSubtask(id: number) {
     </label>
     <template #actions>
       <button type="button" class="primary" @click="confirmReason">确认</button>
+    </template>
+  </AppModal>
+
+  <AppModal :open="correctForm.open" title="更正办理记录" @close="correctForm.open = false">
+    <div v-if="correctForm.activity" class="notice" style="margin-bottom: 12px">
+      原文：{{ correctForm.activity.content }}
+    </div>
+    <label class="formgrid" style="grid-template-columns: 1fr">
+      <span>
+        更正内容
+        <textarea v-model="correctForm.text" rows="3"></textarea>
+      </span>
+    </label>
+    <small class="muted">更正后原文将保留在记录中（留痕），不覆盖历史。</small>
+    <template #actions>
+      <button type="button" class="primary" @click="submitCorrect">保存更正</button>
+    </template>
+  </AppModal>
+
+  <AppModal :open="showMarkResult" title="登记成果" @close="showMarkResult = false">
+    <div class="formgrid">
+      <label class="wide">
+        成果版本（业务版本）
+        <select v-model.number="markResultForm.versionId">
+          <option :value="null">请选择</option>
+          <option v-for="v in markResultForm.versions" :key="v.version.id" :value="v.version.id">
+            {{ v.docTitle }} · {{ v.version.label ?? `#${v.version.id}` }}（{{ v.version.bizKind ?? '业务稿' }}）
+          </option>
+        </select>
+      </label>
+      <label class="wide">
+        成果名称
+        <input v-model="markResultForm.name" placeholder="例如：大模型准入与管理指引（定稿）" />
+      </label>
+      <label>
+        成果类型
+        <select v-model="markResultForm.resultType">
+          <option v-for="t in RESULT_TYPES" :key="t">{{ t }}</option>
+        </select>
+      </label>
+      <label>
+        形成时间
+        <input v-model="markResultForm.formedAt" type="date" />
+      </label>
+      <label class="wide">
+        用途说明
+        <input v-model="markResultForm.purpose" placeholder="成果用途或报送对象" />
+      </label>
+      <div v-if="markResultForm.versions.length === 0" class="wide notice warn">
+        该任务暂无业务版本，请先在版本中心「标记关键版本」。
+      </div>
+      <div v-if="markResultForm.error" class="wide notice warn">{{ markResultForm.error }}</div>
+    </div>
+    <template #actions>
+      <button type="button" class="primary" @click="submitMarkResult">登记成果</button>
+    </template>
+  </AppModal>
+
+  <AppModal :open="showArchive" title="归档任务" @close="showArchive = false">
+    <template v-if="archive.validation">
+      <div v-if="archive.validation.pass" class="notice">
+        归档校验通过。将生成归档清单、锁定成果版本，原目录不移动。
+      </div>
+      <div v-else class="notice warn">
+        归档校验未通过，缺项如下：
+        <ul class="misslist">
+          <li v-for="m in archive.validation.missing" :key="m">{{ m }}</li>
+        </ul>
+      </div>
+    </template>
+    <div class="field" style="margin-top: 12px">
+      <label>无成果说明</label>
+      <input v-model="archiveForm.noResultReason" placeholder="若无登记成果，请说明原因（有成果可留空）" />
+    </div>
+    <div v-if="archiveForm.error" class="notice warn">{{ archiveForm.error }}</div>
+    <template #actions>
+      <button type="button" class="primary" @click="submitArchive">确认归档</button>
     </template>
   </AppModal>
 </template>
@@ -542,6 +834,64 @@ async function removeSubtask(id: number) {
 @media (max-width: 1000px) {
   .detailgrid {
     grid-template-columns: 1fr;
+  }
+}
+.acthead {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.acthead h3 {
+  margin: 0;
+}
+.addact {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+.addact select {
+  width: 130px;
+}
+.addact textarea {
+  flex: 1;
+  min-height: 44px;
+  resize: vertical;
+}
+.resrow {
+  padding: 10px 12px;
+  border: 1px solid #e0e7e2;
+  border-radius: 9px;
+  margin-bottom: 8px;
+  background: #fbfdfc;
+}
+.restop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.restop b {
+  color: #1c4c3d;
+}
+.resnote {
+  display: block;
+  margin-top: 2px;
+}
+.misslist {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+.notice.warn {
+  background: #fdf1e3;
+  color: #8a5a16;
+}
+@media (max-width: 650px) {
+  .addact {
+    flex-wrap: wrap;
   }
 }
 </style>

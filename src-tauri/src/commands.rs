@@ -2,9 +2,10 @@ use crate::contract::{from_result, CmdResult};
 use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
-    AppConfig, CreateTaskInput, DeleteResult, Document, GroupSuggestion, JobId, JobInfo,
-    ListTasksInput, OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult, Task,
-    TaskDetail, Topic, UpdateTaskInput, Version, WatchStatus, Workspace,
+    Activity, AppConfig, Archive, ArchiveValidation, CreateTaskInput, DeleteResult, Diagnostics,
+    Document, GroupSuggestion, JobId, JobInfo, ListTasksInput, OpenPathResult, PhysicalFile,
+    Progress, ProgressEvent, RestoreResult, Task, TaskDetail, TaskResult, Topic, UpdateTaskInput,
+    VerifyResult, Version, WatchStatus, Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -481,4 +482,203 @@ pub fn get_job(jobs: State<JobRegistry>, job_id: String) -> CmdResult<JobInfo> {
 pub fn cancel_job(jobs: State<JobRegistry>, job_id: String) -> CmdResult<OpenPathResult> {
     jobs.inner().cancel(&job_id);
     CmdResult::ok(OpenPathResult {})
+}
+
+// ===== S3：办理记录 / 成果 / 归档 / 备份 / 诊断 =====
+
+#[command(rename_all = "camelCase")]
+pub fn add_activity(
+    state: State<Db>,
+    task_id: i64,
+    kind: String,
+    content: String,
+    summary: Option<String>,
+) -> CmdResult<Activity> {
+    handle(&state, |c| {
+        services::activity::add_activity(c, task_id, &kind, &content, summary.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_activity(state: State<Db>, task_id: i64) -> CmdResult<Vec<Activity>> {
+    handle(&state, |c| services::activity::list_activity(c, task_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn correct_activity(state: State<Db>, id: i64, content: String) -> CmdResult<Activity> {
+    handle(&state, |c| services::activity::correct_activity(c, id, &content))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn mark_result(
+    state: State<Db>,
+    task_id: i64,
+    version_id: i64,
+    name: String,
+    result_type: Option<String>,
+    formed_at: Option<String>,
+    purpose: Option<String>,
+) -> CmdResult<TaskResult> {
+    handle(&state, |c| {
+        services::result::mark_result(
+            c,
+            task_id,
+            version_id,
+            &name,
+            result_type.as_deref(),
+            formed_at.as_deref(),
+            purpose.as_deref(),
+        )
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_results(
+    state: State<Db>,
+    task_id: Option<i64>,
+    topic_id: Option<i64>,
+    result_type: Option<String>,
+) -> CmdResult<Vec<TaskResult>> {
+    handle(&state, |c| {
+        services::result::list_results(c, task_id, topic_id, result_type.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn validate_archive(state: State<Db>, task_id: i64) -> CmdResult<ArchiveValidation> {
+    handle(&state, |c| services::archive::validate_archive(c, task_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn archive_task(
+    state: State<Db>,
+    task_id: i64,
+    no_result_reason: Option<String>,
+) -> CmdResult<Archive> {
+    handle(&state, |c| {
+        services::archive::archive_task(c, task_id, no_result_reason.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn export_backup(
+    app: AppHandle,
+    db_path: State<DbPath>,
+    jobs: State<JobRegistry>,
+    dest_path: String,
+    include_originals: bool,
+) -> CmdResult<JobId> {
+    let registry = jobs.inner().clone();
+    let job_id = registry.register("backup");
+    let db = db_path.0.clone();
+    let app = app.clone();
+    let jid = job_id.clone();
+    std::thread::spawn(move || {
+        let conn = match crate::db::open(std::path::Path::new(&db)) {
+            Ok(c) => c,
+            Err(e) => {
+                registry.fail(&jid, e.error_code(), e.to_string());
+                return;
+            }
+        };
+        let cancel_jid = jid.clone();
+        let cancel_reg = registry.clone();
+        let mut progress = |p: Progress| {
+            jobs::emit_progress(
+                &app,
+                &ProgressEvent {
+                    job_id: jid.clone(),
+                    kind: "backup".into(),
+                    phase: p.phase.clone(),
+                    done: p.done,
+                    total: p.total,
+                    message: p.message,
+                },
+            );
+        };
+        let result = services::backup::export_backup_sync(
+            &conn,
+            &dest_path,
+            include_originals,
+            &mut progress,
+            &move || cancel_reg.is_cancelled(&cancel_jid),
+        );
+        match result {
+            Ok(path) => registry.finish(&jid, Some(serde_json::json!({ "backupPath": path }))),
+            Err(e) => registry.fail(&jid, e.error_code(), e.to_string()),
+        }
+    });
+    CmdResult::ok(JobId { job_id })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn verify_backup(backup_path: String) -> CmdResult<VerifyResult> {
+    match services::backup::verify_backup(&backup_path) {
+        Ok(v) => CmdResult::ok(v),
+        Err(e) => CmdResult::err(&e),
+    }
+}
+
+#[command(rename_all = "camelCase")]
+pub fn restore_backup(
+    app: AppHandle,
+    jobs: State<JobRegistry>,
+    backup_path: String,
+    dest_dir: String,
+) -> CmdResult<JobId> {
+    let registry = jobs.inner().clone();
+    let job_id = registry.register("restore");
+    let app = app.clone();
+    let jid = job_id.clone();
+    std::thread::spawn(move || {
+        let cancel_jid = jid.clone();
+        let cancel_reg = registry.clone();
+        let mut progress = |p: Progress| {
+            jobs::emit_progress(
+                &app,
+                &ProgressEvent {
+                    job_id: jid.clone(),
+                    kind: "restore".into(),
+                    phase: p.phase.clone(),
+                    done: p.done,
+                    total: p.total,
+                    message: p.message,
+                },
+            );
+        };
+        let result = services::backup::restore_backup_sync(
+            &backup_path,
+            &dest_dir,
+            &mut progress,
+            &move || cancel_reg.is_cancelled(&cancel_jid),
+        );
+        match result {
+            Ok(path) => registry.finish(&jid, Some(serde_json::json!({ "restorePath": path }))),
+            Err(e) => registry.fail(&jid, e.error_code(), e.to_string()),
+        }
+    });
+    CmdResult::ok(JobId { job_id })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn get_diagnostics(
+    state: State<Db>,
+    db_path: State<DbPath>,
+    watch: State<WatchManager>,
+    jobs: State<JobRegistry>,
+) -> CmdResult<Diagnostics> {
+    let ws = watch.inner().status();
+    let errors = jobs.inner().recent_errors();
+    let dbp = db_path.0.clone();
+    handle(&state, |c| {
+        services::diagnostics::collect(c, ws.running, Some(std::path::Path::new(&dbp)), errors)
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn export_logs(state: State<Db>, dest_path: String) -> CmdResult<OpenPathResult> {
+    handle(&state, |c| {
+        services::diagnostics::export_logs(c, &dest_path)?;
+        Ok(OpenPathResult {})
+    })
 }

@@ -294,3 +294,102 @@ export interface SetVersionConfigInput {
   capacityMb?: number
   ignoreRules?: string[]
 }
+
+// ===== S3：归档·备份·可靠性（CONTRACT-S3.md v3，已冻结） =====
+
+export type ActivityActor = 'user' | 'system'
+export type ActivityKind = 'work' | 'opinion' | 'plan' | 'note' | 'event'
+
+export interface Activity {
+  id: number
+  taskId: number
+  actor: ActivityActor
+  kind: ActivityKind
+  action: string
+  summary: string | null
+  content: string | null
+  occurredAt: string
+  correctedAt: string | null
+  originalContent: string | null
+}
+
+export interface Result {
+  id: number
+  taskId: number
+  versionId: number
+  name: string
+  resultType: string | null
+  formedAt: string | null
+  purpose: string | null
+  createdAt: string
+  documentTitle: string
+  versionLabel: string | null
+  blobHash: string
+}
+
+export interface Archive {
+  id: number
+  taskId: number
+  manifest: string
+  status: '已归档' | '归档异常'
+  archivedAt: string
+}
+
+export interface ArchiveValidation {
+  pass: boolean
+  missing: string[]
+}
+
+export interface Diagnostics {
+  watchRunning: boolean
+  lastScanAt: string | null
+  missingFiles: { fileId: number; path: string }[]
+  recentErrors: { at: string; code: string; message: string }[]
+  dbSizeBytes: number
+  snapshotCount: number
+  snapshotBytes: number
+}
+
+// —— S3 命令入参 ——
+export interface AddActivityInput {
+  taskId: number
+  kind: ActivityKind
+  content: string
+  summary?: string | null
+}
+export interface CorrectActivityInput {
+  id: number
+  content: string
+}
+export interface MarkResultInput {
+  taskId: number
+  versionId: number
+  name: string
+  resultType?: string | null
+  formedAt?: string | null
+  purpose?: string | null
+}
+export interface ListResultsInput {
+  taskId?: number
+  topicId?: number
+  resultType?: string
+}
+export interface ArchiveTaskInput {
+  taskId: number
+  noResultReason?: string | null
+}
+export interface ExportBackupInput {
+  destPath: string
+  includeOriginals: boolean
+}
+export interface RestoreBackupInput {
+  backupPath: string
+  destDir: string
+}
+export interface VerifyBackupResult {
+  ok: boolean
+  issues: string[]
+}
+export interface ExportLogsInput {
+  destPath: string
+}

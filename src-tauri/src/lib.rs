@@ -83,6 +83,18 @@ pub fn run() {
             commands::cleanup_snapshots,
             commands::get_job,
             commands::cancel_job,
+            commands::add_activity,
+            commands::list_activity,
+            commands::correct_activity,
+            commands::mark_result,
+            commands::list_results,
+            commands::validate_archive,
+            commands::archive_task,
+            commands::export_backup,
+            commands::verify_backup,
+            commands::restore_backup,
+            commands::get_diagnostics,
+            commands::export_logs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

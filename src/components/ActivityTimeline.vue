@@ -1,0 +1,111 @@
+<script setup lang="ts">
+import type { Activity } from '@/api/types'
+
+defineProps<{ activities: Activity[] }>()
+const emit = defineEmits<{ (e: 'correct', activity: Activity): void }>()
+
+const KIND_LABEL: Record<string, string> = {
+  work: '办理',
+  opinion: '意见',
+  plan: '计划',
+  note: '备注',
+  event: '事件',
+}
+
+function kindLabel(kind: string): string {
+  return KIND_LABEL[kind] ?? kind
+}
+</script>
+
+<template>
+  <div class="timeline">
+    <div v-if="activities.length === 0" class="muted empty-tip">暂无办理记录</div>
+    <div v-for="a in activities" :key="a.id" class="event" :class="a.actor">
+      <div class="ehead">
+        <b>{{ a.action }}</b>
+        <span class="tag" :class="a.actor === 'system' ? 'sys' : 'normal'">
+          {{ a.actor === 'system' ? '系统自动' : '手动记录' }}
+        </span>
+        <span v-if="a.actor === 'user'" class="tag">{{ kindLabel(a.kind) }}</span>
+        <small class="muted">{{ a.occurredAt }}</small>
+        <button v-if="a.actor === 'user'" type="button" class="ghost op" @click="emit('correct', a)">
+          更正
+        </button>
+      </div>
+      <p v-if="a.content" class="content">{{ a.content }}</p>
+      <small v-if="a.summary" class="muted summary">{{ a.summary }}</small>
+      <div v-if="a.correctedAt" class="corrected">
+        <small class="muted">已更正于 {{ a.correctedAt }}（原文已留痕）</small>
+        <div v-if="a.originalContent" class="orig">原文：{{ a.originalContent }}</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.timeline {
+  border-left: 2px solid #cee2d8;
+  margin: 15px 0 0 8px;
+  padding-left: 17px;
+}
+.empty-tip {
+  padding: 6px 0;
+}
+.event {
+  position: relative;
+  padding: 0 0 18px;
+}
+.event:before {
+  content: '';
+  position: absolute;
+  left: -23px;
+  top: 6px;
+  border: 2px solid white;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #3a8b73;
+}
+.event.system:before {
+  background: #8aa5b8;
+}
+.ehead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ehead b {
+  color: #2c4a3e;
+}
+.ehead .op {
+  padding: 2px 8px;
+  color: #246c58;
+  margin-left: auto;
+}
+.tag.sys {
+  background: #e8eef3;
+  color: #4a6478;
+}
+.content {
+  margin: 6px 0 0;
+  color: #3b4a44;
+  white-space: pre-wrap;
+}
+.summary {
+  display: block;
+  margin-top: 4px;
+}
+.corrected {
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: #f4f8f6;
+  border-radius: 7px;
+}
+.orig {
+  margin-top: 4px;
+  color: #7d8f84;
+  font-size: 12px;
+  text-decoration: line-through;
+}
+</style>

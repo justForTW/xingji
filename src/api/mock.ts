@@ -1,9 +1,14 @@
-// 浏览器 mock 适配器（CONTRACT §5 + CONTRACT-S2 §5）：内存 + localStorage 持久化。
-// 样例数据与原型一致（W-026~W-033 八个任务、四个专题；W-026 附带文件/文档/版本样例），校验规则与契约 §2 一致。
+// 浏览器 mock 适配器（CONTRACT §5 + CONTRACT-S2 + CONTRACT-S3）：内存 + localStorage 持久化。
+// 样例数据与原型一致（W-026~W-033 八个任务、四个专题；W-026 附带文件/文档/版本样例）；S3 办理记录/成果/归档/诊断/备份演示。
 import type {
+  Activity,
+  ActivityKind,
   AppConfig,
+  Archive,
+  ArchiveValidation,
   BizKind,
   CmdResult,
+  Diagnostics,
   Document,
   ErrorCode,
   FolderStrategy,
@@ -14,6 +19,7 @@ import type {
   JobStatus,
   PhysicalFile,
   Priority,
+  Result,
   Task,
   TaskDetail,
   TaskStatus,
@@ -24,7 +30,14 @@ import type {
   Workspace,
 } from './types'
 
-const LS_KEY = 'xingji.mock.v2'
+const LS_KEY = 'xingji.mock.v3'
+
+interface MockBackup {
+  path: string
+  createdAt: string
+  includeOriginals: boolean
+  valid: boolean
+}
 
 interface MockDb {
   config: AppConfig
@@ -34,6 +47,11 @@ interface MockDb {
   physicalFiles: PhysicalFile[]
   documents: Document[]
   versions: Version[]
+  activities: Activity[]
+  results: Result[]
+  archives: Archive[]
+  backups: MockBackup[]
+  recentErrors: { at: string; code: string; message: string }[]
   nextTopicId: number
   nextTaskId: number
   nextWorkspaceId: number
@@ -41,6 +59,9 @@ interface MockDb {
   nextFileId: number
   nextDocumentId: number
   nextVersionId: number
+  nextActivityId: number
+  nextResultId: number
+  nextArchiveId: number
 }
 
 function err<T = never>(code: ErrorCode, message: string): CmdResult<T> {
@@ -160,6 +181,24 @@ function seedWorkspaces(): Workspace[] {
       scannedAt: '2026-12-25 11:00:00',
       createdAt: '2026-12-20 10:00:00',
     },
+    {
+      id: 2,
+      taskId: 4,
+      rootPath: '~/Work/制度建设/W-029_大模型准入与管理指引',
+      mode: 'primary',
+      status: 'active',
+      scannedAt: '2026-12-22 17:00:00',
+      createdAt: '2026-12-20 10:00:00',
+    },
+    {
+      id: 3,
+      taskId: 7,
+      rootPath: '~/Work/综合管理/W-032_人工智能专题培训方案',
+      mode: 'primary',
+      status: 'active',
+      scannedAt: '2026-12-22 16:00:00',
+      createdAt: '2026-12-20 10:00:00',
+    },
   ]
 }
 
@@ -186,6 +225,24 @@ function seedDocuments(): Document[] {
       versionCount: 4,
       createdAt: '2026-12-23 15:10:00',
     },
+    {
+      id: 2,
+      taskId: 4,
+      title: '大模型准入与管理指引',
+      currentVersionId: 5,
+      fileCount: 0,
+      versionCount: 1,
+      createdAt: '2026-12-22 16:30:00',
+    },
+    {
+      id: 3,
+      taskId: 7,
+      title: '人工智能专题培训方案',
+      currentVersionId: 6,
+      fileCount: 0,
+      versionCount: 1,
+      createdAt: '2026-12-22 15:30:00',
+    },
   ]
 }
 
@@ -196,7 +253,7 @@ function seedVersions(): Version[] {
     { id: 3, label: 'V0.3', bizKind: '汇报稿', note: '完善统一入口及模型接入方案', createdAt: '2026-12-24 16:42:00', size: 83968, current: false },
     { id: 4, label: 'V0.4', bizKind: '自定义', note: '补充现有系统改造及工具建设任务', createdAt: '2026-12-25 09:16:00', size: 88064, current: true },
   ]
-  return base.map((v) => ({
+  const task1: Version[] = base.map((v) => ({
     id: v.id,
     documentId: 1,
     fileId: 5,
@@ -213,6 +270,71 @@ function seedVersions(): Version[] {
     isCurrent: v.current,
     bizKind: v.bizKind,
   }))
+  const others: Version[] = [
+    {
+      id: 5,
+      documentId: 2,
+      fileId: null,
+      blobHash: 'sha256-r4v1',
+      label: 'V1.0',
+      kind: 'business',
+      note: '正式发布版',
+      trigger: 'manual',
+      createdAt: '2026-12-22 16:50:00',
+      protected: true,
+      restoredFrom: null,
+      size: 120000,
+      sourcePath: null,
+      isCurrent: true,
+      bizKind: '定稿',
+    },
+    {
+      id: 6,
+      documentId: 3,
+      fileId: null,
+      blobHash: 'sha256-r7v1',
+      label: 'V1.0',
+      kind: 'business',
+      note: '培训方案定稿',
+      trigger: 'manual',
+      createdAt: '2026-12-22 15:50:00',
+      protected: true,
+      restoredFrom: null,
+      size: 88000,
+      sourcePath: null,
+      isCurrent: true,
+      bizKind: '定稿',
+    },
+  ]
+  return [...task1, ...others]
+}
+
+function seedActivities(): Activity[] {
+  return [
+    { id: 1, taskId: 1, actor: 'system', kind: 'event', action: '创建任务', summary: '创建任务「AICoding技术侧推广方案」', content: null, occurredAt: '2026-12-20 10:00:00', correctedAt: null, originalContent: null },
+    { id: 2, taskId: 1, actor: 'system', kind: 'event', action: '状态变更：待办 → 进行中', summary: null, content: null, occurredAt: '2026-12-21 09:00:00', correctedAt: null, originalContent: null },
+    { id: 3, taskId: 1, actor: 'user', kind: 'work', action: '记录', summary: null, content: '完成报告初稿框架，梳理工具建设方案与统一接入方式。', occurredAt: '2026-12-23 15:10:00', correctedAt: null, originalContent: null },
+    { id: 4, taskId: 1, actor: 'user', kind: 'opinion', action: '记录', summary: null, content: '领导意见：补充现有系统改造范围与投入测算。', occurredAt: '2026-12-24 16:40:00', correctedAt: null, originalContent: null },
+    { id: 5, taskId: 1, actor: 'system', kind: 'event', action: '标记关键版本', summary: 'V0.4 补充现有系统改造及工具建设任务', content: null, occurredAt: '2026-12-25 09:16:00', correctedAt: null, originalContent: null },
+    { id: 6, taskId: 4, actor: 'system', kind: 'event', action: '创建任务', summary: '创建任务「大模型准入与管理指引」', content: null, occurredAt: '2026-12-20 10:00:00', correctedAt: null, originalContent: null },
+    { id: 7, taskId: 4, actor: 'system', kind: 'event', action: '状态变更：进行中 → 待验收', summary: null, content: null, occurredAt: '2026-12-22 16:00:00', correctedAt: null, originalContent: null },
+    { id: 8, taskId: 4, actor: 'system', kind: 'event', action: '状态变更：待验收 → 已完成', summary: null, content: null, occurredAt: '2026-12-22 17:00:00', correctedAt: null, originalContent: null },
+  ]
+}
+
+function seedResults(): Result[] {
+  return [
+    { id: 1, taskId: 1, versionId: 4, name: 'AICoding技术侧推广方案（汇报稿）', resultType: '报告', formedAt: '2026-12-25', purpose: '向管理层汇报技术侧推广方案', createdAt: '2026-12-25 09:30:00', documentTitle: '关于AICoding技术侧推广方案的报告', versionLabel: 'V0.4', blobHash: 'sha256-88064-4' },
+    { id: 2, taskId: 4, versionId: 5, name: '大模型准入与管理指引（定稿）', resultType: '制度', formedAt: '2026-12-22', purpose: '规范大模型准入与使用管理', createdAt: '2026-12-22 17:10:00', documentTitle: '大模型准入与管理指引', versionLabel: 'V1.0', blobHash: 'sha256-r4v1' },
+    { id: 3, taskId: 7, versionId: 6, name: '人工智能专题培训方案（定稿）', resultType: '方案', formedAt: '2026-12-22', purpose: '面向全员开展 AI 专题培训', createdAt: '2026-12-22 16:10:00', documentTitle: '人工智能专题培训方案', versionLabel: 'V1.0', blobHash: 'sha256-r7v1' },
+  ]
+}
+
+function seedRecentErrors(): { at: string; code: string; message: string }[] {
+  return [
+    { at: '2026-12-24 11:20:00', code: 'IO', message: '监听目录时发现 1 个文件被外部删除，已标记为缺失' },
+    { at: '2026-12-25 09:18:00', code: 'PERMISSION', message: '打开路径越界被拒绝（已拦截，未执行）' },
+  ]
 }
 
 function seedDb(): MockDb {
@@ -232,13 +354,21 @@ function seedDb(): MockDb {
     physicalFiles: seedFiles(),
     documents: seedDocuments(),
     versions: seedVersions(),
+    activities: seedActivities(),
+    results: seedResults(),
+    archives: [],
+    backups: [],
+    recentErrors: seedRecentErrors(),
     nextTopicId: 5,
     nextTaskId: 9,
-    nextWorkspaceId: 2,
+    nextWorkspaceId: 4,
     nextCode: 34,
     nextFileId: 8,
-    nextDocumentId: 2,
-    nextVersionId: 5,
+    nextDocumentId: 4,
+    nextVersionId: 7,
+    nextActivityId: 9,
+    nextResultId: 4,
+    nextArchiveId: 1,
   }
 }
 
@@ -381,6 +511,23 @@ function applyFolderStrategy(
   return { workspace: makeWorkspace(task, dir) }
 }
 
+function addSystemActivity(taskId: number, action: string, summary: string | null = null): Activity {
+  const a: Activity = {
+    id: db.nextActivityId++,
+    taskId,
+    actor: 'system',
+    kind: 'event',
+    action,
+    summary,
+    content: null,
+    occurredAt: nowStamp(),
+    correctedAt: null,
+    originalContent: null,
+  }
+  db.activities.push(a)
+  return a
+}
+
 function createTask(args: Record<string, unknown>): CmdResult<TaskDetail> {
   const title = String(args.title ?? '').trim()
   if (!title) return err('VALIDATION', '任务名称不能为空')
@@ -429,6 +576,7 @@ function createTask(args: Record<string, unknown>): CmdResult<TaskDetail> {
   const strategy = (args.folderStrategy as FolderStrategy) ?? 'none'
   const { workspace, message } = applyFolderStrategy(task, strategy, args.bindPath as string | null)
   db.tasks.push(task)
+  addSystemActivity(task.id, '创建任务', `创建任务「${title}」`)
   save()
   return ok<TaskDetail>({ task, subtasks: [], workspace, fileCount: 0, versionCount: 0 }, message)
 }
@@ -456,6 +604,7 @@ function transition(task: Task, status: TaskStatus, reason?: string): CmdResult<
   }
   task.status = status
   task.updatedAt = nowStamp()
+  addSystemActivity(task.id, `状态变更：${from} → ${status}`, reason && reason.trim() ? `原因：${reason.trim()}` : null)
   save()
   return ok(task)
 }
@@ -488,20 +637,24 @@ function phaseLabel(phase: JobProgress['phase']): string {
   }
 }
 
-/** 模拟一个长任务：分步推送 progress，结束后置 completed 并执行回调。 */
-function startJob(kind: string, total: number, onComplete: () => void): string {
+/** 模拟一个长任务：分步推送 progress，结束后置 completed 并记录回调结果。 */
+function startJob(kind: string, total: number, onComplete: () => unknown): string {
   const jobId = `job-${++jobSeq}`
   jobs.set(jobId, { jobId, kind, status: 'running' })
   const phases: JobProgress['phase'][] =
-    kind === 'cleanup' ? ['cleaning'] : ['scanning', 'hashing', 'snapshotting']
+    kind === 'cleanup'
+      ? ['cleaning']
+      : kind === 'backup' || kind === 'restore'
+        ? ['hashing', 'snapshotting']
+        : ['scanning', 'hashing', 'snapshotting']
   let done = 0
   const tick = () => {
     done += 1
     const phase = phases[Math.min(done - 1, phases.length - 1)]
     emitProgress({ jobId, kind, phase, done, total, message: `${phaseLabel(phase)} ${done}/${total}` })
     if (done >= total) {
-      onComplete()
-      jobs.set(jobId, { ...jobs.get(jobId)!, status: 'completed' })
+      const result = onComplete()
+      jobs.set(jobId, { ...jobs.get(jobId)!, status: 'completed', result })
       emitProgress({ jobId, kind, phase, done: total, total, message: '完成' })
     } else {
       setTimeout(tick, 90)
@@ -509,6 +662,39 @@ function startJob(kind: string, total: number, onComplete: () => void): string {
   }
   setTimeout(tick, 50)
   return jobId
+}
+
+// —— S3 归档校验与活动辅助 ——
+const ACTIVITY_KIND_ACTION: Record<ActivityKind, string> = {
+  work: '办理记录',
+  opinion: '意见记录',
+  plan: '工作计划',
+  note: '备注',
+  event: '事件',
+}
+
+function computeArchiveValidation(taskId: number, noResultReason?: string | null): ArchiveValidation {
+  const task = findTask(taskId)
+  const missing: string[] = []
+  if (!task) return { pass: false, missing: ['任务不存在'] }
+  if (task.status !== '待验收' && task.status !== '已完成') {
+    missing.push(`任务状态须为「待验收」或「已完成」（当前：${task.status}）`)
+  }
+  const incomplete = db.tasks.filter((x) => x.parentId === taskId && x.status !== '已完成')
+  if (incomplete.length > 0) {
+    missing.push(`存在 ${incomplete.length} 个未完成子任务，须先完成子任务`)
+  }
+  const results = db.results.filter((r) => r.taskId === taskId)
+  if (results.length === 0 && !(noResultReason && noResultReason.trim())) {
+    missing.push('尚无登记成果（无成果归档须填写原因说明）')
+  }
+  for (const r of results) {
+    const v = db.versions.find((x) => x.id === r.versionId)
+    if (!v || v.blobHash !== r.blobHash) {
+      missing.push(`成果「${r.name}」引用的版本快照缺失或不一致`)
+    }
+  }
+  return { pass: missing.length === 0, missing }
 }
 
 // —— 命令分发 ——
@@ -913,6 +1099,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       doc.currentVersionId = v.id
       if (file) file.currentVersionLabel = label
       db.versions.push(v)
+      if (doc.taskId != null) addSystemActivity(doc.taskId, '标记关键版本', `${label}${args.note ? ` ${String(args.note)}` : ''}`)
       save()
       return ok(v)
     }
@@ -945,6 +1132,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const doc = db.documents.find((d) => d.id === v.documentId)
       if (doc) doc.currentVersionId = restored.id
       db.versions.push(restored)
+      if (doc && doc.taskId != null) addSystemActivity(doc.taskId, '恢复版本', `恢复自 ${v.label ?? `#${v.id}`}`)
       save()
       const path = args.targetPath ? String(args.targetPath) : v.sourcePath ?? ''
       return ok({ newVersionId: restored.id, path, hash: v.blobHash })
@@ -977,6 +1165,233 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const j = jobs.get(jobId)
       if (!j) return err('NOT_FOUND', '作业不存在')
       jobs.set(jobId, { ...j, status: 'cancelled' })
+      return ok(undefined)
+    }
+
+    // ===== S3：办理记录 / 成果 / 归档 / 备份 / 诊断 =====
+    case 'add_activity': {
+      const taskId = Number(args.taskId)
+      if (!findTask(taskId)) return err('NOT_FOUND', '任务不存在')
+      const content = String(args.content ?? '').trim()
+      if (!content) return err('VALIDATION', '记录内容不能为空')
+      const kind = (args.kind as ActivityKind) ?? 'work'
+      if (!['work', 'opinion', 'plan', 'note', 'event'].includes(kind)) {
+        return err('INVALID_ARG', `非法记录类型：${kind}`)
+      }
+      const a: Activity = {
+        id: db.nextActivityId++,
+        taskId,
+        actor: 'user',
+        kind,
+        action: ACTIVITY_KIND_ACTION[kind],
+        summary: args.summary != null ? String(args.summary) : null,
+        content,
+        occurredAt: nowStamp(),
+        correctedAt: null,
+        originalContent: null,
+      }
+      db.activities.push(a)
+      save()
+      return ok(a)
+    }
+
+    case 'list_activity': {
+      const taskId = Number(args.taskId)
+      if (!findTask(taskId)) return err('NOT_FOUND', '任务不存在')
+      const list = db.activities
+        .filter((a) => a.taskId === taskId)
+        .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.id - a.id)
+      return ok(list)
+    }
+
+    case 'correct_activity': {
+      const a = db.activities.find((x) => x.id === Number(args.id))
+      if (!a) return err('NOT_FOUND', '记录不存在')
+      const content = String(args.content ?? '').trim()
+      if (!content) return err('VALIDATION', '更正内容不能为空')
+      if (a.content === content) return ok(a)
+      if (a.originalContent == null) a.originalContent = a.content
+      a.content = content
+      a.correctedAt = nowStamp()
+      save()
+      return ok(a)
+    }
+
+    case 'mark_result': {
+      const taskId = Number(args.taskId)
+      if (!findTask(taskId)) return err('NOT_FOUND', '任务不存在')
+      const v = db.versions.find((x) => x.id === Number(args.versionId))
+      if (!v) return err('NOT_FOUND', '版本不存在')
+      const doc = db.documents.find((d) => d.id === v.documentId)
+      if (!doc || doc.taskId !== taskId) return err('VALIDATION', '成果版本须属于该任务的逻辑文档')
+      if (v.kind !== 'business') return err('VALIDATION', '成果须引用业务版本（非技术快照）')
+      const name = String(args.name ?? '').trim()
+      if (!name) return err('VALIDATION', '成果名称不能为空')
+      v.protected = true
+      const result: Result = {
+        id: db.nextResultId++,
+        taskId,
+        versionId: v.id,
+        name,
+        resultType: args.resultType != null ? String(args.resultType) : null,
+        formedAt: args.formedAt != null ? String(args.formedAt) : null,
+        purpose: args.purpose != null ? String(args.purpose) : null,
+        createdAt: nowStamp(),
+        documentTitle: doc.title,
+        versionLabel: v.label,
+        blobHash: v.blobHash,
+      }
+      db.results.push(result)
+      addSystemActivity(taskId, '登记成果', `登记成果「${name}」`)
+      save()
+      return ok(result)
+    }
+
+    case 'list_results': {
+      const taskId = args.taskId != null ? Number(args.taskId) : undefined
+      const topicId = args.topicId != null ? Number(args.topicId) : undefined
+      const resultType = args.resultType ? String(args.resultType) : undefined
+      let list = db.results.filter((r) => {
+        if (taskId !== undefined && r.taskId !== taskId) return false
+        if (topicId !== undefined) {
+          const t = findTask(r.taskId)
+          if (!t || t.topicId !== topicId) return false
+        }
+        if (resultType && r.resultType !== resultType) return false
+        return true
+      })
+      list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      return ok(list)
+    }
+
+    case 'validate_archive': {
+      const taskId = Number(args.taskId)
+      if (!findTask(taskId)) return err('NOT_FOUND', '任务不存在')
+      return ok<ArchiveValidation>(computeArchiveValidation(taskId))
+    }
+
+    case 'archive_task': {
+      const taskId = Number(args.taskId)
+      const task = findTask(taskId)
+      if (!task) return err('NOT_FOUND', '任务不存在')
+      const noResultReason = args.noResultReason != null ? String(args.noResultReason).trim() : ''
+      const validation = computeArchiveValidation(taskId, noResultReason)
+      if (!validation.pass) {
+        return err('VALIDATION', `归档校验未通过：${validation.missing.join('；')}`)
+      }
+      const results = db.results.filter((r) => r.taskId === taskId)
+      for (const r of results) {
+        const v = db.versions.find((x) => x.id === r.versionId)
+        if (v) v.protected = true
+      }
+      const manifest = JSON.stringify({
+        taskId,
+        code: task.code,
+        title: task.title,
+        topic: topicName(task.topicId),
+        archivedAt: nowStamp(),
+        noResultReason: noResultReason || null,
+        results: results.map((r) => ({
+          resultId: r.id,
+          name: r.name,
+          versionId: r.versionId,
+          versionLabel: r.versionLabel,
+          blobHash: r.blobHash,
+        })),
+      })
+      const archive: Archive = {
+        id: db.nextArchiveId++,
+        taskId,
+        manifest,
+        status: '已归档',
+        archivedAt: nowStamp(),
+      }
+      db.archives.push(archive)
+      addSystemActivity(taskId, '任务归档', `任务已归档（含 ${results.length} 项成果）`)
+      save()
+      return ok(archive)
+    }
+
+    case 'export_backup': {
+      const destPath = String(args.destPath ?? '').trim()
+      if (!destPath) return err('INVALID_ARG', '备份目标目录不能为空')
+      const includeOriginals = args.includeOriginals === true
+      const jobId = startJob('backup', 3, () => {
+        const stamp = nowStamp().replace(/[-: ]/g, '').slice(0, 14)
+        const backupPath = `${destPath}/xingji-backup-${stamp}`
+        db.backups.push({ path: backupPath, createdAt: nowStamp(), includeOriginals, valid: true })
+        save()
+        return { path: backupPath, includeOriginals }
+      })
+      return ok<JobHandle>({ jobId })
+    }
+
+    case 'verify_backup': {
+      const backupPath = String(args.backupPath ?? '').trim()
+      if (!backupPath) return err('INVALID_ARG', '备份路径不能为空')
+      const b = db.backups.find((x) => x.path === backupPath)
+      if (!b) {
+        return ok({ ok: false, issues: ['备份目录不存在或缺少 manifest.json'] })
+      }
+      const issues: string[] = []
+      for (const v of db.versions) {
+        if (!v.blobHash) issues.push(`版本 ${v.label ?? v.id} 缺少快照哈希`)
+      }
+      if (!b.valid) issues.push('manifest.json 校验失败')
+      return ok({ ok: issues.length === 0, issues })
+    }
+
+    case 'restore_backup': {
+      const backupPath = String(args.backupPath ?? '').trim()
+      const destDir = String(args.destDir ?? '').trim()
+      if (!backupPath) return err('INVALID_ARG', '备份路径不能为空')
+      if (!destDir) return err('INVALID_ARG', '恢复目标目录不能为空')
+      const b = db.backups.find((x) => x.path === backupPath)
+      if (!b) return err('NOT_FOUND', '备份不存在，请先导出备份')
+      if (!b.valid) return err('VALIDATION', '备份校验未通过，无法恢复')
+      const jobId = startJob('restore', 3, () => {
+        const restored = `${destDir}/xingji-restored`
+        return { path: restored, backupPath }
+      })
+      return ok<JobHandle>({ jobId })
+    }
+
+    case 'get_diagnostics': {
+      const roots = db.workspaces.filter((w) => w.status === 'active' && w.rootPath).map((w) => w.rootPath)
+      const lastScanAt = db.workspaces.reduce<string | null>(
+        (acc, w) => (w.scannedAt && (!acc || w.scannedAt > acc) ? w.scannedAt : acc),
+        null,
+      )
+      const missingFiles = db.physicalFiles
+        .filter((f) => f.state === 'missing')
+        .map((f) => {
+          const ws = db.workspaces.find((w) => w.id === f.workspaceId)
+          return { fileId: f.id, path: ws ? `${ws.rootPath}/${f.relativePath}` : f.relativePath }
+        })
+      const uniqueHashes = new Map<string, number>()
+      for (const v of db.versions) uniqueHashes.set(v.blobHash, v.size)
+      let snapshotBytes = 0
+      uniqueHashes.forEach((size) => {
+        snapshotBytes += size
+      })
+      const dbSizeBytes =
+        96 * 1024 + db.tasks.length * 1024 + db.activities.length * 256 + db.versions.length * 512 + db.results.length * 384 + db.backups.length * 128
+      const diag: Diagnostics = {
+        watchRunning: roots.length > 0,
+        lastScanAt,
+        missingFiles,
+        recentErrors: db.recentErrors,
+        dbSizeBytes,
+        snapshotCount: uniqueHashes.size,
+        snapshotBytes,
+      }
+      return ok(diag)
+    }
+
+    case 'export_logs': {
+      const destPath = String(args.destPath ?? '').trim()
+      if (!destPath) return err('INVALID_ARG', '日志导出目录不能为空')
+      // 脱敏日志：仅包含时间/错误码/事件说明，不含文档正文与凭据。
       return ok(undefined)
     }
 
