@@ -184,6 +184,9 @@ pub struct AppConfig {
     pub retention_days: i64,
     pub capacity_mb: i64,
     pub ignore_rules: Vec<String>,
+    pub reminder_enabled: bool,
+    pub due_soon_days: i64,
+    pub system_notifications: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -831,4 +834,130 @@ pub struct Message {
 pub struct ChatJob {
     pub job_id: i64,
     pub session_id: i64,
+}
+
+// ===== S5 DTO（契约 §7）=====
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub kind: String,
+    pub id: i64,
+    pub title: String,
+    pub snippet: String,
+    pub path: Option<String>,
+    pub task_id: Option<i64>,
+    pub locator: String,
+    pub access_state: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarTask {
+    pub id: i64,
+    pub code: String,
+    pub title: String,
+    pub status: String,
+    pub topic_id: Option<i64>,
+    pub start_at: Option<String>,
+    pub due_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub progress: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineTask {
+    pub id: i64,
+    pub code: String,
+    pub title: String,
+    pub status: String,
+    pub topic_id: Option<i64>,
+    pub start_at: Option<String>,
+    pub due_at: Option<String>,
+    pub progress: i64,
+    pub unplanned: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reminder {
+    pub task_id: i64,
+    pub kind: String,
+    pub due_at: Option<String>,
+    pub snoozed_until: Option<String>,
+    pub dismissed: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicCount {
+    pub topic_id: Option<i64>,
+    pub topic_name: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    pub by_status: std::collections::HashMap<String, i64>,
+    pub by_topic: Vec<TopicCount>,
+    pub completed_on_time: i64,
+    pub overdue: i64,
+    pub completion_rate: f64,
+    pub result_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionMeta {
+    pub size: i64,
+    pub hash: String,
+    pub source_path: Option<String>,
+    pub ext: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffBlock {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub text: Option<String>,
+    pub old_text: Option<String>,
+    pub new_text: Option<String>,
+    pub locator: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionDiff {
+    pub from_version_id: i64,
+    pub to_version_id: i64,
+    pub kind: String,
+    pub blocks: Vec<DiffBlock>,
+    pub metadata: Option<VersionDiffMeta>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionDiffMeta {
+    pub from: VersionMeta,
+    pub to: VersionMeta,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub kind: String,
+    pub url: Option<String>,
+    pub text: Option<String>,
+    pub mime: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportResult {
+    pub path: String,
 }

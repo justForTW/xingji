@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { client, errorMessage } from '@/api/client'
-import type { AppConfig, SetVersionConfigInput } from '@/api/types'
+import type { AppConfig, SetReminderConfigInput, SetVersionConfigInput } from '@/api/types'
 
 export const useConfigStore = defineStore('config', () => {
   const config = ref<AppConfig | null>(null)
@@ -31,5 +31,11 @@ export const useConfigStore = defineStore('config', () => {
     return config.value
   }
 
-  return { config, loading, error, fetchConfig, setRoot, setVersionConfig }
+  /** S5：提醒配置（enabled / dueSoonDays / systemNotifications）持久化到后端 AppConfig。 */
+  async function setReminderConfig(input: SetReminderConfigInput) {
+    config.value = await client.set_reminder_config(input)
+    return config.value
+  }
+
+  return { config, loading, error, fetchConfig, setRoot, setVersionConfig, setReminderConfig }
 })

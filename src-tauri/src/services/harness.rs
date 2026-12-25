@@ -2,7 +2,7 @@ use crate::error::{AppError, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -178,12 +178,15 @@ pub struct ProcessCarrier {
     config: CarrierConfig,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
-    stdout: Option<BufReader<ChildStdout>>,
+    rx: Option<std::sync::mpsc::Receiver<String>>,
     next_id: u64,
     cancelled: Arc<AtomicBool>,
     last_text: String,
     call_tools: HashMap<String, String>,
 }
+
+/// 单帧读取超时（秒）：大于 MCP toolCallTimeoutMs(60s)，载体挂起不永久阻塞本轮（失败关闭）。
+const READ_TIMEOUT_SECS: u64 = 120;
 
 impl ProcessCarrier {
     pub fn new(config: CarrierConfig, cancelled: Arc<AtomicBool>) -> Self {
@@ -191,11 +194,26 @@ impl ProcessCarrier {
             config,
             child: None,
             stdin: None,
-            stdout: None,
+            rx: None,
             next_id: 1,
             cancelled,
             last_text: String::new(),
             call_tools: HashMap::new(),
+        }
+    }
+
+    /// 从读线程取一帧：Ok(Some)=帧，Ok(None)=EOF/断开，Err=超时（失败关闭）。
+    fn recv_line(&mut self) -> Result<Option<String>> {
+        let rx = match self.rx.as_ref() {
+            Some(r) => r,
+            None => return Ok(None),
+        };
+        match rx.recv_timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS)) {
+            Ok(line) => Ok(Some(line)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                Err(AppError::Internal("载体读取超时（失败关闭）".into()))
+            }
         }
     }
 
@@ -215,18 +233,16 @@ impl ProcessCarrier {
         Ok(id)
     }
 
-    /// 读到指定 id 的响应；期间的通知帧忽略。EOF/错误 → 失败关闭。
+    /// 读到指定 id 的响应；期间的通知帧忽略。EOF/错误/超时 → 失败关闭。
     fn read_response(&mut self, id: u64) -> Result<Value> {
         loop {
             if self.cancelled.load(Ordering::Relaxed) {
                 return Err(AppError::Internal("已取消".into()));
             }
-            let mut line = String::new();
-            let reader = self.stdout.as_mut().ok_or_else(|| AppError::Internal("无 stdout".into()))?;
-            let n = reader.read_line(&mut line).map_err(AppError::Io)?;
-            if n == 0 {
-                return Err(AppError::Internal("载体提前退出（失败关闭）".into()));
-            }
+            let line = match self.recv_line()? {
+                Some(l) => l,
+                None => return Err(AppError::Internal("载体提前退出（失败关闭）".into())),
+            };
             let v: Value = match serde_json::from_str(line.trim()) {
                 Ok(v) => v,
                 Err(_) => continue,
@@ -262,7 +278,20 @@ impl Carrier for ProcessCarrier {
             .spawn()
             .map_err(|e| AppError::Internal(format!("载体启动失败（失败关闭）：{e}")))?;
         self.stdin = child.stdin.take();
-        self.stdout = child.stdout.take().map(BufReader::new);
+        // 读线程：stdout 行 → channel；主线程 recv_timeout 避免永久阻塞。
+        if let Some(out) = child.stdout.take() {
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            std::thread::spawn(move || {
+                let reader = BufReader::new(out);
+                for line in reader.lines() {
+                    match line {
+                        Ok(l) => { if tx.send(l).is_err() { break; } }
+                        Err(_) => break,
+                    }
+                }
+            });
+            self.rx = Some(rx);
+        }
         self.child = Some(child);
 
         let id = self.request(
@@ -295,15 +324,10 @@ impl Carrier for ProcessCarrier {
             if self.cancelled.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let mut line = String::new();
-            let reader = match self.stdout.as_mut() {
-                Some(r) => r,
-                None => return Ok(None),
+            let line = match self.recv_line()? {
+                Some(l) => l,
+                None => return Ok(None), // EOF：本轮结束
             };
-            let n = reader.read_line(&mut line).map_err(AppError::Io)?;
-            if n == 0 {
-                return Ok(None); // EOF：本轮结束
-            }
             if let Some(ev) = parse_dsh_frame(&line)? {
                 match ev {
                     CarrierEvent::Status(ref s) if s == "idle" => {

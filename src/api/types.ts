@@ -97,6 +97,10 @@ export interface AppConfig {
   retentionDays: number
   capacityMb: number
   ignoreRules: string[]
+  // S5：提醒配置（set_reminder_config 持久化）
+  reminderEnabled: boolean
+  dueSoonDays: number
+  systemNotifications: boolean
 }
 
 // —— 命令入参（§4）——
@@ -724,4 +728,149 @@ export interface GrantRootInput {
   scope?: string | null
   mode?: GrantMode
   expiresAt?: string | null
+}
+
+// ===== S5：P1 增强（CONTRACT-S5 §1/§7；camelCase） =====
+
+// —— 全局搜索 ——
+export const SEARCH_KINDS = ['task', 'topic', 'file', 'version', 'fulltext'] as const
+export type SearchKind = (typeof SEARCH_KINDS)[number]
+export type SearchAccessState = '可访问' | '缺失' | '越权'
+
+export interface SearchHit {
+  kind: SearchKind
+  id: number
+  title: string
+  snippet: string
+  path?: string | null
+  taskId?: number | null
+  locator: string
+  accessState: SearchAccessState
+}
+
+export interface SearchInput {
+  query: string
+  kinds?: SearchKind[]
+  topicId?: number | null
+  from?: string
+  to?: string
+}
+
+// —— 日历 / 时间线 ——
+export interface CalendarTask {
+  id: number
+  code: string
+  title: string
+  status: TaskStatus
+  priority: Priority
+  topicId: number | null
+  dueAt: string
+  progress: number
+  completedAt: string | null
+}
+
+export interface TimelineTask {
+  id: number
+  code: string
+  title: string
+  status: TaskStatus
+  priority: Priority
+  topicId: number | null
+  startAt: string | null
+  dueAt: string | null
+  progress: number
+  completedAt: string | null
+}
+
+// —— 提醒（FR-09） ——
+export type ReminderKind = 'daily' | 'due_soon' | 'overdue'
+
+export interface Reminder {
+  taskId: number
+  kind: ReminderKind
+  dueAt: string | null
+  snoozedUntil?: string | null
+  dismissed: boolean
+}
+
+export interface SetReminderConfigInput {
+  enabled?: boolean
+  dueSoonDays?: number
+  systemNotifications?: boolean
+}
+
+// —— 导出 ——
+export type ExportFormat = 'csv' | 'xlsx'
+
+export interface ExportTasksInput {
+  topicId?: number | null
+  from?: string
+  to?: string
+  status?: TaskStatus
+  format: ExportFormat
+  destPath: string
+}
+
+export interface ExportTasksResult {
+  path: string
+}
+
+// —— 文件预览 ——
+export type PreviewKind = 'pdf' | 'image' | 'text' | 'office'
+
+export interface Preview {
+  kind: PreviewKind
+  url?: string
+  text?: string
+  mime: string
+}
+
+// —— 版本对比（复用 S4b diff.rs） ——
+export type DiffBlockType = 'unchanged' | 'added' | 'deleted' | 'modified'
+
+export interface DiffBlock {
+  type: DiffBlockType
+  text?: string
+  oldText?: string
+  newText?: string
+  locator?: string
+}
+
+export interface VersionMeta {
+  size: number
+  hash: string
+  sourcePath: string | null
+  ext: string
+  createdAt: string
+}
+
+export interface VersionDiff {
+  fromVersionId: number
+  toVersionId: number
+  kind: 'text' | 'binary'
+  blocks: DiffBlock[]
+  metadata?: { from: VersionMeta; to: VersionMeta }
+  note?: string
+}
+
+// —— 统计（实际完成日期口径；取消排除；未设时限不计完成率） ——
+export interface StatsByTopic {
+  topicId: number | null
+  topicName: string
+  count: number
+}
+
+export interface Stats {
+  byStatus: Record<TaskStatus, number>
+  byTopic: StatsByTopic[]
+  completedOnTime: number
+  overdue: number
+  completionRate: number
+  resultCount: number
+}
+
+export interface StatsQuery {
+  from?: string
+  to?: string
+  topicId?: number | null
 }

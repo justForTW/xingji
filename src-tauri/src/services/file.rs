@@ -225,6 +225,8 @@ pub fn scan_workspace_sync(
         "UPDATE workspace SET scanned_at = datetime('now') WHERE id = ?1",
         [ws.id],
     )?;
+    // S5：扫描后增量索引本工作空间文件（best-effort）
+    let _ = crate::services::search::index_workspace_files(conn, ws.id);
     Ok(ScanResult {
         added,
         updated,

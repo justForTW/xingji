@@ -269,6 +269,7 @@ pub fn create_task(conn: &Connection, input: CreateTaskInput) -> Result<CreateTa
         ],
     )?;
     let id = conn.last_insert_rowid();
+    let _ = crate::services::search::index_task(conn, id);
     let task = task_by_id(conn, id)?;
     let outcome = workspace::apply_folder_strategy(conn, &task, strategy, input.bind_path.as_deref())?;
     write_activity(conn, id, "创建", &task.title)?;
@@ -358,6 +359,7 @@ pub fn update_task(conn: &Connection, input: UpdateTaskInput) -> Result<Task> {
     let refs: Vec<&dyn ToSql> = vals.iter().map(|v| v.as_ref() as &dyn ToSql).collect();
     conn.execute(&sql, refs.as_slice())?;
     write_activity(conn, input.id, "更新", &existing.title)?;
+    let _ = crate::services::search::index_task(conn, input.id);
     task_by_id(conn, input.id)
 }
 

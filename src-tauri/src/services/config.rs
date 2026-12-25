@@ -9,6 +9,9 @@ pub const KEY_VERSION_AUTO_SAVE: &str = "versionAutoSave";
 pub const KEY_RETENTION_DAYS: &str = "retentionDays";
 pub const KEY_CAPACITY_MB: &str = "capacityMb";
 pub const KEY_IGNORE_RULES: &str = "ignoreRules";
+pub const KEY_REMINDER_ENABLED: &str = "reminderEnabled";
+pub const KEY_DUE_SOON_DAYS: &str = "dueSoonDays";
+pub const KEY_SYSTEM_NOTIFICATIONS: &str = "systemNotifications";
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     let mut stmt = conn.prepare("SELECT value FROM config WHERE key = ?1")?;
@@ -70,6 +73,15 @@ pub fn get_config(conn: &Connection) -> Result<AppConfig> {
         .parse()
         .unwrap_or(1024);
     let ignore_rules = get_ignore_rules(conn);
+    let reminder_enabled = matches!(
+        get_or_default(conn, KEY_REMINDER_ENABLED, "true").as_str(),
+        "true" | "1"
+    );
+    let due_soon_days = get_or_default(conn, KEY_DUE_SOON_DAYS, "3").parse().unwrap_or(3);
+    let system_notifications = matches!(
+        get_or_default(conn, KEY_SYSTEM_NOTIFICATIONS, "false").as_str(),
+        "true" | "1"
+    );
     Ok(AppConfig {
         root_path,
         data_dir,
@@ -78,7 +90,32 @@ pub fn get_config(conn: &Connection) -> Result<AppConfig> {
         retention_days,
         capacity_mb,
         ignore_rules,
+        reminder_enabled,
+        due_soon_days,
+        system_notifications,
     })
+}
+
+/// S5：持久化提醒配置（仅覆盖非 None 项）。
+pub fn set_reminder_config(
+    conn: &Connection,
+    enabled: Option<bool>,
+    due_soon_days: Option<i64>,
+    system_notifications: Option<bool>,
+) -> Result<AppConfig> {
+    if let Some(v) = enabled {
+        set(conn, KEY_REMINDER_ENABLED, if v { "true" } else { "false" })?;
+    }
+    if let Some(d) = due_soon_days {
+        if d < 0 {
+            return Err(AppError::InvalidArg("临期天数不能为负".into()));
+        }
+        set(conn, KEY_DUE_SOON_DAYS, &d.to_string())?;
+    }
+    if let Some(v) = system_notifications {
+        set(conn, KEY_SYSTEM_NOTIFICATIONS, if v { "true" } else { "false" })?;
+    }
+    get_config(conn)
 }
 
 pub fn set_root(conn: &Connection, path: &str) -> Result<AppConfig> {

@@ -2,12 +2,13 @@ use crate::contract::{from_result, CmdResult};
 use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
-    Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, ChatJob, CreateTaskInput,
-    DeleteResult, Diagnostics, Document, EnqueueResult, Grant, GroupSuggestion, JobId, JobInfo,
-    ListTasksInput, Message, Metrics, Model, ModelRoute, OpenPathResult, PeriodScope, PeriodSummary,
-    PhysicalFile, Progress, ProgressEvent, RestoreResult, RouteConfig, SaveModelInput, Session, Task,
-    TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput, VerifyResult, Version, WatchStatus,
-    Workspace,
+    Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CalendarTask, ChatJob,
+    CreateTaskInput, DeleteResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
+    GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
+    OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
+    Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
+    TaskDetail, TaskResult, TestResult, TimelineTask, Topic, UpdateTaskInput, VerifyResult, Version,
+    VersionDiff, WatchStatus, Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -1107,4 +1108,97 @@ pub fn revoke_root(state: State<Db>, id: i64) -> CmdResult<OpenPathResult> {
         }
         Err(e) => CmdResult::err(&e),
     }
+}
+
+// ===== S5 =====
+
+#[command(rename_all = "camelCase")]
+pub fn search(
+    state: State<Db>,
+    query: String,
+    kinds: Option<Vec<String>>,
+    topic_id: Option<i64>,
+    from: Option<String>,
+    to: Option<String>,
+) -> CmdResult<Vec<SearchHit>> {
+    handle(&state, |c| {
+        services::search::ensure_indexed(c)?;
+        services::search::search(c, &query, kinds.as_deref(), topic_id, from.as_deref(), to.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_calendar(state: State<Db>, from: String, to: String) -> CmdResult<Vec<CalendarTask>> {
+    handle(&state, |c| services::calendar::list_calendar(c, &from, &to))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_timeline(state: State<Db>, topic_id: Option<i64>) -> CmdResult<Vec<TimelineTask>> {
+    handle(&state, |c| services::calendar::list_timeline(c, topic_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_reminders(state: State<Db>) -> CmdResult<Vec<Reminder>> {
+    handle(&state, services::reminder::list_reminders)
+}
+
+#[command(rename_all = "camelCase")]
+pub fn snooze_reminder(state: State<Db>, task_id: i64, until: String) -> CmdResult<OpenPathResult> {
+    handle(&state, |c| {
+        services::reminder::snooze_reminder(c, task_id, &until)?;
+        Ok(OpenPathResult {})
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn dismiss_reminder(state: State<Db>, task_id: i64) -> CmdResult<OpenPathResult> {
+    handle(&state, |c| {
+        services::reminder::dismiss_reminder(c, task_id)?;
+        Ok(OpenPathResult {})
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn set_reminder_config(
+    state: State<Db>,
+    enabled: Option<bool>,
+    due_soon_days: Option<i64>,
+    system_notifications: Option<bool>,
+) -> CmdResult<AppConfig> {
+    handle(&state, |c| services::config::set_reminder_config(c, enabled, due_soon_days, system_notifications))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn export_tasks(
+    state: State<Db>,
+    topic_id: Option<i64>,
+    from: Option<String>,
+    to: Option<String>,
+    status: Option<String>,
+    format: String,
+    dest_path: String,
+) -> CmdResult<ExportResult> {
+    handle(&state, |c| {
+        services::export::export_tasks(c, topic_id, from.as_deref(), to.as_deref(), status.as_deref(), &format, &dest_path)
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn preview_file(state: State<Db>, file_id: i64) -> CmdResult<Preview> {
+    handle(&state, |c| services::preview::preview_file(c, file_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn diff_versions(state: State<Db>, from_version_id: i64, to_version_id: i64) -> CmdResult<VersionDiff> {
+    handle(&state, |c| services::version_diff::diff_versions(c, from_version_id, to_version_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn get_stats(
+    state: State<Db>,
+    from: Option<String>,
+    to: Option<String>,
+    topic_id: Option<i64>,
+) -> CmdResult<Stats> {
+    handle(&state, |c| services::stats::get_stats(c, from.as_deref(), to.as_deref(), topic_id))
 }

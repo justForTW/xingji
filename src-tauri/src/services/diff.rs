@@ -70,6 +70,29 @@ fn parse_blocks(bytes: &[u8], ext: &str) -> Result<Vec<Block>> {
     }
 }
 
+/// 提取可索引/预览的纯文本（S5 全文检索/预览复用）。不支持的格式返回 None。
+pub fn extract_text(bytes: &[u8], ext: &str) -> Option<String> {
+    let blocks = parse_blocks(bytes, ext).ok()?;
+    let text = blocks
+        .iter()
+        .map(|b| b.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// 该扩展名是否可解析为文本（用于判定 text/binary 差异与预览）。
+pub fn is_text_ext(ext: &str) -> bool {
+    matches!(
+        ext.trim_start_matches('.').to_lowercase().as_str(),
+        "txt" | "text" | "md" | "log" | "docx" | "pptx" | "xlsx"
+    )
+}
+
 fn txt_blocks(bytes: &[u8]) -> Vec<Block> {
     let s = String::from_utf8_lossy(bytes);
     let mut blocks = Vec::new();

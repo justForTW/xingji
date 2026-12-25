@@ -140,7 +140,8 @@ describe('S3 mock —— 成果与归档', () => {
       expect(res.data.watchRunning).toBe(true)
       expect(res.data.missingFiles.length).toBe(1)
       expect(res.data.recentErrors.length).toBeGreaterThan(0)
-      expect(res.data.snapshotCount).toBe(6)
+      // S5 种子新增二进制文档版本（doc4 V0.1/V1.0），唯一快照哈希由 6 → 8
+      expect(res.data.snapshotCount).toBe(8)
       expect(res.data.snapshotBytes).toBeGreaterThan(0)
       expect(res.data.dbSizeBytes).toBeGreaterThan(0)
     }

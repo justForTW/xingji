@@ -1,5 +1,5 @@
-// 浏览器 mock 适配器（CONTRACT §5 + S2 + S3 + S4a + S4b + S4c + S4d）：内存 + localStorage 持久化。
-// 样例数据与原型一致（W-026~W-033 八个任务、四个专题）；S3 办理记录/成果/归档/诊断/备份；S4a 模型管理；S4b 版本 AI 总结；S4d 周期总结；S4c Harness 对话。
+// 浏览器 mock 适配器（CONTRACT §5 + S2 + S3 + S4a + S4b + S4c + S4d + S5）：内存 + localStorage 持久化。
+// 样例数据与原型一致（W-026~W-033 八个任务、四个专题）；S3 办理记录/成果/归档/诊断/备份；S4a 模型管理；S4b 版本 AI 总结；S4d 周期总结；S4c Harness 对话；S5 搜索/日历/时间线/提醒/导出/预览/对比/统计。
 import type {
   Activity,
   ActivityKind,
@@ -8,6 +8,7 @@ import type {
   Archive,
   ArchiveValidation,
   BizKind,
+  CalendarTask,
   ChangeSummaryJson,
   ChatCitation,
   ChatEvent,
@@ -19,8 +20,10 @@ import type {
   ChatToolCall,
   CmdResult,
   Diagnostics,
+  DiffBlock,
   Document,
   ErrorCode,
+  ExportFormat,
   FolderStrategy,
   Grant,
   GrantMode,
@@ -39,10 +42,17 @@ import type {
   PeriodScope,
   PeriodSummary,
   PhysicalFile,
+  Preview,
   Priority,
+  Reminder,
+  ReminderKind,
   Result,
   RouteConfig,
   ScenarioMetrics,
+  SearchAccessState,
+  SearchHit,
+  SearchKind,
+  Stats,
   SummaryChangeItem,
   SummaryStatus,
   SummaryStatusEvent,
@@ -50,14 +60,18 @@ import type {
   TaskDetail,
   TaskStatus,
   TestResult,
+  TimelineTask,
   Topic,
   Version,
+  VersionDiff,
   VersionKind,
+  VersionMeta,
   WatchStatus,
   Workspace,
 } from './types'
+import { TASK_STATUSES } from './types'
 
-const LS_KEY = 'xingji.mock.v8'
+const LS_KEY = 'xingji.mock.v9'
 
 interface MockBackup {
   path: string
@@ -78,6 +92,19 @@ interface MockMetric {
   avgLatencyMs: number
   avgTtftMs: number
   day: string
+}
+
+interface ReminderState {
+  snoozedUntil?: string | null
+  dismissed?: boolean
+}
+
+interface MockExport {
+  path: string
+  format: ExportFormat
+  content: string
+  rows: number
+  filter: { topicId?: number | null; from?: string; to?: string; status?: TaskStatus }
 }
 
 interface MockDb {
@@ -101,6 +128,8 @@ interface MockDb {
   chatSessions: ChatSession[]
   chatMessages: ChatMessage[]
   grants: Grant[]
+  reminderState: Record<string, ReminderState>
+  lastExport: MockExport | null
   nextTopicId: number
   nextTaskId: number
   nextWorkspaceId: number
@@ -185,6 +214,7 @@ interface SeedTask {
   taskType: string
   status: TaskStatus
   priority: Priority
+  startAt: string | null
   dueAt: string
   progress: number
   requirement?: string
@@ -194,14 +224,14 @@ interface SeedTask {
 
 function seedTasks(): Task[] {
   const defs: SeedTask[] = [
-    { code: 'W-026', topicId: 1, title: 'AICoding技术侧推广方案', taskType: '报告', status: '进行中', priority: '高', dueAt: '2026-12-29', progress: 70, requirement: '梳理工具建设方案、统一接入方式及现有系统改造内容。', fileCount: 12, versionCount: 5 },
-    { code: 'W-027', topicId: 1, title: '梳理AI研发工具对标清单', taskType: '调研', status: '待办', priority: '高', dueAt: '2026-12-30', progress: 0, fileCount: 3, versionCount: 1 },
-    { code: 'W-028', topicId: 2, title: 'Agent资源消耗测算报告', taskType: '报告', status: '待验收', priority: '高', dueAt: '2026-12-26', progress: 90, fileCount: 8, versionCount: 6 },
-    { code: 'W-029', topicId: 3, title: '大模型准入与管理指引', taskType: '制度', status: '已完成', priority: '普通', dueAt: '2026-12-22', progress: 100, fileCount: 16, versionCount: 8 },
-    { code: 'W-030', topicId: 1, title: '智能研发工作台建设内容', taskType: '方案', status: '进行中', priority: '紧急', dueAt: '2026-12-27', progress: 45, fileCount: 7, versionCount: 3 },
-    { code: 'W-031', topicId: 2, title: 'Higress运行监控指标梳理', taskType: '技术', status: '待办', priority: '普通', dueAt: '2026-12-30', progress: 0, fileCount: 2, versionCount: 1 },
-    { code: 'W-032', topicId: 4, title: '人工智能专题培训方案', taskType: '方案', status: '已完成', priority: '普通', dueAt: '2026-12-22', progress: 100, fileCount: 5, versionCount: 2 },
-    { code: 'W-033', topicId: 3, title: '生产大模型应用退出清单', taskType: '清单', status: '待验收', priority: '普通', dueAt: '2026-12-28', progress: 85, fileCount: 4, versionCount: 2 },
+    { code: 'W-026', topicId: 1, title: 'AICoding技术侧推广方案', taskType: '报告', status: '进行中', priority: '高', startAt: '2026-12-20', dueAt: '2026-12-29', progress: 70, requirement: '梳理工具建设方案、统一接入方式及现有系统改造内容。', fileCount: 12, versionCount: 5 },
+    { code: 'W-027', topicId: 1, title: '梳理AI研发工具对标清单', taskType: '调研', status: '待办', priority: '高', startAt: null, dueAt: '2026-12-24', progress: 0, fileCount: 3, versionCount: 1 },
+    { code: 'W-028', topicId: 2, title: 'Agent资源消耗测算报告', taskType: '报告', status: '待验收', priority: '高', startAt: '2026-12-22', dueAt: '2026-12-26', progress: 90, fileCount: 8, versionCount: 6 },
+    { code: 'W-029', topicId: 3, title: '大模型准入与管理指引', taskType: '制度', status: '已完成', priority: '普通', startAt: '2026-12-18', dueAt: '2026-12-22', progress: 100, fileCount: 16, versionCount: 8 },
+    { code: 'W-030', topicId: 1, title: '智能研发工作台建设内容', taskType: '方案', status: '进行中', priority: '紧急', startAt: '2026-12-23', dueAt: '2026-12-27', progress: 45, fileCount: 7, versionCount: 3 },
+    { code: 'W-031', topicId: 2, title: 'Higress运行监控指标梳理', taskType: '技术', status: '待办', priority: '普通', startAt: null, dueAt: '2026-12-30', progress: 0, fileCount: 2, versionCount: 1 },
+    { code: 'W-032', topicId: 4, title: '人工智能专题培训方案', taskType: '方案', status: '已完成', priority: '普通', startAt: '2026-12-20', dueAt: '2026-12-22', progress: 100, fileCount: 5, versionCount: 2 },
+    { code: 'W-033', topicId: 3, title: '生产大模型应用退出清单', taskType: '清单', status: '待验收', priority: '普通', startAt: '2026-12-24', dueAt: '2026-12-28', progress: 85, fileCount: 4, versionCount: 2 },
   ]
   return defs.map((d, i) => {
     const id = i + 1
@@ -218,7 +248,7 @@ function seedTasks(): Task[] {
       taskType: d.taskType,
       status: d.status,
       priority: d.priority,
-      startAt: null,
+      startAt: d.startAt,
       dueAt: d.dueAt,
       completedAt: done ? `${d.dueAt} 17:30:00` : null,
       progress: d.progress,
@@ -272,6 +302,10 @@ function seedFiles(): PhysicalFile[] {
     { id: 5, documentId: 1, workspaceId: 1, relativePath: '03-过程材料/关于AICoding技术侧推广方案的报告.docx', folder: '03-过程材料', name: '关于AICoding技术侧推广方案的报告.docx', ext: 'docx', size: 88064, mtime: '2026-12-25 09:16:00', hash: 'sha256-rq5', state: 'active', currentVersionLabel: 'V0.4', createdAt: '2026-12-23 15:10:00' },
     { id: 6, documentId: null, workspaceId: 1, relativePath: '03-过程材料/旧版方案草稿.docx', folder: '03-过程材料', name: '旧版方案草稿.docx', ext: 'docx', size: 51200, mtime: '2026-12-20 00:00:00', hash: null, state: 'missing', currentVersionLabel: null, createdAt: '2026-12-20 00:00:00' },
     { id: 7, documentId: null, workspaceId: 1, relativePath: '03-过程材料/同业AI编程工具调研报告.docx', folder: '03-过程材料', name: '同业AI编程工具调研报告.docx', ext: 'docx', size: 67584, mtime: '2026-12-24 15:20:00', hash: 'sha256-rq7', state: 'active', currentVersionLabel: null, createdAt: '2026-12-24 15:20:00' },
+    // S5：任务 4（制度建设）工作目录中的演示文件 —— 二进制文档版本（pptx）、文本预览（txt）、图片预览（png）
+    { id: 8, documentId: 4, workspaceId: 2, relativePath: '02-参考资料/大模型准入培训材料.pptx', folder: '02-参考资料', name: '大模型准入培训材料.pptx', ext: 'pptx', size: 1884160, mtime: '2026-11-12 10:00:00', hash: 'sha256-rq8', state: 'active', currentVersionLabel: 'V1.0', createdAt: '2026-11-10 09:00:00' },
+    { id: 9, documentId: null, workspaceId: 2, relativePath: '01-任务要求/任务要求说明.txt', folder: '01-任务要求', name: '任务要求说明.txt', ext: 'txt', size: 2048, mtime: '2026-12-21 09:00:00', hash: 'sha256-rq9', state: 'active', currentVersionLabel: null, createdAt: '2026-12-21 09:00:00' },
+    { id: 10, documentId: null, workspaceId: 2, relativePath: '02-参考资料/制度框架示意图.png', folder: '02-参考资料', name: '制度框架示意图.png', ext: 'png', size: 512000, mtime: '2026-12-21 09:10:00', hash: 'sha256-rq10', state: 'active', currentVersionLabel: null, createdAt: '2026-12-21 09:10:00' },
   ]
 }
 
@@ -303,6 +337,16 @@ function seedDocuments(): Document[] {
       fileCount: 0,
       versionCount: 1,
       createdAt: '2026-12-22 15:30:00',
+    },
+    {
+      // S5：二进制文档（pptx）演示版本对比（元数据差异 + 本地工具打开）
+      id: 4,
+      taskId: 4,
+      title: '大模型准入培训材料（演示）',
+      currentVersionId: 8,
+      fileCount: 1,
+      versionCount: 2,
+      createdAt: '2026-11-10 09:00:00',
     },
   ]
 }
@@ -363,6 +407,41 @@ function seedVersions(): Version[] {
       restoredFrom: null,
       size: 88000,
       sourcePath: null,
+      isCurrent: true,
+      bizKind: '定稿',
+    },
+    // S5：二进制版本（doc 4，pptx）—— 仅元数据可对比，内容用本地工具打开
+    {
+      id: 7,
+      documentId: 4,
+      fileId: 8,
+      blobHash: 'sha256-pptx-v1',
+      label: 'V0.1',
+      kind: 'business',
+      note: '培训材料初版（18 页）',
+      trigger: 'manual',
+      createdAt: '2026-11-10 09:30:00',
+      protected: true,
+      restoredFrom: null,
+      size: 1622016,
+      sourcePath: '02-参考资料/大模型准入培训材料.pptx',
+      isCurrent: false,
+      bizKind: '初稿',
+    },
+    {
+      id: 8,
+      documentId: 4,
+      fileId: 8,
+      blobHash: 'sha256-pptx-v2',
+      label: 'V1.0',
+      kind: 'business',
+      note: '补充准入流程与案例（24 页）',
+      trigger: 'manual',
+      createdAt: '2026-11-12 10:00:00',
+      protected: true,
+      restoredFrom: null,
+      size: 1884160,
+      sourcePath: '02-参考资料/大模型准入培训材料.pptx',
       isCurrent: true,
       bizKind: '定稿',
     },
@@ -817,6 +896,9 @@ function seedDb(): MockDb {
       retentionDays: 90,
       capacityMb: 1024,
       ignoreRules: ['~$*', '.git', '.DS_Store'],
+      reminderEnabled: true,
+      dueSoonDays: 3,
+      systemNotifications: false,
     },
     topics,
     tasks,
@@ -837,13 +919,15 @@ function seedDb(): MockDb {
     chatSessions: seedChatSessions(),
     chatMessages: seedChatMessages(),
     grants: seedGrants(),
+    reminderState: {},
+    lastExport: null,
     nextTopicId: 5,
     nextTaskId: 9,
     nextWorkspaceId: 4,
     nextCode: 34,
-    nextFileId: 8,
-    nextDocumentId: 4,
-    nextVersionId: 7,
+    nextFileId: 11,
+    nextDocumentId: 5,
+    nextVersionId: 9,
     nextActivityId: 10,
     nextResultId: 4,
     nextArchiveId: 1,
@@ -1684,6 +1768,644 @@ function publicModel(m: Model): Model {
     ...m,
     hasCredential: m.hasCredential || (m.secretRef != null && credentialStore.has(m.secretRef)),
   }
+}
+
+
+// —— S5：P1 增强辅助（搜索/日历/时间线/提醒/导出/预览/对比/统计） ——
+const MINI_PDF_DATA_URL = 'data:application/pdf;base64,' + 'JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA0MjAgMjAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggMTU0ID4+CnN0cmVhbQpCVCAvRjEgMTYgVGYgMzAgMTQwIFRkIChYaW5namkgLSBNb2NrIFBERiBQcmV2aWV3KSBUaiBFVApCVCAvRjEgMTEgVGYgMzAgMTEwIFRkIChCcm93c2VyIG1vY2sgcHJldmlldyBkYXRhIFVSTC4gUmVhbCBwcmV2aWV3IGNvbWVzIGZyb20gbG9jYWwgZmlsZS4pIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMTEgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo1MTYKJSVFT0YK'
+
+/** 版本段落（mock 演示文本差异；真实后端由 diff.rs 解析 DOCX/TXT 得到）。 */
+const VERSION_PARAGRAPHS: Record<number, string[]> = {
+  1: [
+    '一、背景与目标',
+    '为提升研发效率，探索 AI Coding 工具在技术侧的推广路径。',
+    '二、现状分析',
+    '当前工具分散，缺少统一入口与模型接入规范。',
+    '三、方案框架',
+    '初步形成工具建设与试点推广两项任务。',
+    '四、下一步安排',
+    '先在两个小组开展试点并收集反馈。',
+  ],
+  2: [
+    '一、背景与目标',
+    '为提升研发效率，探索 AI Coding 工具在技术侧的推广路径，并明确阶段目标。',
+    '二、现状分析',
+    '当前工具分散，缺少统一入口与模型接入规范。',
+    '前期已在 3 个试点小组完成工具可用性验证。',
+    '（附录）原始调研提纲待补充。',
+    '三、方案框架',
+    '初步形成工具建设与试点推广两项任务。',
+    '四、下一步安排',
+    '先在两个小组开展试点并收集反馈。',
+  ],
+  3: [
+    '一、背景与目标',
+    '为提升研发效率，探索 AI Coding 工具在技术侧的推广路径，并明确阶段目标。',
+    '二、现状分析',
+    '当前工具分散，缺少统一入口与模型接入规范。',
+    '前期已在 3 个试点小组完成工具可用性验证。',
+    '三、方案框架',
+    '完善统一入口及模型接入方案，覆盖内部工具与外部模型。',
+    '初步形成工具建设与试点推广两项任务。',
+    '四、下一步安排',
+    '先在两个小组开展试点并收集反馈。',
+  ],
+  4: [
+    '一、背景与目标',
+    '为提升研发效率，探索 AI Coding 工具在技术侧的推广路径，并明确阶段目标。',
+    '二、现状分析',
+    '当前工具分散，缺少统一入口与模型接入规范。',
+    '前期已在 3 个试点小组完成工具可用性验证。',
+    '三、方案框架',
+    '完善统一入口及模型接入方案，覆盖内部工具与外部模型。',
+    '初步形成工具建设与试点推广两项任务。',
+    '四、现有系统改造及工具建设',
+    '补充现有系统改造范围与工具建设任务清单，明确责任人与里程碑。',
+    '五、下一步安排',
+    '先在两个小组开展试点并收集反馈。',
+  ],
+}
+
+const TXT_FILE_CONTENT = '一、任务要求\n1. 梳理大模型准入流程、审批角色与例外处理机制。\n2. 明确模型服务接入规范与安全评估要求。\n3. 输出制度框架示意图并完成宣贯。\n'
+
+const TEXT_EXTS = ['txt', 'md', 'csv', 'json', 'log', 'xml', 'yml', 'yaml']
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']
+const BINARY_DIFF_EXTS = ['pdf', 'ppt', 'pptx', 'xls', 'xlsx', 'zip', 'rar', '7z', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'mp4', 'mov', 'doc']
+const OFFICE_MIME: Record<string, string> = {
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  doc: 'application/msword',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ppt: 'application/vnd.ms-powerpoint',
+}
+
+function todayDateStr(): string {
+  return nowStamp().slice(0, 10)
+}
+function addDaysToDate(date: string, n: number): string {
+  const [y, m, d] = date.split('-').map(Number)
+  const dt = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+  dt.setDate(dt.getDate() + n)
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`
+}
+function stampPlusDays(n: number): string {
+  const dt = new Date()
+  dt.setDate(dt.getDate() + n)
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
+}
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const STAMP_RE = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/
+
+function fileById(id: number): PhysicalFile | undefined {
+  return db.physicalFiles.find((f) => f.id === id)
+}
+function taskOfFile(f: PhysicalFile): Task | undefined {
+  const ws = db.workspaces.find((w) => w.id === f.workspaceId)
+  return ws ? db.tasks.find((t) => t.id === ws.taskId) : undefined
+}
+function isWorkspaceAuthorized(taskId: number | null | undefined): boolean {
+  if (taskId == null) return true
+  const ws = workspaceOfTask(taskId)
+  if (!ws) return true
+  return pathAuthorized(ws.rootPath)
+}
+function fileExtOf(fileId: number | null): string {
+  if (fileId == null) return ''
+  return fileById(fileId)?.ext ?? ''
+}
+function versionExt(v: Version): string {
+  const fromPath = v.sourcePath && v.sourcePath.includes('.') ? v.sourcePath.split('.').pop() ?? '' : ''
+  if (fromPath) return fromPath.toLowerCase()
+  const fromFile = fileExtOf(v.fileId)
+  if (fromFile) return fromFile.toLowerCase()
+  return 'docx'
+}
+
+function fileTextContent(f: PhysicalFile): string {
+  if (TEXT_EXTS.includes(f.ext)) {
+    if (f.id === 9) return TXT_FILE_CONTENT
+    return `文件：${f.name}\n路径：${f.relativePath}\n（浏览器演示：未读取真实文件内容，仅展示模拟文本。）`
+  }
+  if (f.documentId != null) {
+    const versions = db.versions.filter((v) => v.documentId === f.documentId)
+    const cur = versions.find((v) => v.isCurrent) ?? versions[versions.length - 1]
+    if (cur && VERSION_PARAGRAPHS[cur.id]) return VERSION_PARAGRAPHS[cur.id].join('\n')
+  }
+  return ''
+}
+
+// —— 全局搜索 ——
+const SEARCH_KIND_ORDER: SearchKind[] = ['task', 'topic', 'file', 'version', 'fulltext']
+
+function queryTerms(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean)
+}
+function textMatches(text: string, terms: string[]): boolean {
+  const lower = text.toLowerCase()
+  return terms.every((t) => lower.includes(t))
+}
+function makeSnippet(text: string, terms: string[], radius = 26): string {
+  const lower = text.toLowerCase()
+  let idx = -1
+  let hitLen = 0
+  for (const term of terms) {
+    const i = lower.indexOf(term)
+    if (i >= 0) {
+      idx = i
+      hitLen = term.length
+      break
+    }
+  }
+  if (idx < 0) {
+    const head = text.slice(0, radius * 2).replace(/\s+/g, ' ')
+    return head + (text.length > head.length ? '…' : '')
+  }
+  const start = Math.max(0, idx - radius)
+  const end = Math.min(text.length, idx + hitLen + radius)
+  return `${start > 0 ? '…' : ''}${text.slice(start, end).replace(/\s+/g, ' ')}${end < text.length ? '…' : ''}`
+}
+
+function buildSearch(input: {
+  query: string
+  kinds?: SearchKind[]
+  topicId?: number | null
+  from?: string
+  to?: string
+}): SearchHit[] {
+  const query = String(input.query ?? '').trim()
+  const terms = queryTerms(query)
+  if (terms.length === 0) return []
+  const kinds = input.kinds && input.kinds.length > 0 ? [...new Set(input.kinds)] : [...SEARCH_KIND_ORDER]
+  const topicId = input.topicId ?? null
+  const from = input.from?.trim() ?? ''
+  const to = input.to?.trim() ?? ''
+  const hasRange = from !== '' || to !== ''
+  const taskInScope = (t: Task | undefined | null): boolean => {
+    if (!t) return false
+    if (topicId != null && t.topicId !== topicId) return false
+    if (!hasRange) return true
+    if (!t.dueAt) return false
+    if (from && t.dueAt < from) return false
+    if (to && t.dueAt > to) return false
+    return true
+  }
+  const hits: Array<{ hit: SearchHit; titleHit: boolean; order: number }> = []
+  const add = (hit: SearchHit, titleText: string) => {
+    hits.push({
+      hit,
+      titleHit: textMatches(titleText, terms),
+      order: SEARCH_KIND_ORDER.indexOf(hit.kind),
+    })
+  }
+
+  if (kinds.includes('task')) {
+    for (const t of db.tasks) {
+      if (t.parentId != null || t.status === '已取消') continue
+      if (!taskInScope(t)) continue
+      const text = `${t.code} ${t.title} ${t.requirement ?? ''} ${t.note ?? ''}`
+      if (!textMatches(text, terms)) continue
+      add(
+        {
+          kind: 'task',
+          id: t.id,
+          title: t.title,
+          snippet: makeSnippet(`任务 ${t.code}「${t.title}」${t.requirement ? `：${t.requirement}` : ''}`, terms),
+          taskId: t.id,
+          locator: `任务 ${t.code}`,
+          accessState: '可访问',
+        },
+        `${t.title} ${t.code}`,
+      )
+    }
+  }
+
+  if (kinds.includes('topic') && !hasRange) {
+    for (const tp of db.topics) {
+      if (tp.archived) continue
+      if (topicId != null && tp.id !== topicId) continue
+      const text = `${tp.name} ${tp.description ?? ''}`
+      if (!textMatches(text, terms)) continue
+      add(
+        {
+          kind: 'topic',
+          id: tp.id,
+          title: tp.name,
+          snippet: makeSnippet(tp.description ?? `专题「${tp.name}」`, terms),
+          locator: `专题 ${tp.name}`,
+          accessState: '可访问',
+        },
+        tp.name,
+      )
+    }
+  }
+
+  if (kinds.includes('file')) {
+    for (const f of db.physicalFiles) {
+      const t = taskOfFile(f)
+      if (topicId != null && (t?.topicId ?? null) !== topicId) continue
+      if (hasRange && !taskInScope(t)) continue
+      const text = `${f.name} ${f.relativePath}`
+      if (!textMatches(text, terms)) continue
+      const accessState: SearchAccessState =
+        f.state === 'missing' ? '缺失' : isWorkspaceAuthorized(t?.id ?? null) ? '可访问' : '越权'
+      add(
+        {
+          kind: 'file',
+          id: f.id,
+          title: f.name,
+          snippet: makeSnippet(`路径：${f.relativePath}${f.state === 'missing' ? '（文件缺失）' : ''}`, terms),
+          path: f.relativePath,
+          taskId: t?.id ?? null,
+          locator: `任务 ${t?.code ?? '—'} · 文件 ${f.relativePath}`,
+          accessState,
+        },
+        f.name,
+      )
+    }
+  }
+
+  if (kinds.includes('version')) {
+    for (const v of db.versions) {
+      const doc = db.documents.find((d) => d.id === v.documentId)
+      const taskId = doc?.taskId ?? null
+      const t = taskId != null ? db.tasks.find((x) => x.id === taskId) : undefined
+      if (topicId != null && (t?.topicId ?? null) !== topicId) continue
+      if (hasRange && !taskInScope(t)) continue
+      const text = `${v.label ?? ''} ${v.note ?? ''} ${doc?.title ?? ''} ${v.sourcePath ?? ''}`
+      if (!textMatches(text, terms)) continue
+      const accessState: SearchAccessState = isWorkspaceAuthorized(taskId) ? '可访问' : '越权'
+      add(
+        {
+          kind: 'version',
+          id: v.id,
+          title: `${doc?.title ?? '文档'} · ${v.label ?? `#${v.id}`}`,
+          snippet: makeSnippet(`${v.bizKind ?? ''} ${v.label ?? ''}：${v.note ?? '（无修改说明）'}${doc ? ` · ${doc.title}` : ''}`, terms),
+          path: v.sourcePath,
+          taskId,
+          locator: `任务 ${t?.code ?? '—'} · 版本 ${v.label ?? `#${v.id}`}${v.sourcePath ? ` · 文件 ${v.sourcePath}` : ''}`,
+          accessState,
+        },
+        `${doc?.title ?? ''} ${v.label ?? ''}`,
+      )
+    }
+  }
+
+  if (kinds.includes('fulltext')) {
+    for (const f of db.physicalFiles) {
+      const content = fileTextContent(f)
+      if (!content) continue
+      const t = taskOfFile(f)
+      if (topicId != null && (t?.topicId ?? null) !== topicId) continue
+      if (hasRange && !taskInScope(t)) continue
+      const hay = `${f.name}\n${content}`
+      if (!textMatches(hay, terms)) continue
+      const accessState: SearchAccessState =
+        f.state === 'missing' ? '缺失' : isWorkspaceAuthorized(t?.id ?? null) ? '可访问' : '越权'
+      add(
+        {
+          kind: 'fulltext',
+          id: f.id,
+          title: f.name,
+          snippet: makeSnippet(content, terms),
+          path: f.relativePath,
+          taskId: t?.id ?? null,
+          locator: `任务 ${t?.code ?? '—'} · 文件 ${f.relativePath}`,
+          accessState,
+        },
+        f.name,
+      )
+    }
+  }
+
+  hits.sort((a, b) => Number(b.titleHit) - Number(a.titleHit) || a.order - b.order || a.hit.id - b.hit.id)
+  return hits.slice(0, 80).map((x) => x.hit)
+}
+
+// —— 日历 / 时间线 ——
+function buildCalendar(from: string, to: string): CalendarTask[] {
+  return db.tasks
+    .filter((t) => t.parentId == null && t.status !== '已取消' && !!t.dueAt && t.dueAt >= from && t.dueAt <= to)
+    .map((t) => ({
+      id: t.id,
+      code: t.code,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      topicId: t.topicId,
+      dueAt: t.dueAt as string,
+      progress: t.progress,
+      completedAt: t.completedAt,
+    }))
+    .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.id - b.id)
+}
+
+function buildTimeline(topicId?: number | null): TimelineTask[] {
+  const list = db.tasks
+    .filter((t) => t.parentId == null && t.status !== '已取消' && (topicId == null || t.topicId === topicId))
+    .map<TimelineTask>((t) => ({
+      id: t.id,
+      code: t.code,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      topicId: t.topicId,
+      startAt: t.startAt,
+      dueAt: t.dueAt,
+      progress: t.progress,
+      completedAt: t.completedAt,
+    }))
+  const isPlanned = (t: TimelineTask) => !!t.startAt && !!t.dueAt
+  return list.sort((a, b) => {
+    const ap = isPlanned(a)
+    const bp = isPlanned(b)
+    if (ap !== bp) return ap ? -1 : 1
+    if (ap) return (a.startAt as string).localeCompare(b.startAt as string) || a.id - b.id
+    return (a.dueAt ?? '9999-12-31').localeCompare(b.dueAt ?? '9999-12-31') || a.id - b.id
+  })
+}
+
+// —— 提醒（FR-09） ——
+function reminderKindFor(dueAt: string, today: string, dueSoonDays: number): ReminderKind {
+  if (dueAt < today) return 'overdue'
+  if (dueAt <= addDaysToDate(today, dueSoonDays)) return 'due_soon'
+  return 'daily'
+}
+
+function buildReminders(): Reminder[] {
+  if (!db.config.reminderEnabled) return []
+  const today = todayDateStr()
+  const dueSoonDays = db.config.dueSoonDays
+  const now = nowStamp()
+  const order: Record<ReminderKind, number> = { overdue: 0, due_soon: 1, daily: 2 }
+  const list: Reminder[] = []
+  for (const t of db.tasks) {
+    if (t.parentId != null || t.status === '已完成' || t.status === '已取消') continue
+    const state = db.reminderState[String(t.id)] ?? {}
+    if (state.dismissed) continue
+    if (state.snoozedUntil && state.snoozedUntil > now) continue
+    const kind: ReminderKind = t.dueAt ? reminderKindFor(t.dueAt, today, dueSoonDays) : 'daily'
+    list.push({
+      taskId: t.id,
+      kind,
+      dueAt: t.dueAt ?? null,
+      snoozedUntil: state.snoozedUntil ?? null,
+      dismissed: false,
+    })
+  }
+  return list.sort(
+    (a, b) =>
+      order[a.kind] - order[b.kind] ||
+      (a.dueAt ?? '9999-12-31').localeCompare(b.dueAt ?? '9999-12-31') ||
+      a.taskId - b.taskId,
+  )
+}
+
+// —— 导出（CSV / XLSX mock） ——
+function csvCell(v: string): string {
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+}
+function xmlCell(v: string): string {
+  return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+function buildTaskExportRows(input: {
+  topicId?: number | null
+  from?: string
+  to?: string
+  status?: TaskStatus
+}): Array<Array<string | number>> {
+  const topicId = input.topicId ?? null
+  const from = input.from?.trim() ?? ''
+  const to = input.to?.trim() ?? ''
+  const hasRange = from !== '' || to !== ''
+  const rows: Array<Array<string | number>> = []
+  const tasks = db.tasks
+    .filter((t) => t.parentId == null)
+    .filter((t) => {
+      if (input.status) return t.status === input.status
+      return t.status !== '已取消'
+    })
+    .filter((t) => topicId == null || t.topicId === topicId)
+    .filter((t) => {
+      if (!hasRange) return true
+      if (!t.dueAt) return false
+      if (from && t.dueAt < from) return false
+      if (to && t.dueAt > to) return false
+      return true
+    })
+    .sort((a, b) => a.code.localeCompare(b.code))
+  for (const t of tasks) {
+    rows.push([
+      t.code,
+      t.title,
+      topicName(t.topicId),
+      t.status,
+      t.priority,
+      t.startAt ?? '',
+      t.dueAt ?? '',
+      t.progress,
+      t.completedAt ?? '',
+    ])
+  }
+  return rows
+}
+
+// —— 预览 ——
+function buildPreview(f: PhysicalFile): Preview {
+  const ext = f.ext.toLowerCase()
+  if (ext === 'pdf') {
+    return { kind: 'pdf', url: MINI_PDF_DATA_URL, mime: 'application/pdf' }
+  }
+  if (IMAGE_EXTS.includes(ext)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="#eef6f1"/><rect x="24" y="24" width="592" height="312" rx="14" fill="#ffffff" stroke="#cfe3d7"/><text x="320" y="160" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#236d60" text-anchor="middle">${f.name.replace(/[<>&]/g, '')}</text><text x="320" y="196" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#6b8078" text-anchor="middle">Mock 图片预览 · 真实内容由本地文件提供</text></svg>`
+    return { kind: 'image', url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, mime: 'image/svg+xml' }
+  }
+  if (TEXT_EXTS.includes(ext)) {
+    return { kind: 'text', text: fileTextContent(f), mime: 'text/plain; charset=utf-8' }
+  }
+  const mime = OFFICE_MIME[ext] ?? 'application/octet-stream'
+  return { kind: 'office', mime }
+}
+
+// —— 版本对比（段落级 LCS；二进制仅元数据） ——
+function versionMetaOf(v: Version): VersionMeta {
+  return {
+    size: v.size,
+    hash: v.blobHash,
+    sourcePath: v.sourcePath,
+    ext: versionExt(v),
+    createdAt: v.createdAt,
+  }
+}
+
+function paragraphsOf(v: Version): string[] {
+  if (VERSION_PARAGRAPHS[v.id]) return VERSION_PARAGRAPHS[v.id]
+  if (v.note) return [`${v.label ?? '版本'}：${v.note}`]
+  return [`${v.label ?? '版本'}（无正文段落）`]
+}
+
+/** 段落级 LCS 差异：相邻删除+新增配对为 modified，其余为 deleted/added。 */
+function diffParagraphs(from: string[], to: string[]): DiffBlock[] {
+  const n = from.length
+  const m = to.length
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = from[i] === to[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+    }
+  }
+  type Op = { op: 'equal' | 'delete' | 'insert'; text: string; fromIndex: number; toIndex: number }
+  const ops: Op[] = []
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (from[i] === to[j]) {
+      ops.push({ op: 'equal', text: from[i], fromIndex: i, toIndex: j })
+      i++
+      j++
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ op: 'delete', text: from[i], fromIndex: i, toIndex: j })
+      i++
+    } else {
+      ops.push({ op: 'insert', text: to[j], fromIndex: i, toIndex: j })
+      j++
+    }
+  }
+  while (i < n) {
+    ops.push({ op: 'delete', text: from[i], fromIndex: i, toIndex: j })
+    i++
+  }
+  while (j < m) {
+    ops.push({ op: 'insert', text: to[j], fromIndex: i, toIndex: j })
+    j++
+  }
+  // 将相邻的 delete/insert 配成 modified；连续块内按序一一配对，多余项保留为 deleted/added
+  const blocks: DiffBlock[] = []
+  let k = 0
+  while (k < ops.length) {
+    if (ops[k].op === 'equal') {
+      blocks.push({ type: 'unchanged', text: ops[k].text, locator: `第 ${ops[k].toIndex + 1} 段` })
+      k++
+      continue
+    }
+    const dels: Op[] = []
+    const ins: Op[] = []
+    while (k < ops.length && ops[k].op !== 'equal') {
+      if (ops[k].op === 'delete') dels.push(ops[k])
+      else ins.push(ops[k])
+      k++
+    }
+    const pairCount = Math.min(dels.length, ins.length)
+    for (let p = 0; p < pairCount; p++) {
+      blocks.push({
+        type: 'modified',
+        oldText: dels[p].text,
+        newText: ins[p].text,
+        locator: `第 ${dels[p].fromIndex + 1} 段 → 第 ${ins[p].toIndex + 1} 段`,
+      })
+    }
+    for (let p = pairCount; p < dels.length; p++) {
+      blocks.push({ type: 'deleted', text: dels[p].text, locator: `第 ${dels[p].fromIndex + 1} 段` })
+    }
+    for (let p = pairCount; p < ins.length; p++) {
+      blocks.push({ type: 'added', text: ins[p].text, locator: `第 ${ins[p].toIndex + 1} 段` })
+    }
+  }
+  return blocks
+}
+
+function buildVersionDiff(fromId: number, toId: number): { ok: true; data: VersionDiff } | { error: ErrorCode; message: string } {
+  const from = db.versions.find((v) => v.id === fromId)
+  const to = db.versions.find((v) => v.id === toId)
+  if (!from || !to) return { error: 'NOT_FOUND', message: '版本不存在' }
+  if (from.id === to.id) return { error: 'VALIDATION', message: '请选择两个不同的版本进行对比' }
+  if (from.documentId !== to.documentId) return { error: 'VALIDATION', message: '仅支持同一逻辑文档内的版本对比' }
+  const fromExt = versionExt(from)
+  const toExt = versionExt(to)
+  const binary = BINARY_DIFF_EXTS.includes(fromExt) || BINARY_DIFF_EXTS.includes(toExt)
+  const metadata = { from: versionMetaOf(from), to: versionMetaOf(to) }
+  if (binary) {
+    return {
+      ok: true,
+      data: {
+        fromVersionId: from.id,
+        toVersionId: to.id,
+        kind: 'binary',
+        blocks: [],
+        metadata,
+        note: '二进制文件不提供段落级文本对比；请查看元数据差异，并使用本地默认应用分别打开两版本查看具体内容。',
+      },
+    }
+  }
+  return {
+    ok: true,
+    data: {
+      fromVersionId: from.id,
+      toVersionId: to.id,
+      kind: 'text',
+      blocks: diffParagraphs(paragraphsOf(from), paragraphsOf(to)),
+      metadata,
+      note: `按段落对比 ${from.label ?? `#${from.id}`} → ${to.label ?? `#${to.id}`}；真实后端由 diff.rs 解析 DOCX/TXT 得到段落级增删改。`,
+    },
+  }
+}
+
+// —— 统计（get_stats） ——
+function emptyStatusCounts(): Record<TaskStatus, number> {
+  return { 待办: 0, 进行中: 0, 待验收: 0, 已完成: 0, 已取消: 0 }
+}
+
+function buildStats(input: { from?: string; to?: string; topicId?: number | null }): Stats {
+  const from = input.from?.trim() ?? ''
+  const to = input.to?.trim() ?? ''
+  const hasRange = from !== '' || to !== ''
+  const topicId = input.topicId ?? null
+  const today = todayDateStr()
+  const included = db.tasks.filter((t) => {
+    if (t.parentId != null || t.status === '已取消') return false
+    if (topicId != null && t.topicId !== topicId) return false
+    if (!hasRange) return true
+    const basis = t.status === '已完成' ? datePart(t.completedAt) : datePart(t.dueAt ?? t.createdAt)
+    if (!basis) return false
+    if (from && basis < from) return false
+    if (to && basis > to) return false
+    return true
+  })
+  const byStatus = emptyStatusCounts()
+  for (const t of included) byStatus[t.status] += 1
+
+  const topicCounts = new Map<number | null, number>()
+  for (const t of included) topicCounts.set(t.topicId, (topicCounts.get(t.topicId) ?? 0) + 1)
+  const topicOrder = [...db.topics].sort((a, b) => a.sort - b.sort || a.id - b.id).map((t) => t.id)
+  const byTopic = [...topicCounts.entries()]
+    .map(([tid, count]) => ({
+      topicId: tid,
+      topicName: tid == null ? '未分类' : (db.topics.find((x) => x.id === tid)?.name ?? `#${tid}`),
+      count,
+    }))
+    .sort((a, b) => {
+      const ai = a.topicId == null ? Number.MAX_SAFE_INTEGER : topicOrder.indexOf(a.topicId)
+      const bi = b.topicId == null ? Number.MAX_SAFE_INTEGER : topicOrder.indexOf(b.topicId)
+      return ai - bi
+    })
+
+  const completedOnTime = included.filter(
+    (t) => t.status === '已完成' && !!t.dueAt && !!t.completedAt && datePart(t.completedAt) <= t.dueAt,
+  ).length
+  const overdue = included.filter(
+    (t) => t.status !== '已完成' && !!t.dueAt && t.dueAt < today,
+  ).length
+  const dueTasks = included.filter((t) => !!t.dueAt)
+  const completionRate = dueTasks.length === 0 ? 0 : Math.round((completedOnTime / dueTasks.length) * 1000) / 10
+  const includedIds = new Set(included.map((t) => t.id))
+  const resultCount = db.results.filter((r) => includedIds.has(r.taskId)).length
+
+  return { byStatus, byTopic, completedOnTime, overdue, completionRate, resultCount }
+}
+
+/** 测试用：读取最近一次导出的 mock 内容（真实后端会落盘）。 */
+export function mockLastExport(): MockExport | null {
+  return db.lastExport ? cloneJson(db.lastExport) : null
 }
 
 // —— 命令分发 ——
@@ -3012,6 +3734,171 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         }
       }
       return ok(undefined)
+    }
+
+    // ===== S5：P1 增强 =====
+    case 'search': {
+      const query = String(args.query ?? '').trim()
+      if (!query) return err('VALIDATION', '搜索关键词不能为空')
+      const rawKinds = args.kinds as SearchKind[] | undefined
+      if (rawKinds !== undefined) {
+        if (!Array.isArray(rawKinds)) return err('INVALID_ARG', 'kinds 须为数组')
+        const invalid = rawKinds.find((k) => !SEARCH_KIND_ORDER.includes(k))
+        if (invalid) return err('INVALID_ARG', `不支持的搜索类型：${String(invalid)}`)
+      }
+      const from = args.from != null ? String(args.from).trim() : ''
+      const to = args.to != null ? String(args.to).trim() : ''
+      if (from && !DATE_RE.test(from)) return err('INVALID_ARG', '起始日期须为 YYYY-MM-DD')
+      if (to && !DATE_RE.test(to)) return err('INVALID_ARG', '结束日期须为 YYYY-MM-DD')
+      if (from && to && from > to) return err('VALIDATION', '起始日期不能晚于结束日期')
+      let topicId: number | null = null
+      if (args.topicId != null && args.topicId !== '') {
+        topicId = Number(args.topicId)
+        if (!Number.isFinite(topicId)) return err('INVALID_ARG', 'topicId 须为数字')
+        if (!db.topics.some((t) => t.id === topicId)) return err('NOT_FOUND', '专题不存在')
+      }
+      return ok(buildSearch({ query, kinds: rawKinds, topicId, from, to }))
+    }
+
+    case 'list_calendar': {
+      const from = String(args.from ?? '').trim()
+      const to = String(args.to ?? '').trim()
+      if (!DATE_RE.test(from) || !DATE_RE.test(to)) return err('INVALID_ARG', '起止日期须为 YYYY-MM-DD')
+      if (from > to) return err('VALIDATION', '起始日期不能晚于结束日期')
+      return ok(buildCalendar(from, to))
+    }
+
+    case 'list_timeline': {
+      let topicId: number | null = null
+      if (args.topicId != null && args.topicId !== '') {
+        topicId = Number(args.topicId)
+        if (!Number.isFinite(topicId)) return err('INVALID_ARG', 'topicId 须为数字')
+        if (!db.topics.some((t) => t.id === topicId)) return err('NOT_FOUND', '专题不存在')
+      }
+      return ok(buildTimeline(topicId))
+    }
+
+    case 'list_reminders': {
+      return ok(buildReminders())
+    }
+
+    case 'snooze_reminder': {
+      const task = db.tasks.find((t) => t.id === Number(args.taskId) && t.parentId == null)
+      if (!task) return err('NOT_FOUND', '任务不存在')
+      if (task.status === '已完成' || task.status === '已取消') return err('VALIDATION', '任务已结束，无需提醒')
+      const until = String(args.until ?? '').trim()
+      if (!STAMP_RE.test(until)) return err('INVALID_ARG', 'until 须为 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS')
+      db.reminderState[String(task.id)] = {
+        ...(db.reminderState[String(task.id)] ?? {}),
+        snoozedUntil: until,
+        dismissed: false,
+      }
+      save()
+      return ok(undefined)
+    }
+
+    case 'dismiss_reminder': {
+      const task = db.tasks.find((t) => t.id === Number(args.taskId) && t.parentId == null)
+      if (!task) return err('NOT_FOUND', '任务不存在')
+      db.reminderState[String(task.id)] = {
+        ...(db.reminderState[String(task.id)] ?? {}),
+        dismissed: true,
+        snoozedUntil: null,
+      }
+      save()
+      return ok(undefined)
+    }
+
+    case 'set_reminder_config': {
+      if (args.enabled !== undefined && typeof args.enabled !== 'boolean') {
+        return err('INVALID_ARG', 'enabled 须为布尔值')
+      }
+      if (args.systemNotifications !== undefined && typeof args.systemNotifications !== 'boolean') {
+        return err('INVALID_ARG', 'systemNotifications 须为布尔值')
+      }
+      if (args.dueSoonDays !== undefined) {
+        const d = Number(args.dueSoonDays)
+        if (!Number.isInteger(d) || d < 1 || d > 30) return err('VALIDATION', '临期天数须为 1–30 的整数')
+      }
+      if (args.enabled !== undefined) db.config.reminderEnabled = args.enabled as boolean
+      if (args.systemNotifications !== undefined) db.config.systemNotifications = args.systemNotifications as boolean
+      if (args.dueSoonDays !== undefined) db.config.dueSoonDays = Number(args.dueSoonDays)
+      save()
+      return ok(db.config)
+    }
+
+    case 'export_tasks': {
+      const format = String(args.format ?? '') as ExportFormat
+      if (format !== 'csv' && format !== 'xlsx') return err('INVALID_ARG', '导出格式须为 csv 或 xlsx')
+      const destPath = normalizeRootPath(String(args.destPath ?? ''))
+      if (!destPath) return err('VALIDATION', '请选择导出目标目录')
+      const status = args.status as TaskStatus | undefined
+      if (status !== undefined && !TASK_STATUSES.includes(status)) {
+        return err('INVALID_ARG', `不支持的任务状态：${String(status)}`)
+      }
+      const from = args.from != null ? String(args.from).trim() : ''
+      const to = args.to != null ? String(args.to).trim() : ''
+      if (from && !DATE_RE.test(from)) return err('INVALID_ARG', '起始日期须为 YYYY-MM-DD')
+      if (to && !DATE_RE.test(to)) return err('INVALID_ARG', '结束日期须为 YYYY-MM-DD')
+      if (from && to && from > to) return err('VALIDATION', '起始日期不能晚于结束日期')
+      let topicId: number | null = null
+      if (args.topicId != null && args.topicId !== '') {
+        topicId = Number(args.topicId)
+        if (!Number.isFinite(topicId)) return err('INVALID_ARG', 'topicId 须为数字')
+        if (!db.topics.some((t) => t.id === topicId)) return err('NOT_FOUND', '专题不存在')
+      }
+      const rows = buildTaskExportRows({ topicId, from, to, status })
+      const header = ['任务编号', '任务名称', '所属专题', '状态', '优先级', '开始日期', '截止日期', '进度(%)', '实际完成时间']
+      const stamp = todayDateStr().replace(/-/g, '')
+      const path = `${destPath}/任务导出-${stamp}.${format}`
+      let content: string
+      if (format === 'csv') {
+        content =
+          '\uFEFF' +
+          [header, ...rows].map((r) => r.map((c) => csvCell(String(c))).join(',')).join('\r\n') +
+          '\r\n'
+      } else {
+        const rowXml = [header, ...rows]
+          .map((r) => `<Row>${r.map((c) => `<Cell><Data ss:Type="String">${xmlCell(String(c))}</Data></Cell>`).join('')}</Row>`)
+          .join('')
+        content = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="任务导出"><Table>${rowXml}</Table></Worksheet></Workbook>`
+      }
+      db.lastExport = { path, format, content, rows: rows.length, filter: { topicId, from, to, status } }
+      save()
+      return ok({ path })
+    }
+
+    case 'preview_file': {
+      const f = fileById(Number(args.fileId))
+      if (!f) return err('NOT_FOUND', '文件不存在')
+      if (f.state === 'missing') return err('NOT_FOUND', '文件缺失，无法预览')
+      return ok(buildPreview(f))
+    }
+
+    case 'diff_versions': {
+      const fromVersionId = Number(args.fromVersionId)
+      const toVersionId = Number(args.toVersionId)
+      if (!Number.isFinite(fromVersionId) || !Number.isFinite(toVersionId)) {
+        return err('INVALID_ARG', '版本 id 须为数字')
+      }
+      const res = buildVersionDiff(fromVersionId, toVersionId)
+      if ('error' in res) return err(res.error, res.message)
+      return ok(res.data)
+    }
+
+    case 'get_stats': {
+      const from = args.from != null ? String(args.from).trim() : ''
+      const to = args.to != null ? String(args.to).trim() : ''
+      if (from && !DATE_RE.test(from)) return err('INVALID_ARG', '起始日期须为 YYYY-MM-DD')
+      if (to && !DATE_RE.test(to)) return err('INVALID_ARG', '结束日期须为 YYYY-MM-DD')
+      if (from && to && from > to) return err('VALIDATION', '起始日期不能晚于结束日期')
+      let topicId: number | null = null
+      if (args.topicId != null && args.topicId !== '') {
+        topicId = Number(args.topicId)
+        if (!Number.isFinite(topicId)) return err('INVALID_ARG', 'topicId 须为数字')
+        if (!db.topics.some((t) => t.id === topicId)) return err('NOT_FOUND', '专题不存在')
+      }
+      return ok(buildStats({ from, to, topicId }))
     }
 
     default:

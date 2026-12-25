@@ -134,6 +134,17 @@ pub fn run() {
             commands::list_authorized_roots,
             commands::grant_root,
             commands::revoke_root,
+            commands::search,
+            commands::list_calendar,
+            commands::list_timeline,
+            commands::list_reminders,
+            commands::snooze_reminder,
+            commands::dismiss_reminder,
+            commands::set_reminder_config,
+            commands::export_tasks,
+            commands::preview_file,
+            commands::diff_versions,
+            commands::get_stats,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

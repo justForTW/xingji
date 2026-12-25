@@ -2,8 +2,8 @@
 import { onUnmounted, ref, watch } from 'vue'
 
 const props = withDefaults(
-  defineProps<{ open: boolean; title: string; hideCancel?: boolean }>(),
-  { hideCancel: false },
+  defineProps<{ open: boolean; title: string; hideCancel?: boolean; wide?: boolean }>(),
+  { hideCancel: false, wide: false },
 )
 const emit = defineEmits<{ (e: 'close'): void }>()
 
@@ -34,6 +34,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
       <div
         ref="dialogEl"
         class="dialog"
+        :class="{ wide: props.wide }"
         role="dialog"
         aria-modal="true"
         :aria-label="title"
@@ -49,3 +50,9 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.dialog.wide {
+  width: min(940px, 100%);
+}
+</style>
