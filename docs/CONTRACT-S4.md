@@ -68,6 +68,13 @@ DTO 细化（前后端对齐）：
 | retry_period_summary | {id} | {jobId} |
 来源：授权范围内任务/办理记录/版本变更摘要/成果归档；输出概览/重点进展/成果清单/修改要点/问题风险/下期计划，每条附来源定位，无证据不编造；不自动发布/归档。
 
+DTO 细化（前后端对齐）：
+- PeriodSummary{id, periodKind:'week'|'month'|'quarter'|'halfyear'|'year', start, end, scopeJson, modelId|null, promptVersion, status:'待处理'|'分析中'|'已完成'|'失败', contentJson|null, originalJson|null, error|null, createdAt}。
+- PeriodContent{overview:PeriodItem, keyProgress:PeriodItem[], results:PeriodItem[], modifications:PeriodItem[], risks:PeriodItem[], nextPlan:PeriodItem[], notes?:string|null}；PeriodItem{text, locator|null, inferred}。事实清单 inferred=false 附来源；overview/risks/nextPlan inferred=true。notes 为独立人工备注（不覆盖 AI 原文，update 时持久化）。
+- scopeJson{topicIds?, taskIds?}（空={}全部，归一化比对）。
+- locator 约定格式含任务编号：`任务 W-026 · 版本 V0.4 · 文件 03-过程材料/xxx.docx`（前端据此解析跳转：含版本→文档版本页签，含文件→工作文件页签，纯任务→任务详情）。
+- update_period_summary 人工编辑写 contentJson（含 notes），originalJson 保留 AI 原稿；失败/未生成拒绝编辑。
+
 ## 5. S4c Harness 对话命令
 | 命令 | 参数 | data |
 |---|---|---|
