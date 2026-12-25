@@ -394,3 +394,103 @@ export interface VerifyBackupResult {
 export interface ExportLogsInput {
   destPath: string
 }
+
+// ===== S4a：模型管理控制台（CONTRACT-S4.md §2） =====
+
+export type ModelScenario = 'chat' | 'version_summary' | 'period_summary'
+export type ModelProtocol = 'OpenAI 兼容' | 'DeepSeek'
+
+export interface TestResult {
+  connectivity: boolean
+  auth: boolean
+  request: boolean
+  stream: boolean
+  toolCall?: boolean
+  latencyMs: number
+  error?: string
+}
+
+export interface Model {
+  id: number
+  name: string
+  provider: string
+  protocol: ModelProtocol | string
+  baseUrl: string
+  modelKey: string
+  contextLimit: number | null
+  capabilities: string | null
+  timeoutMs: number | null
+  enabled: boolean
+  tested: boolean
+  testResult: TestResult | null
+  credentialRef: string | null
+  hasCredential: boolean
+  createdAt: string
+}
+
+export interface RouteConfig {
+  maxConcurrency?: number
+  timeoutSec?: number
+  /** 备选模型须显式授权同等数据范围，默认禁用。 */
+  fallbackAuthorized?: boolean
+}
+
+export interface ModelRoute {
+  scenario: ModelScenario
+  modelId: number | null
+  fallbackId: number | null
+  config: RouteConfig | null
+}
+export type Route = ModelRoute
+
+export interface ScenarioMetrics {
+  scenario: ModelScenario
+  requests: number
+  success: number
+  failed: number
+  inputTokens: number
+  outputTokens: number
+  avgLatencyMs: number
+  avgTtftMs: number
+}
+
+export interface Metrics {
+  requests: number
+  success: number
+  failed: number
+  inputTokens: number
+  outputTokens: number
+  avgLatencyMs: number
+  avgTtftMs: number
+  byScenario: ScenarioMetrics[]
+}
+
+// —— S4a 命令入参 ——
+export interface SaveModelInput {
+  id?: number
+  name: string
+  provider: string
+  protocol: string
+  baseUrl: string
+  modelKey: string
+  contextLimit?: number | null
+  capabilities?: string | null
+  timeoutMs?: number | null
+  enabled?: boolean
+}
+export interface StoreCredentialInput {
+  ref: string
+  secret: string
+}
+export interface SetModelRouteInput {
+  scenario: ModelScenario
+  modelId: number
+  fallbackId?: number | null
+  config?: RouteConfig | null
+}
+export interface QueryModelMetricsInput {
+  modelId?: number
+  scenario?: ModelScenario
+  from?: string
+  to?: string
+}

@@ -58,8 +58,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/models',
     name: 'models',
-    component: Placeholder,
-    meta: { title: '模型管理', nav: 'models', phase: 'S4', desc: '统一登记模型服务、场景路由与调用监控。' },
+    component: () => import('./pages/ModelsPage.vue'),
+    meta: { title: '模型管理', nav: 'models' },
   },
   {
     path: '/summary',

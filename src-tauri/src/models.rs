@@ -546,3 +546,87 @@ pub struct VerifyResult {
     pub ok: bool,
     pub issues: Vec<String>,
 }
+
+// ===== S4a：模型管理（契约 S4 §2）=====
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub id: i64,
+    pub provider_id: i64,
+    pub name: String,
+    pub provider: String,
+    pub protocol: String,
+    pub base_url: String,
+    pub secret_ref: Option<String>,
+    pub model_key: String,
+    pub context_limit: Option<i64>,
+    pub capabilities: Vec<String>,
+    pub timeout_ms: i64,
+    pub enabled: bool,
+    pub provider_enabled: bool,
+    pub test_status: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SaveModelInput {
+    pub id: Option<i64>,
+    pub name: String,
+    pub provider: String,
+    pub protocol: String,
+    pub base_url: String,
+    pub model_key: String,
+    pub context_limit: Option<i64>,
+    pub capabilities: Option<Vec<String>>,
+    pub timeout_ms: Option<i64>,
+    pub enabled: Option<bool>,
+    pub secret_ref: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRoute {
+    pub scenario: String,
+    pub model_id: i64,
+    pub fallback_id: Option<i64>,
+    pub config: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    pub connectivity: bool,
+    pub auth: bool,
+    pub request: bool,
+    pub stream: bool,
+    pub tool_call: Option<bool>,
+    pub latency_ms: i64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioMetrics {
+    pub scenario: String,
+    pub requests: i64,
+    pub success: i64,
+    pub failed: i64,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub avg_latency_ms: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Metrics {
+    pub requests: i64,
+    pub success: i64,
+    pub failed: i64,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub avg_latency_ms: Option<f64>,
+    pub avg_ttft_ms: Option<f64>,
+    pub by_scenario: Vec<ScenarioMetrics>,
+}

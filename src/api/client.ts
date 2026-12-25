@@ -28,13 +28,21 @@ import type {
   ListVersionsInput,
   MarkResultInput,
   MarkVersionInput,
+  Metrics,
+  Model,
+  ModelRoute,
   PhysicalFile,
+  QueryModelMetricsInput,
   RestoreBackupInput,
   RestoreVersionInput,
   Result,
+  SaveModelInput,
+  SetModelRouteInput,
   SetVersionConfigInput,
+  StoreCredentialInput,
   Task,
   TaskDetail,
+  TestResult,
   Topic,
   TransitionTaskInput,
   UpdateTaskInput,
@@ -158,6 +166,18 @@ export const client = {
   restore_backup: (input: RestoreBackupInput) => call<JobHandle>('restore_backup', cleanArgs(input)),
   get_diagnostics: () => call<Diagnostics>('get_diagnostics'),
   export_logs: (input: ExportLogsInput) => call<void>('export_logs', cleanArgs(input)),
+
+  // ===== S4a：模型管理控制台 =====
+  list_models: () => call<Model[]>('list_models'),
+  save_model: (input: SaveModelInput) => call<Model>('save_model', cleanArgs(input)),
+  delete_model: (id: number) => call<{ deleted: boolean }>('delete_model', { id }),
+  set_model_enabled: (id: number, enabled: boolean) => call<Model>('set_model_enabled', { id, enabled }),
+  store_credential: (input: StoreCredentialInput) => call<void>('store_credential', cleanArgs(input)),
+  test_model: (id: number) => call<TestResult>('test_model', { id }),
+  set_model_route: (input: SetModelRouteInput) => call<ModelRoute>('set_model_route', cleanArgs(input)),
+  get_model_routes: () => call<ModelRoute[]>('get_model_routes'),
+  query_model_metrics: (input: QueryModelMetricsInput = {}) =>
+    call<Metrics>('query_model_metrics', cleanArgs(input)),
 }
 
 /** 订阅 job://progress 长任务进度；Tauri 走事件监听，浏览器走 mock 发布订阅。返回取消订阅函数。 */

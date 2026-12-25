@@ -1,5 +1,5 @@
-// 浏览器 mock 适配器（CONTRACT §5 + CONTRACT-S2 + CONTRACT-S3）：内存 + localStorage 持久化。
-// 样例数据与原型一致（W-026~W-033 八个任务、四个专题；W-026 附带文件/文档/版本样例）；S3 办理记录/成果/归档/诊断/备份演示。
+// 浏览器 mock 适配器（CONTRACT §5 + S2 + S3 + S4a）：内存 + localStorage 持久化。
+// 样例数据与原型一致（W-026~W-033 八个任务、四个专题；W-026 附带文件/文档/版本样例）；S3 办理记录/成果/归档/诊断/备份；S4a 模型管理演示。
 import type {
   Activity,
   ActivityKind,
@@ -17,12 +17,19 @@ import type {
   JobInfo,
   JobProgress,
   JobStatus,
+  Metrics,
+  Model,
+  ModelRoute,
+  ModelScenario,
   PhysicalFile,
   Priority,
   Result,
+  RouteConfig,
+  ScenarioMetrics,
   Task,
   TaskDetail,
   TaskStatus,
+  TestResult,
   Topic,
   Version,
   VersionKind,
@@ -30,13 +37,27 @@ import type {
   Workspace,
 } from './types'
 
-const LS_KEY = 'xingji.mock.v3'
+const LS_KEY = 'xingji.mock.v4'
 
 interface MockBackup {
   path: string
   createdAt: string
   includeOriginals: boolean
   valid: boolean
+}
+
+interface MockMetric {
+  id: number
+  modelId: number
+  scenario: ModelScenario
+  requests: number
+  success: number
+  failed: number
+  inputTokens: number
+  outputTokens: number
+  avgLatencyMs: number
+  avgTtftMs: number
+  day: string
 }
 
 interface MockDb {
@@ -52,6 +73,9 @@ interface MockDb {
   archives: Archive[]
   backups: MockBackup[]
   recentErrors: { at: string; code: string; message: string }[]
+  models: Model[]
+  modelRoutes: ModelRoute[]
+  modelMetrics: MockMetric[]
   nextTopicId: number
   nextTaskId: number
   nextWorkspaceId: number
@@ -62,7 +86,12 @@ interface MockDb {
   nextActivityId: number
   nextResultId: number
   nextArchiveId: number
+  nextModelId: number
+  nextMetricId: number
 }
+
+// 凭据仅驻留内存（模拟系统钥匙串），不写入 localStorage、不回显、不随 Model 返回。
+const credentialStore = new Map<string, string>()
 
 function err<T = never>(code: ErrorCode, message: string): CmdResult<T> {
   return { ok: false, error_code: code, message }
@@ -337,6 +366,81 @@ function seedRecentErrors(): { at: string; code: string; message: string }[] {
   ]
 }
 
+function seedModels(): Model[] {
+  return [
+    {
+      id: 1,
+      name: '行内 DeepSeek',
+      provider: '行内网关',
+      protocol: 'OpenAI 兼容',
+      baseUrl: 'https://gateway.example.internal/v1',
+      modelKey: 'deepseek-chat',
+      contextLimit: 32768,
+      capabilities: '对话 · 工具调用 · JSON',
+      timeoutMs: 120000,
+      enabled: true,
+      tested: true,
+      testResult: { connectivity: true, auth: true, request: true, stream: true, toolCall: true, latencyMs: 320 },
+      credentialRef: 'model:1',
+      hasCredential: true,
+      createdAt: '2026-12-20 09:00:00',
+    },
+    {
+      id: 2,
+      name: '本地模型服务',
+      provider: '本地推理',
+      protocol: 'OpenAI 兼容',
+      baseUrl: 'http://127.0.0.1:8000/v1',
+      modelKey: 'local-model',
+      contextLimit: 16384,
+      capabilities: '对话 · 待验证',
+      timeoutMs: 120000,
+      enabled: true,
+      tested: false,
+      testResult: null,
+      credentialRef: 'model:2',
+      hasCredential: false,
+      createdAt: '2026-12-20 09:10:00',
+    },
+    {
+      id: 3,
+      name: '备用服务（未启用）',
+      provider: '备用网关',
+      protocol: 'OpenAI 兼容',
+      baseUrl: 'https://backup.example.internal/v1',
+      modelKey: 'backup-model',
+      contextLimit: 32768,
+      capabilities: '待验证',
+      timeoutMs: 120000,
+      enabled: false,
+      tested: false,
+      testResult: null,
+      credentialRef: 'model:3',
+      hasCredential: false,
+      createdAt: '2026-12-20 09:20:00',
+    },
+  ]
+}
+
+function seedModelRoutes(): ModelRoute[] {
+  const mk = (scenario: ModelScenario): ModelRoute => ({
+    scenario,
+    modelId: 1,
+    fallbackId: null,
+    config: { maxConcurrency: 2, timeoutSec: 120, fallbackAuthorized: false },
+  })
+  return [mk('chat'), mk('version_summary'), mk('period_summary')]
+}
+
+function seedModelMetrics(): MockMetric[] {
+  return [
+    { id: 1, modelId: 1, scenario: 'chat', requests: 20, success: 19, failed: 1, inputTokens: 480000, outputTokens: 42000, avgLatencyMs: 8600, avgTtftMs: 1200, day: '2026-12-25' },
+    { id: 2, modelId: 2, scenario: 'chat', requests: 15, success: 15, failed: 0, inputTokens: 360000, outputTokens: 33200, avgLatencyMs: 7200, avgTtftMs: 900, day: '2026-12-25' },
+    { id: 3, modelId: 1, scenario: 'version_summary', requests: 30, success: 29, failed: 1, inputTokens: 280000, outputTokens: 14000, avgLatencyMs: 4200, avgTtftMs: 600, day: '2026-12-25' },
+    { id: 4, modelId: 2, scenario: 'version_summary', requests: 17, success: 17, failed: 0, inputTokens: 140000, outputTokens: 7100, avgLatencyMs: 3800, avgTtftMs: 500, day: '2026-12-24' },
+  ]
+}
+
 function seedDb(): MockDb {
   return {
     config: {
@@ -359,6 +463,9 @@ function seedDb(): MockDb {
     archives: [],
     backups: [],
     recentErrors: seedRecentErrors(),
+    models: seedModels(),
+    modelRoutes: seedModelRoutes(),
+    modelMetrics: seedModelMetrics(),
     nextTopicId: 5,
     nextTaskId: 9,
     nextWorkspaceId: 4,
@@ -369,6 +476,8 @@ function seedDb(): MockDb {
     nextActivityId: 9,
     nextResultId: 4,
     nextArchiveId: 1,
+    nextModelId: 4,
+    nextMetricId: 5,
   }
 }
 
@@ -395,6 +504,7 @@ let db: MockDb = load()
 /** 测试用：清空持久化并重置到种子数据。 */
 export function resetMockDb(): void {
   db = seedDb()
+  credentialStore.clear()
   save()
 }
 
@@ -699,6 +809,14 @@ function computeArchiveValidation(taskId: number, noResultReason?: string | null
     }
   }
   return { pass: missing.length === 0, missing }
+}
+
+// —— S4a：对外模型视图（不含任何明文凭据）——
+function publicModel(m: Model): Model {
+  return {
+    ...m,
+    hasCredential: m.hasCredential || (m.credentialRef != null && credentialStore.has(m.credentialRef)),
+  }
 }
 
 // —— 命令分发 ——
@@ -1410,6 +1528,199 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       if (!destPath) return err('INVALID_ARG', '日志导出目录不能为空')
       // 脱敏日志：仅包含时间/错误码/事件说明，不含文档正文与凭据。
       return ok(undefined)
+    }
+
+    // ===== S4a：模型管理控制台 =====
+    case 'list_models': {
+      return ok(db.models.map(publicModel))
+    }
+
+    case 'save_model': {
+      const name = String(args.name ?? '').trim()
+      const provider = String(args.provider ?? '').trim()
+      const modelKey = String(args.modelKey ?? '').trim()
+      const protocol = String(args.protocol ?? '').trim()
+      const baseUrl = String(args.baseUrl ?? '').trim()
+      if (!name) return err('VALIDATION', '服务名称不能为空')
+      if (!provider) return err('VALIDATION', '服务提供商不能为空')
+      if (!modelKey) return err('VALIDATION', '模型标识不能为空')
+      if (!['OpenAI 兼容', 'DeepSeek'].includes(protocol)) return err('INVALID_ARG', `不支持的协议：${protocol}`)
+      if (!/^https?:\/\//.test(baseUrl)) return err('VALIDATION', '服务地址须为 http(s) URL')
+      const contextLimit = args.contextLimit != null && args.contextLimit !== '' ? Number(args.contextLimit) : null
+      if (contextLimit != null && (!Number.isFinite(contextLimit) || contextLimit <= 0)) {
+        return err('VALIDATION', '上下文上限须为正整数')
+      }
+      const timeoutMs = args.timeoutMs != null && args.timeoutMs !== '' ? Number(args.timeoutMs) : null
+      if (timeoutMs != null && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
+        return err('VALIDATION', '超时须为正整数毫秒')
+      }
+      if (args.id != null) {
+        const existing = db.models.find((m) => m.id === Number(args.id))
+        if (!existing) return err('NOT_FOUND', '模型服务不存在')
+        existing.name = name
+        existing.provider = provider
+        existing.protocol = protocol
+        existing.baseUrl = baseUrl
+        existing.modelKey = modelKey
+        existing.contextLimit = contextLimit
+        if (args.capabilities !== undefined) {
+          existing.capabilities = args.capabilities != null && String(args.capabilities) !== '' ? String(args.capabilities) : null
+        }
+        existing.timeoutMs = timeoutMs
+        if (args.enabled !== undefined) existing.enabled = Boolean(args.enabled)
+        save()
+        return ok(publicModel(existing))
+      }
+      const newId = db.nextModelId++
+      const model: Model = {
+        id: newId,
+        name,
+        provider,
+        protocol,
+        baseUrl,
+        modelKey,
+        contextLimit,
+        capabilities: args.capabilities != null && String(args.capabilities) !== '' ? String(args.capabilities) : null,
+        timeoutMs,
+        enabled: args.enabled !== undefined ? Boolean(args.enabled) : true,
+        tested: false,
+        testResult: null,
+        credentialRef: `model:${newId}`,
+        hasCredential: false,
+        createdAt: nowStamp(),
+      }
+      db.models.push(model)
+      save()
+      return ok(publicModel(model))
+    }
+
+    case 'delete_model': {
+      const id = Number(args.id)
+      const m = db.models.find((x) => x.id === id)
+      if (!m) return err('NOT_FOUND', '模型服务不存在')
+      if (db.modelRoutes.some((r) => r.modelId === id)) {
+        return err('VALIDATION', '该模型正被场景路由作为默认模型，请先调整场景配置')
+      }
+      for (const r of db.modelRoutes) {
+        if (r.fallbackId === id) r.fallbackId = null
+      }
+      db.models = db.models.filter((x) => x.id !== id)
+      save()
+      return ok({ deleted: true })
+    }
+
+    case 'set_model_enabled': {
+      const m = db.models.find((x) => x.id === Number(args.id))
+      if (!m) return err('NOT_FOUND', '模型服务不存在')
+      m.enabled = Boolean(args.enabled)
+      save()
+      return ok(publicModel(m))
+    }
+
+    case 'store_credential': {
+      const ref = String(args.ref ?? '').trim()
+      const secret = String(args.secret ?? '')
+      if (!ref) return err('INVALID_ARG', '凭据引用不能为空')
+      if (!secret.trim()) return err('VALIDATION', '凭据不能为空')
+      // 仅存内存模拟钥匙串；不回显、不写入 model/响应。
+      credentialStore.set(ref, secret)
+      for (const m of db.models) {
+        if (m.credentialRef === ref) m.hasCredential = true
+      }
+      save()
+      return ok(undefined)
+    }
+
+    case 'test_model': {
+      const m = db.models.find((x) => x.id === Number(args.id))
+      if (!m) return err('NOT_FOUND', '模型服务不存在')
+      const result: TestResult = {
+        connectivity: true,
+        auth: true,
+        request: true,
+        stream: true,
+        toolCall: (m.capabilities ?? '').includes('工具调用'),
+        latencyMs: 240 + m.id * 20,
+      }
+      m.tested = true
+      m.testResult = result
+      save()
+      return ok(result)
+    }
+
+    case 'set_model_route': {
+      const scenario = args.scenario as ModelScenario
+      if (!['chat', 'version_summary', 'period_summary'].includes(scenario)) {
+        return err('INVALID_ARG', `不支持的场景：${String(args.scenario)}`)
+      }
+      const modelId = Number(args.modelId)
+      const model = db.models.find((m) => m.id === modelId)
+      if (!model) return err('NOT_FOUND', '默认模型不存在')
+      if (!model.enabled) return err('VALIDATION', '默认模型未启用，停用模型拒绝新请求')
+      const fallbackId = args.fallbackId != null ? Number(args.fallbackId) : null
+      const rawConfig = (args.config ?? {}) as RouteConfig
+      const fallbackAuthorized = rawConfig.fallbackAuthorized === true
+      if (fallbackId != null) {
+        const fb = db.models.find((m) => m.id === fallbackId)
+        if (!fb) return err('NOT_FOUND', '备选模型不存在')
+        if (fb.id === modelId) return err('VALIDATION', '备选模型不能与默认模型相同')
+        if (!fb.enabled) return err('VALIDATION', '备选模型未启用')
+        if (!fallbackAuthorized) return err('VALIDATION', '备选模型须显式授权同等数据范围后方可启用')
+      }
+      const maxConcurrency = rawConfig.maxConcurrency != null ? Number(rawConfig.maxConcurrency) : 2
+      if (!Number.isFinite(maxConcurrency) || maxConcurrency < 1) return err('VALIDATION', '最大并发须为不小于 1 的整数')
+      const timeoutSec = rawConfig.timeoutSec != null ? Number(rawConfig.timeoutSec) : 120
+      if (!Number.isFinite(timeoutSec) || timeoutSec < 1) return err('VALIDATION', '超时须为不小于 1 的秒数')
+      const config: RouteConfig = {
+        maxConcurrency: Math.round(maxConcurrency),
+        timeoutSec: Math.round(timeoutSec),
+        fallbackAuthorized: fallbackId != null ? fallbackAuthorized : false,
+      }
+      const route: ModelRoute = { scenario, modelId, fallbackId, config }
+      const i = db.modelRoutes.findIndex((r) => r.scenario === scenario)
+      if (i >= 0) db.modelRoutes[i] = route
+      else db.modelRoutes.push(route)
+      save()
+      return ok(route)
+    }
+
+    case 'get_model_routes': {
+      const order: ModelScenario[] = ['chat', 'version_summary', 'period_summary']
+      return ok([...db.modelRoutes].sort((a, b) => order.indexOf(a.scenario) - order.indexOf(b.scenario)))
+    }
+
+    case 'query_model_metrics': {
+      const modelId = args.modelId != null ? Number(args.modelId) : undefined
+      const scenario = args.scenario ? (args.scenario as ModelScenario) : undefined
+      const from = args.from ? String(args.from) : undefined
+      const to = args.to ? String(args.to) : undefined
+      const rows = db.modelMetrics.filter((r) => {
+        if (modelId !== undefined && r.modelId !== modelId) return false
+        if (scenario && r.scenario !== scenario) return false
+        if (from && r.day < from) return false
+        if (to && r.day > to) return false
+        return true
+      })
+      const agg = (list: MockMetric[]): Omit<ScenarioMetrics, 'scenario'> => {
+        const requests = list.reduce((n, r) => n + r.requests, 0)
+        const success = list.reduce((n, r) => n + r.success, 0)
+        const failed = list.reduce((n, r) => n + r.failed, 0)
+        const inputTokens = list.reduce((n, r) => n + r.inputTokens, 0)
+        const outputTokens = list.reduce((n, r) => n + r.outputTokens, 0)
+        const avgLatencyMs =
+          requests > 0 ? Math.round(list.reduce((n, r) => n + r.avgLatencyMs * r.requests, 0) / requests) : 0
+        const avgTtftMs =
+          requests > 0 ? Math.round(list.reduce((n, r) => n + r.avgTtftMs * r.requests, 0) / requests) : 0
+        return { requests, success, failed, inputTokens, outputTokens, avgLatencyMs, avgTtftMs }
+      }
+      const total = agg(rows)
+      const scenarios: ModelScenario[] = ['chat', 'version_summary', 'period_summary']
+      const byScenario: ScenarioMetrics[] = scenarios.map((s) => ({
+        scenario: s,
+        ...agg(rows.filter((r) => r.scenario === s)),
+      }))
+      const metrics: Metrics = { ...total, byScenario }
+      return ok(metrics)
     }
 
     default:

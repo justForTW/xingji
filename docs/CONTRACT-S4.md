@@ -31,7 +31,7 @@ period_summary(id, period_kind, start, end, scope_json, model_id, prompt_version
 | 命令 | 参数 | data |
 |---|---|---|
 | list_models | {} | Model[]（含 provider 信息、测试状态、enabled） |
-| save_model | {id?, name, provider, protocol, baseUrl, modelKey, contextLimit?, capabilities?, timeoutMs?, enabled?} | Model（secret 经 store_credential 单独存） |
+| save_model | {id?, name, provider, protocol, baseUrl, modelKey, secretRef?, contextLimit?, capabilities?, timeoutMs?, enabled?} | Model（secretRef 关联钥匙串引用写入 model_provider.secret_ref；secret 明文仅经 store_credential 进钥匙串，不落 DB/输出） |
 | delete_model | {id} | {deleted} |
 | set_model_enabled | {id, enabled} | Model（停用拒新请求） |
 | store_credential | {ref, secret} | {}（写系统钥匙串；DB 仅 ref） |

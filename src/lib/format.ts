@@ -19,3 +19,21 @@ export function fileIconClass(ext: string): string {
   if (ext === 'doc' || ext === 'docx') return 'doc'
   return ''
 }
+/** Token 数量：1260000 → 1.26M；96300 → 96.3K。 */
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`
+  return String(n)
+}
+
+/** 时延：0 视为缺失（未知）。 */
+export function formatLatency(ms: number): string {
+  if (!ms) return '未知'
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`
+}
+
+/** 失败率：无请求时为未知。 */
+export function formatFailureRate(failed: number, requests: number): string {
+  if (!requests) return '未知'
+  return `${((failed / requests) * 100).toFixed(1)}%`
+}

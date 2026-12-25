@@ -7,6 +7,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_version_biz_kind.sql"),
     include_str!("../migrations/0003_activity.sql"),
+    include_str!("../migrations/0004_ai.sql"),
 ];
 
 /// 打开磁盘数据库并完成迁移配置（生产路径由 lib.rs 传入）。

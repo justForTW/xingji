@@ -1,0 +1,634 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import type { Model, ModelScenario, RouteConfig } from '@/api/types'
+import { errorMessage } from '@/api/client'
+import { useModelsStore } from '@/stores/models'
+import { formatFailureRate, formatLatency, formatTokens } from '@/lib/format'
+import { toast } from '@/components/toast'
+import { confirm } from '@/components/confirm'
+import AppModal from '@/components/AppModal.vue'
+import EmptyState from '@/components/EmptyState.vue'
+
+type Tab = '模型服务' | '场景配置' | '用量监测'
+const TABS: Tab[] = ['模型服务', '场景配置', '用量监测']
+
+const SCENARIOS: Array<{ key: ModelScenario; label: string }> = [
+  { key: 'chat', label: 'AI 对话' },
+  { key: 'version_summary', label: 'AI 版本总结' },
+  { key: 'period_summary', label: '周期总结' },
+]
+
+interface RouteForm {
+  modelId: number | null
+  fallbackId: number | null
+  fallbackAuthorized: boolean
+  maxConcurrency: number
+  timeoutSec: number
+}
+
+const modelsStore = useModelsStore()
+const tab = ref<Tab>('模型服务')
+const testingId = ref<number | null>(null)
+const savingModel = ref(false)
+const savingRoutes = ref(false)
+
+// —— 模型新增/编辑 ——
+const modalOpen = ref(false)
+const editingId = ref<number | null>(null)
+const form = reactive({
+  name: '',
+  provider: '',
+  protocol: 'OpenAI 兼容',
+  baseUrl: '',
+  modelKey: '',
+  contextLimit: 32768 as number | null,
+  capabilities: '',
+  timeoutMs: 120000 as number | null,
+  enabled: true,
+  secret: '',
+  hasCredential: false,
+  error: '',
+})
+
+// —— 场景配置表单 ——
+function blankRouteForm(): RouteForm {
+  return { modelId: null, fallbackId: null, fallbackAuthorized: false, maxConcurrency: 2, timeoutSec: 120 }
+}
+const routeForms = reactive<Record<ModelScenario, RouteForm>>({
+  chat: blankRouteForm(),
+  version_summary: blankRouteForm(),
+  period_summary: blankRouteForm(),
+})
+
+// —— 用量监测筛选 ——
+const metricModelId = ref<number | ''>('')
+const metricScenario = ref<ModelScenario | ''>('')
+const metricFrom = ref('')
+const metricTo = ref('')
+
+const enabledCount = computed(() => modelsStore.models.filter((m) => m.enabled).length)
+const metrics = computed(() => modelsStore.metrics)
+
+onMounted(async () => {
+  await refreshAll()
+})
+
+async function refreshAll() {
+  try {
+    await Promise.all([modelsStore.fetchModels(), modelsStore.fetchRoutes()])
+    syncRouteForms()
+    await loadMetrics()
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+function syncRouteForms() {
+  for (const s of SCENARIOS) {
+    const r = modelsStore.routes.find((x) => x.scenario === s.key)
+    const cfg: RouteConfig = r?.config ?? {}
+    routeForms[s.key] = {
+      modelId: r?.modelId ?? null,
+      fallbackId: r?.fallbackId ?? null,
+      fallbackAuthorized: cfg.fallbackAuthorized === true,
+      maxConcurrency: cfg.maxConcurrency ?? 2,
+      timeoutSec: cfg.timeoutSec ?? 120,
+    }
+  }
+}
+
+// —— 模型服务操作 ——
+function openAdd() {
+  editingId.value = null
+  Object.assign(form, {
+    name: '',
+    provider: '',
+    protocol: 'OpenAI 兼容',
+    baseUrl: '',
+    modelKey: '',
+    contextLimit: 32768,
+    capabilities: '',
+    timeoutMs: 120000,
+    enabled: true,
+    secret: '',
+    hasCredential: false,
+    error: '',
+  })
+  modalOpen.value = true
+}
+
+function openEdit(m: Model) {
+  editingId.value = m.id
+  Object.assign(form, {
+    name: m.name,
+    provider: m.provider,
+    protocol: m.protocol,
+    baseUrl: m.baseUrl,
+    modelKey: m.modelKey,
+    contextLimit: m.contextLimit,
+    capabilities: m.capabilities ?? '',
+    timeoutMs: m.timeoutMs,
+    enabled: m.enabled,
+    secret: '',
+    hasCredential: m.hasCredential,
+    error: '',
+  })
+  modalOpen.value = true
+}
+
+async function submitModel() {
+  form.error = ''
+  if (!form.name.trim()) {
+    form.error = '请填写服务名称'
+    return
+  }
+  if (!form.provider.trim()) {
+    form.error = '请填写服务提供商'
+    return
+  }
+  if (!form.modelKey.trim()) {
+    form.error = '请填写模型标识'
+    return
+  }
+  if (!/^https?:\/\//.test(form.baseUrl.trim())) {
+    form.error = '服务地址须为 http(s) URL'
+    return
+  }
+  savingModel.value = true
+  try {
+    const saved = await modelsStore.saveModel({
+      id: editingId.value ?? undefined,
+      name: form.name.trim(),
+      provider: form.provider.trim(),
+      protocol: form.protocol,
+      baseUrl: form.baseUrl.trim(),
+      modelKey: form.modelKey.trim(),
+      contextLimit: form.contextLimit,
+      capabilities: form.capabilities.trim() || null,
+      timeoutMs: form.timeoutMs,
+      enabled: form.enabled,
+    })
+    if (form.secret.trim()) {
+      if (!saved.credentialRef) {
+        form.error = '模型缺少凭据引用，无法保存凭据'
+        return
+      }
+      await modelsStore.storeCredential(saved.credentialRef, form.secret)
+    }
+    form.secret = ''
+    modalOpen.value = false
+    toast(editingId.value == null ? '模型服务已新增' : '模型服务已更新', 'success')
+  } catch (e) {
+    form.error = errorMessage(e)
+  } finally {
+    savingModel.value = false
+  }
+}
+
+async function toggleEnabled(m: Model) {
+  try {
+    const updated = await modelsStore.setEnabled(m.id, !m.enabled)
+    toast(updated.enabled ? `已启用「${m.name}」` : `已停用「${m.name}」（将拒绝新请求）`, 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function runTest(m: Model) {
+  testingId.value = m.id
+  try {
+    const r = await modelsStore.testModel(m.id)
+    const pass = r.connectivity && r.auth && r.request && r.stream
+    toast(pass ? `「${m.name}」样例连接测试通过（${r.latencyMs}ms）` : `「${m.name}」测试未通过：${r.error ?? '部分能力不可用'}`, pass ? 'success' : 'error')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    testingId.value = null
+  }
+}
+
+async function removeModel(m: Model) {
+  const yes = await confirm({
+    title: '删除模型服务',
+    message: `确认删除「${m.name}」？已保存的凭据引用不会回显，且删除后不可恢复。`,
+    confirmText: '确认删除',
+    danger: true,
+  })
+  if (!yes) return
+  try {
+    await modelsStore.deleteModel(m.id)
+    await modelsStore.fetchRoutes()
+    syncRouteForms()
+    toast('模型服务已删除', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+// —— 场景配置保存 ——
+async function saveRoutes() {
+  for (const s of SCENARIOS) {
+    const f = routeForms[s.key]
+    if (f.modelId == null) {
+      toast(`请为「${s.label}」选择默认模型`, 'error')
+      return
+    }
+    if (f.fallbackId != null && !f.fallbackAuthorized) {
+      toast(`「${s.label}」备选模型须显式授权同等数据范围`, 'error')
+      return
+    }
+    if (!Number.isFinite(f.maxConcurrency) || f.maxConcurrency < 1) {
+      toast(`「${s.label}」最大并发须不小于 1`, 'error')
+      return
+    }
+    if (!Number.isFinite(f.timeoutSec) || f.timeoutSec < 1) {
+      toast(`「${s.label}」超时须不小于 1 秒`, 'error')
+      return
+    }
+  }
+  savingRoutes.value = true
+  try {
+    for (const s of SCENARIOS) {
+      const f = routeForms[s.key]
+      await modelsStore.setRoute({
+        scenario: s.key,
+        modelId: f.modelId as number,
+        fallbackId: f.fallbackId,
+        config: {
+          maxConcurrency: Math.round(f.maxConcurrency),
+          timeoutSec: Math.round(f.timeoutSec),
+          fallbackAuthorized: f.fallbackAuthorized,
+        },
+      })
+    }
+    syncRouteForms()
+    toast('场景配置已保存', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    savingRoutes.value = false
+  }
+}
+
+// —— 用量监测 ——
+async function loadMetrics() {
+  try {
+    await modelsStore.fetchMetrics({
+      modelId: metricModelId.value === '' ? undefined : metricModelId.value,
+      scenario: metricScenario.value || undefined,
+      from: metricFrom.value || undefined,
+      to: metricTo.value || undefined,
+    })
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+watch([metricModelId, metricScenario, metricFrom, metricTo], () => {
+  void loadMetrics()
+})
+
+function scenarioLabel(s: ModelScenario): string {
+  return SCENARIOS.find((x) => x.key === s)?.label ?? s
+}
+</script>
+
+<template>
+  <div class="heading">
+    <div>
+      <h1>模型管理控制台</h1>
+      <p>统一登记模型服务、场景路由、连接测试及调用统计</p>
+    </div>
+    <button class="primary" @click="openAdd">＋ 新增模型服务</button>
+  </div>
+
+  <div class="panel">
+    <div class="model-tabs">
+      <button v-for="t in TABS" :key="t" :class="{ active: tab === t }" @click="tab = t">{{ t }}</button>
+    </div>
+
+    <!-- 模型服务 -->
+    <div v-if="tab === '模型服务'">
+      <div class="toolbar">
+        <span class="pill">启用 {{ enabledCount }} / {{ modelsStore.models.length }}</span>
+        <span class="muted">凭据脱敏 · 不回显 · 示例端点</span>
+        <div class="spacer"></div>
+        <button @click="refreshAll">刷新</button>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th>服务名称 / 模型标识</th>
+              <th>服务地址</th>
+              <th>能力</th>
+              <th>测试状态</th>
+              <th>启用</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="m in modelsStore.models" :key="m.id">
+              <td>
+                <b>{{ m.name }}</b>
+                <small class="block">{{ m.modelKey }}</small>
+                <small class="muted block">{{ m.provider }} · {{ m.hasCredential ? '凭据已配置' : '未配置凭据' }}</small>
+              </td>
+              <td>
+                <span class="model-chip muted">{{ m.baseUrl }}</span>
+                <small class="block">{{ m.protocol }}</small>
+              </td>
+              <td>{{ m.capabilities || '—' }}</td>
+              <td>
+                <span v-if="m.tested && m.testResult && (m.testResult.error || !m.testResult.connectivity)" class="tag urgent">测试失败</span>
+                <span v-else-if="m.tested" class="tag">样例通过</span>
+                <span v-else class="tag high">未测试</span>
+                <small v-if="m.tested && m.testResult" class="muted block">{{ m.testResult.latencyMs }}ms</small>
+              </td>
+              <td>
+                <button :class="{ active: m.enabled }" @click="toggleEnabled(m)">
+                  {{ m.enabled ? '已启用' : '已停用' }}
+                </button>
+              </td>
+              <td class="ops">
+                <button class="ghost op" :disabled="testingId === m.id" @click="runTest(m)">
+                  {{ testingId === m.id ? '测试中…' : '测试' }}
+                </button>
+                <button class="ghost op" @click="openEdit(m)">编辑</button>
+                <button class="ghost op danger-text" @click="removeModel(m)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <EmptyState
+          v-if="modelsStore.models.length === 0 && !modelsStore.loading"
+          title="尚未登记模型服务"
+          hint="点击右上角「新增模型服务」登记端点"
+        />
+      </div>
+      <div class="toolbar">
+        <span class="muted">停用模型将拒绝新的任务请求；凭据仅以引用存入系统钥匙串，列表与响应均不回显明文。</span>
+      </div>
+    </div>
+
+    <!-- 场景配置 -->
+    <div v-else-if="tab === '场景配置'" class="info">
+      <h3>场景路由</h3>
+      <div v-for="s in SCENARIOS" :key="s.key" class="routeblock">
+        <div class="routehead">
+          <b>{{ s.label }}</b>
+          <span class="tag">备选默认禁用</span>
+        </div>
+        <div class="formgrid">
+          <label>
+            默认模型
+            <select v-model.number="routeForms[s.key].modelId">
+              <option :value="null">请选择</option>
+              <option v-for="m in modelsStore.models" :key="m.id" :value="m.id" :disabled="!m.enabled">
+                {{ m.name }}{{ m.enabled ? '' : '（已停用）' }}
+              </option>
+            </select>
+          </label>
+          <label>
+            备选模型
+            <select v-model.number="routeForms[s.key].fallbackId">
+              <option :value="null">不启用（默认）</option>
+              <option
+                v-for="m in modelsStore.models"
+                :key="m.id"
+                :value="m.id"
+                :disabled="!m.enabled || m.id === routeForms[s.key].modelId"
+              >
+                {{ m.name }}{{ m.enabled ? '' : '（已停用）' }}
+              </option>
+            </select>
+          </label>
+          <label>
+            最大并发
+            <input v-model.number="routeForms[s.key].maxConcurrency" type="number" min="1" />
+          </label>
+          <label>
+            超时（秒）
+            <input v-model.number="routeForms[s.key].timeoutSec" type="number" min="1" />
+          </label>
+          <label class="wide inline-check">
+            <input v-model="routeForms[s.key].fallbackAuthorized" type="checkbox" />
+            显式授权备选模型同等数据范围（勾选后方可启用备选）
+          </label>
+        </div>
+      </div>
+      <div class="notice">
+        自动版本总结 / 周期总结仅在模型及数据范围获准后启用。禁止自动切换未授权端点；备选模型默认禁用，须显式授权同等数据范围。
+      </div>
+      <div class="bottom" style="justify-content: flex-start">
+        <button class="primary" :disabled="savingRoutes" @click="saveRoutes">
+          {{ savingRoutes ? '保存中…' : '保存场景配置' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- 用量监测 -->
+    <div v-else class="info">
+      <div class="toolbar" style="padding: 0 0 14px">
+        <label class="muted">模型</label>
+        <select v-model="metricModelId">
+          <option value="">全部模型</option>
+          <option v-for="m in modelsStore.models" :key="m.id" :value="m.id">{{ m.name }}</option>
+        </select>
+        <label class="muted">场景</label>
+        <select v-model="metricScenario">
+          <option value="">全部场景</option>
+          <option v-for="s in SCENARIOS" :key="s.key" :value="s.key">{{ s.label }}</option>
+        </select>
+        <label class="muted">从</label>
+        <input v-model="metricFrom" type="date" aria-label="起始日期" />
+        <label class="muted">至</label>
+        <input v-model="metricTo" type="date" aria-label="结束日期" />
+        <button @click="loadMetrics">刷新</button>
+      </div>
+
+      <div v-if="metrics" class="stats">
+        <div class="stat"><span class="muted">请求数</span><b>{{ metrics.requests }}</b></div>
+        <div class="stat"><span class="muted">输入Token</span><b>{{ formatTokens(metrics.inputTokens) }}</b></div>
+        <div class="stat"><span class="muted">输出Token</span><b>{{ formatTokens(metrics.outputTokens) }}</b></div>
+        <div class="stat"><span class="muted">失败率</span><b>{{ formatFailureRate(metrics.failed, metrics.requests) }}</b></div>
+        <div class="stat"><span class="muted">平均总时延</span><b>{{ formatLatency(metrics.avgLatencyMs) }}</b></div>
+        <div class="stat"><span class="muted">平均首字时延</span><b>{{ formatLatency(metrics.avgTtftMs) }}</b></div>
+      </div>
+
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th>场景</th>
+              <th>请求数</th>
+              <th>输入Token</th>
+              <th>输出Token</th>
+              <th>平均总时延</th>
+              <th>平均首字时延</th>
+              <th>失败数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in metrics?.byScenario ?? []" :key="r.scenario">
+              <td>{{ scenarioLabel(r.scenario) }}</td>
+              <td>{{ r.requests }}</td>
+              <td>{{ formatTokens(r.inputTokens) }}</td>
+              <td>{{ formatTokens(r.outputTokens) }}</td>
+              <td>{{ formatLatency(r.avgLatencyMs) }}</td>
+              <td>{{ formatLatency(r.avgTtftMs) }}</td>
+              <td>{{ r.failed }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="notice" style="margin-top: 12px">
+        实测优先，缺失标「未知」；可按模型 / 场景 / 时间范围聚合，数据仅用于本地统计。
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增 / 编辑模型弹窗 -->
+  <AppModal :open="modalOpen" :title="editingId == null ? '新增模型服务' : '编辑模型服务'" @close="modalOpen = false">
+    <div class="formgrid">
+      <label>
+        服务名称
+        <input v-model="form.name" placeholder="例如：行内模型网关" />
+      </label>
+      <label>
+        服务提供商
+        <input v-model="form.provider" placeholder="例如：行内网关" />
+      </label>
+      <label>
+        模型标识
+        <input v-model="form.modelKey" placeholder="例如：deepseek-chat" />
+      </label>
+      <label>
+        协议
+        <select v-model="form.protocol">
+          <option>OpenAI 兼容</option>
+          <option>DeepSeek</option>
+        </select>
+      </label>
+      <label class="wide">
+        Base URL
+        <input v-model="form.baseUrl" placeholder="https://gateway.example.internal/v1" />
+      </label>
+      <label>
+        上下文上限
+        <input v-model.number="form.contextLimit" type="number" min="1" />
+      </label>
+      <label>
+        超时（毫秒）
+        <input v-model.number="form.timeoutMs" type="number" min="1" />
+      </label>
+      <label class="wide">
+        能力标签
+        <input v-model="form.capabilities" placeholder="对话 · 工具调用 · JSON" />
+      </label>
+      <label class="wide">
+        凭据（{{ editingId == null ? '保存后写入系统钥匙串' : form.hasCredential ? '已配置，不回显' : '未配置' }}）
+        <input
+          v-model="form.secret"
+          type="password"
+          autocomplete="new-password"
+          placeholder="输入新凭据（留空则不修改；不回显）"
+        />
+      </label>
+      <label class="wide inline-check">
+        <input v-model="form.enabled" type="checkbox" />
+        启用该模型服务
+      </label>
+      <div v-if="form.error" class="wide notice warn">{{ form.error }}</div>
+    </div>
+    <template #actions>
+      <button type="button" class="primary" :disabled="savingModel" @click="submitModel">
+        {{ savingModel ? '保存中…' : '保存服务' }}
+      </button>
+    </template>
+  </AppModal>
+</template>
+
+<style scoped>
+.model-tabs {
+  padding: 10px 15px;
+  border-bottom: 1px solid #e6ebe8;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.model-chip {
+  display: inline-block;
+  max-width: 260px;
+  overflow-wrap: anywhere;
+}
+.block {
+  display: block;
+  margin-top: 2px;
+}
+.ops {
+  white-space: nowrap;
+}
+.op {
+  padding: 4px 8px;
+  color: #246c58;
+}
+.danger-text {
+  color: #a83d35;
+}
+.info h3 {
+  font-size: 16px;
+  margin: 0 0 12px;
+  color: #142d25;
+}
+.routeblock {
+  border: 1px solid #e0e7e2;
+  border-radius: 9px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  background: #fbfdfc;
+}
+.routehead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.routehead b {
+  color: #1c4c3d;
+}
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #35433e;
+  cursor: pointer;
+  font-weight: 500;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.stat {
+  padding: 15px;
+  background: #fff;
+  border: 1px solid #e0e7e2;
+  border-radius: 9px;
+}
+.stat b {
+  display: block;
+  font-size: 25px;
+  color: #235e4a;
+}
+.notice.warn {
+  background: #fdf1e3;
+  color: #8a5a16;
+}
+@media (max-width: 650px) {
+  .stats {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+</style>

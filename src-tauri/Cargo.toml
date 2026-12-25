@@ -22,6 +22,8 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 notify = "6"
 sha2 = "0.10"
+keyring = "3"
+ureq = { version = "2", features = ["json"] }
 
 [dev-dependencies]
 tempfile = "3"
