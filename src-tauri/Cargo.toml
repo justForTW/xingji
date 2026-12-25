@@ -3,10 +3,15 @@ name = "xingji"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.94"
+default-run = "xingji"
 
 [lib]
 name = "xingji_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "xingji"
+path = "src/main.rs"
 
 [[bin]]
 name = "xingji-mcp"
