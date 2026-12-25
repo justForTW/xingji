@@ -1,7 +1,9 @@
 use crate::cas;
 use crate::error::{AppError, Result};
-use crate::models::{AiChangeSummary, EnqueueResult, SourceRef, SummaryContent};
-use crate::services::{ai_job, diff, file, model, version};
+use crate::models::{
+    AiChangeSummary, ChangeSummaryJson, EnqueueResult, SummaryChangeItem, SummarySourceLocator,
+};
+use crate::services::{activity, ai_job, diff, file, model, version};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
@@ -13,10 +15,10 @@ const SUMMARY_SELECT: &str = "SELECT id, document_id, from_version_id, to_versio
 struct SummaryRow {
     id: i64,
     document_id: i64,
-    from_version_id: Option<i64>,
+    from_version_id: i64,
     to_version_id: i64,
     model_id: Option<i64>,
-    prompt_version: Option<String>,
+    prompt_version: String,
     status: String,
     summary_json: Option<String>,
     error: Option<String>,
@@ -44,11 +46,25 @@ fn load_row(conn: &Connection, id: i64) -> Result<SummaryRow> {
         .map_err(|e| super::map_query_error(e, "变更总结"))
 }
 
-fn to_dto(r: SummaryRow) -> AiChangeSummary {
+fn to_dto(conn: &Connection, r: SummaryRow) -> AiChangeSummary {
     let summary_json = r
         .summary_json
         .as_deref()
-        .and_then(|s| serde_json::from_str::<SummaryContent>(s).ok());
+        .and_then(|s| serde_json::from_str::<ChangeSummaryJson>(s).ok());
+    let document_title = conn
+        .query_row("SELECT title FROM document WHERE id=?1", [r.document_id], |x| x.get::<_, String>(0))
+        .ok();
+    let from_version_label = conn
+        .query_row("SELECT label FROM version WHERE id=?1", [r.from_version_id], |x| x.get::<_, Option<String>>(0))
+        .ok()
+        .flatten();
+    let to_version_label = conn
+        .query_row("SELECT label FROM version WHERE id=?1", [r.to_version_id], |x| x.get::<_, Option<String>>(0))
+        .ok()
+        .flatten();
+    let model_name = r.model_id.and_then(|mid| {
+        conn.query_row("SELECT model_key FROM model WHERE id=?1", [mid], |x| x.get::<_, String>(0)).ok()
+    });
     AiChangeSummary {
         id: r.id,
         document_id: r.document_id,
@@ -60,6 +76,10 @@ fn to_dto(r: SummaryRow) -> AiChangeSummary {
         summary_json,
         error: r.error,
         created_at: r.created_at,
+        document_title,
+        from_version_label,
+        to_version_label,
+        model_name,
     }
 }
 
@@ -94,7 +114,7 @@ fn is_temp_version(conn: &Connection, v: &crate::models::Version) -> bool {
     false
 }
 
-/// 入队：校验版本对，锁定哈希；同哈希/临时/无前置/无路由/重复 → 跳过或不重复触发。
+/// 入队：校验版本对（from==to/同哈希/跨文档/无路由 → VALIDATION）；幂等返回既有；临时文件跳过。
 pub fn enqueue(
     conn: &Connection,
     document_id: i64,
@@ -102,76 +122,82 @@ pub fn enqueue(
     to_version_id: i64,
 ) -> Result<EnqueueResult> {
     file::document_by_id(conn, document_id)?;
+    let from_id = from_version_id
+        .ok_or_else(|| AppError::Validation("需要前置版本 fromVersionId".into()))?;
+    if from_id == to_version_id {
+        return Err(AppError::Validation("from 与 to 版本不能相同".into()));
+    }
     let to_v = version::version_by_id(conn, to_version_id)?;
-    if to_v.document_id != document_id {
-        return Err(AppError::Validation("to 版本不属于该文档".into()));
+    let from_v = version::version_by_id(conn, from_id)?;
+    if to_v.document_id != document_id || from_v.document_id != document_id {
+        return Err(AppError::Validation("版本对不属于同一文档".into()));
     }
-    let from_v = match from_version_id {
-        Some(fid) => {
-            let fv = version::version_by_id(conn, fid)?;
-            if fv.document_id != document_id {
-                return Err(AppError::Validation("from 版本不属于该文档".into()));
-            }
-            Some(fv)
+    if from_v.blob_hash == to_v.blob_hash {
+        return Err(AppError::Validation("版本内容相同（同哈希），无需总结".into()));
+    }
+    let model_id = model::resolve_route(conn, "version_summary")
+        .ok()
+        .map(|m| m.id)
+        .ok_or_else(|| AppError::Validation("未配置 version_summary 模型路由".into()))?;
+
+    let input_hash = format!("{}:{}", from_v.blob_hash, to_v.blob_hash);
+
+    // 幂等：既有非跳过记录 → 返回既有（重跑用 retry）；跳过（已取消）→ 允许重新生成
+    let mut existing_id: Option<i64> = None;
+    if let Some(eid) = find_existing(conn, document_id, from_id, to_version_id, model_id)? {
+        let s = load_row(conn, eid)?;
+        if s.status != "跳过" {
+            let job_id = ai_job::latest_job_for_summary(conn, eid)?;
+            return Ok(EnqueueResult { job_id, summary_id: eid, status: s.status, triggered: false });
         }
-        None => None,
+        existing_id = Some(eid);
+    }
+
+    // 临时文件 → 跳过（不触发分析）
+    if is_temp_version(conn, &to_v) {
+        let summary_id = match existing_id {
+            Some(eid) => eid,
+            None => {
+                conn.execute(
+                    "INSERT INTO ai_change_summary(document_id, from_version_id, to_version_id, model_id, prompt_version, status) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, '跳过')",
+                    params![document_id, from_id, to_version_id, model_id, PROMPT_VERSION],
+                )?;
+                conn.last_insert_rowid()
+            }
+        };
+        let job_id = ai_job::latest_job_for_summary(conn, summary_id)?;
+        return Ok(EnqueueResult { job_id, summary_id, status: "跳过".into(), triggered: false });
+    }
+
+    // 创建或重新生成（取消后）
+    let summary_id = match existing_id {
+        Some(eid) => {
+            conn.execute(
+                "UPDATE ai_change_summary SET status='待处理', error=NULL WHERE id=?1",
+                [eid],
+            )?;
+            eid
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO ai_change_summary(document_id, from_version_id, to_version_id, model_id, prompt_version, status) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, '待处理')",
+                params![document_id, from_id, to_version_id, model_id, PROMPT_VERSION],
+            )?;
+            conn.last_insert_rowid()
+        }
     };
-    let model_id = model::resolve_route(conn, "version_summary").ok().map(|m| m.id);
-
-    let mut status = "待处理";
-    let mut triggered = true;
-    if from_v.is_none() || model_id.is_none() {
-        status = "跳过";
-        triggered = false;
-    } else if let Some(fv) = &from_v {
-        if fv.blob_hash == to_v.blob_hash || is_temp_version(conn, &to_v) {
-            status = "跳过";
-            triggered = false;
-        }
-    }
-
-    // 幂等：同版本对+模型+提示词版本已存在 → 返回既有，不重复触发
-    if triggered {
-        if let (Some(fid), Some(mid)) = (from_version_id, model_id) {
-            if let Some(existing_id) = find_existing(conn, document_id, fid, to_version_id, mid)? {
-                let job_id = ai_job::latest_job_for_summary(conn, existing_id)?;
-                let s = load_row(conn, existing_id)?;
-                return Ok(EnqueueResult {
-                    job_id,
-                    summary_id: existing_id,
-                    status: s.status,
-                    triggered: false,
-                });
-            }
-        }
-    }
-
-    let input_hash = format!(
-        "{}:{}",
-        from_v.as_ref().map(|v| v.blob_hash.clone()).unwrap_or_default(),
-        to_v.blob_hash
-    );
-    conn.execute(
-        "INSERT INTO ai_change_summary(document_id, from_version_id, to_version_id, model_id, prompt_version, status) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![document_id, from_version_id, to_version_id, model_id, PROMPT_VERSION, status],
-    )?;
-    let summary_id = conn.last_insert_rowid();
     let job_id = ai_job::create(conn, "version_summary", summary_id, &input_hash)?;
-    if !triggered {
-        ai_job::set_status(conn, job_id, "skipped", None)?;
-    }
-    Ok(EnqueueResult {
-        job_id: Some(job_id),
-        summary_id,
-        status: status.to_string(),
-        triggered,
-    })
+    Ok(EnqueueResult { job_id: Some(job_id), summary_id, status: "待处理".into(), triggered: true })
 }
 
 /// 快照成功后的自动入队（best-effort，绝不影响保存/快照/归档）。
 pub fn maybe_auto_enqueue(conn: &Connection, document_id: i64, new_version_id: i64) {
     let _ = (|| -> Result<()> {
+        if model::resolve_route(conn, "version_summary").is_err() {
+            return Ok(());
+        }
         let prior: Option<i64> = conn
             .query_row(
                 "SELECT id FROM version WHERE document_id=?1 AND id<?2 ORDER BY id DESC LIMIT 1",
@@ -226,9 +252,14 @@ fn parse_narrative(content: &str) -> Option<(String, Vec<String>)> {
     Some((overview, key_impacts))
 }
 
-fn build_summary(d: &diff::StructuredDiff, narrative: Option<(String, Vec<String>)>) -> SummaryContent {
-    let (overview, key_impacts, inferred) = match narrative {
-        Some((o, k)) => (o, k, true),
+fn build_summary(d: &diff::StructuredDiff, narrative: Option<(String, Vec<String>)>) -> ChangeSummaryJson {
+    let (overview, impacts) = match narrative {
+        Some((o, k)) => (
+            o,
+            k.into_iter()
+                .map(|t| SummaryChangeItem { text: t, locator: None, inferred: true })
+                .collect::<Vec<_>>(),
+        ),
         None => (
             format!(
                 "新增 {} 项、删除 {} 项、修改 {} 项（依据结构化差异）",
@@ -237,27 +268,44 @@ fn build_summary(d: &diff::StructuredDiff, narrative: Option<(String, Vec<String
                 d.modified.len()
             ),
             Vec::new(),
-            false,
         ),
     };
+    let additions = d
+        .added
+        .iter()
+        .map(|c| SummaryChangeItem { text: c.text.clone(), locator: Some(c.locator.clone()), inferred: false })
+        .collect();
+    let deletions = d
+        .removed
+        .iter()
+        .map(|c| SummaryChangeItem { text: c.text.clone(), locator: Some(c.locator.clone()), inferred: false })
+        .collect();
+    let modifications = d
+        .modified
+        .iter()
+        .map(|m| SummaryChangeItem {
+            text: format!("{} → {}", m.before, m.after),
+            locator: Some(m.locator.clone()),
+            inferred: false,
+        })
+        .collect();
     let mut sources = Vec::new();
     for c in &d.added {
-        sources.push(SourceRef { locator: c.locator.clone(), label: Some("新增".into()) });
+        sources.push(SummarySourceLocator { label: "新增".into(), locator: c.locator.clone() });
     }
     for c in &d.removed {
-        sources.push(SourceRef { locator: c.locator.clone(), label: Some("删除".into()) });
+        sources.push(SummarySourceLocator { label: "删除".into(), locator: c.locator.clone() });
     }
     for c in &d.modified {
-        sources.push(SourceRef { locator: c.locator.clone(), label: Some("修改".into()) });
+        sources.push(SummarySourceLocator { label: "修改".into(), locator: c.locator.clone() });
     }
-    SummaryContent {
+    ChangeSummaryJson {
         overview,
-        added: d.added.clone(),
-        removed: d.removed.clone(),
-        modified: d.modified.clone(),
-        key_impacts,
+        additions,
+        deletions,
+        modifications,
+        impacts,
         sources,
-        inferred,
         limitations: d.limitations.clone(),
     }
 }
@@ -272,6 +320,16 @@ fn mark_failed(conn: &Connection, summary_id: i64, job_id: Option<i64>, err: &st
     }
 }
 
+fn mark_cancelled(conn: &Connection, summary_id: i64, job_id: Option<i64>) {
+    let _ = conn.execute(
+        "UPDATE ai_change_summary SET status='跳过', error='用户取消分析' WHERE id=?1",
+        [summary_id],
+    );
+    if let Some(jid) = job_id {
+        let _ = ai_job::set_status(conn, jid, "cancelled", None);
+    }
+}
+
 /// 处理一条总结：差异提取 → 调模型 → 结构化总结。状态机与取消在此收敛。
 pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> Result<()> {
     let s = load_row(conn, summary_id)?;
@@ -280,9 +338,8 @@ pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> 
     }
     let job_id = ai_job::latest_job_for_summary(conn, summary_id)?;
     if let Some(jid) = job_id {
-        if ai_job::is_cancelled(jid) {
-            let _ = conn.execute("UPDATE ai_change_summary SET status='跳过' WHERE id=?1", [summary_id]);
-            let _ = ai_job::set_status(conn, jid, "cancelled", None);
+        if ai_job::is_cancelled_in_db(conn, jid) {
+            mark_cancelled(conn, summary_id, job_id);
             emit(summary_id, "跳过");
             return Ok(());
         }
@@ -293,10 +350,7 @@ pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> 
     }
     emit(summary_id, "分析中");
 
-    let from_bytes = match s.from_version_id {
-        Some(fid) => version_content(conn, fid)?,
-        None => Vec::new(),
-    };
+    let from_bytes = version_content(conn, s.from_version_id)?;
     let to_bytes = version_content(conn, s.to_version_id)?;
     let ext = file_ext_for_version(conn, s.to_version_id)?;
     let d = diff::extract_diff(&from_bytes, &to_bytes, &ext);
@@ -319,9 +373,8 @@ pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> 
     match model::chat(conn, model_id, messages, "version_summary") {
         Ok(outcome) => {
             if let Some(jid) = job_id {
-                if ai_job::is_cancelled(jid) {
-                    let _ = conn.execute("UPDATE ai_change_summary SET status='跳过' WHERE id=?1", [summary_id]);
-                    let _ = ai_job::set_status(conn, jid, "cancelled", None);
+                if ai_job::is_cancelled_in_db(conn, jid) {
+                    mark_cancelled(conn, summary_id, job_id);
                     emit(summary_id, "跳过");
                     return Ok(());
                 }
@@ -338,6 +391,18 @@ pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> 
                 ai_job::set_status(conn, jid, "completed", None)?;
                 ai_job::clear_cancel(jid);
             }
+            // 「AI 变更总结」系统事件（带 summary_id，供前端「查看变更」）
+            if let Ok(tid) = conn.query_row(
+                "SELECT task_id FROM document WHERE id=?1",
+                [s.document_id],
+                |r| r.get::<_, Option<i64>>(0),
+            ) {
+                if let Some(task_id) = tid {
+                    let _ = activity::log_event_with_summary(
+                        conn, task_id, "AI 变更总结", &content.overview, Some(summary_id),
+                    );
+                }
+            }
             emit(summary_id, "已完成");
         }
         Err(e) => {
@@ -348,11 +413,11 @@ pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> 
     Ok(())
 }
 
-/// 重试失败的总结：新建作业并重新处理。
+/// 重试：已完成/失败/跳过的总结可重新分析。
 pub fn retry(conn: &Connection, summary_id: i64) -> Result<EnqueueResult> {
     let s = load_row(conn, summary_id)?;
-    if s.status != "失败" {
-        return Err(AppError::Validation("仅失败的总结可重试".into()));
+    if !matches!(s.status.as_str(), "失败" | "跳过" | "已完成") {
+        return Err(AppError::Validation("仅已完成/失败/跳过的总结可重试".into()));
     }
     conn.execute(
         "UPDATE ai_change_summary SET status='待处理', error=NULL WHERE id=?1",
@@ -360,12 +425,7 @@ pub fn retry(conn: &Connection, summary_id: i64) -> Result<EnqueueResult> {
     )?;
     let job_id = ai_job::create(conn, "version_summary", summary_id, &format!("retry:{summary_id}"))?;
     ai_job::bump_retry(conn, job_id)?;
-    Ok(EnqueueResult {
-        job_id: Some(job_id),
-        summary_id,
-        status: "待处理".into(),
-        triggered: true,
-    })
+    Ok(EnqueueResult { job_id: Some(job_id), summary_id, status: "待处理".into(), triggered: true })
 }
 
 pub fn cancel(conn: &Connection, job_id: i64) -> Result<()> {
@@ -374,10 +434,7 @@ pub fn cancel(conn: &Connection, job_id: i64) -> Result<()> {
     ai_job::set_status(conn, job_id, "cancelled", None)?;
     if kind == "version_summary" {
         if let Some(sid) = reference_id {
-            let _ = conn.execute(
-                "UPDATE ai_change_summary SET status='跳过' WHERE id=?1 AND status IN ('待处理','分析中')",
-                [sid],
-            );
+            mark_cancelled(conn, sid, Some(job_id));
         }
     }
     Ok(())
@@ -395,8 +452,7 @@ pub fn list_summaries(
         vals.push(Box::new(d));
     }
     if let Some(v) = version_id {
-        sql.push_str(" AND (from_version_id=? OR to_version_id=?)");
-        vals.push(Box::new(v));
+        sql.push_str(" AND to_version_id=?");
         vals.push(Box::new(v));
     }
     sql.push_str(" ORDER BY created_at DESC, id DESC");
@@ -405,13 +461,13 @@ pub fn list_summaries(
     let rows = stmt.query_map(refs.as_slice(), row_from)?;
     let mut out = Vec::new();
     for r in rows {
-        out.push(to_dto(r?));
+        out.push(to_dto(conn, r?));
     }
     Ok(out)
 }
 
 pub fn get_summary(conn: &Connection, id: i64) -> Result<AiChangeSummary> {
-    Ok(to_dto(load_row(conn, id)?))
+    Ok(to_dto(conn, load_row(conn, id)?))
 }
 
 /// 补处理待处理作业（重启恢复 / 扫描后触发）。

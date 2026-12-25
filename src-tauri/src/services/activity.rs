@@ -4,7 +4,7 @@ use crate::services::task;
 use rusqlite::{params, Connection, Row};
 
 const ACTIVITY_SELECT: &str = "SELECT id, task_id, actor, kind, action, summary, content, \
-    occurred_at, corrected_at, original_content FROM activity";
+    occurred_at, corrected_at, original_content, summary_id FROM activity";
 
 fn activity_from_row(row: &Row) -> rusqlite::Result<Activity> {
     Ok(Activity {
@@ -18,6 +18,7 @@ fn activity_from_row(row: &Row) -> rusqlite::Result<Activity> {
         occurred_at: row.get(7)?,
         corrected_at: row.get(8)?,
         original_content: row.get(9)?,
+        summary_id: row.get(10)?,
     })
 }
 
@@ -29,9 +30,21 @@ fn activity_by_id(conn: &Connection, id: i64) -> Result<Activity> {
 
 /// 系统自动事件（状态变化/文件操作等），actor=system、kind=event。
 pub fn log_event(conn: &Connection, task_id: i64, action: &str, summary: &str) -> Result<()> {
+    log_event_with_summary(conn, task_id, action, summary, None)
+}
+
+/// 系统事件（可关联 AI 总结 summary_id，供前端「查看变更」）。
+pub fn log_event_with_summary(
+    conn: &Connection,
+    task_id: i64,
+    action: &str,
+    summary: &str,
+    summary_id: Option<i64>,
+) -> Result<()> {
     conn.execute(
-        "INSERT INTO activity(task_id, actor, kind, action, summary) VALUES (?1, 'system', 'event', ?2, ?3)",
-        params![task_id, action, summary],
+        "INSERT INTO activity(task_id, actor, kind, action, summary, summary_id) \
+         VALUES (?1, 'system', 'event', ?2, ?3, ?4)",
+        params![task_id, action, summary, summary_id],
     )?;
     Ok(())
 }

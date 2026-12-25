@@ -1,6 +1,20 @@
 use crate::error::{AppError, Result};
-use crate::models::{ChangeItem, ModifiedItem};
+use serde::Serialize;
 use std::io::Read;
+
+/// 差异内部表示（供 summary 映射为前端 SummaryChangeItem）。
+#[derive(Debug, Clone, Serialize)]
+pub struct DiffChange {
+    pub text: String,
+    pub locator: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DiffModified {
+    pub before: String,
+    pub after: String,
+    pub locator: String,
+}
 
 /// 一个可定位的内容块（段落 / 表格单元格 / 幻灯片段落 / 工作表单元格）。
 #[derive(Debug, Clone)]
@@ -11,9 +25,9 @@ pub struct Block {
 
 #[derive(Debug, Clone)]
 pub struct StructuredDiff {
-    pub added: Vec<ChangeItem>,
-    pub removed: Vec<ChangeItem>,
-    pub modified: Vec<ModifiedItem>,
+    pub added: Vec<DiffChange>,
+    pub removed: Vec<DiffChange>,
+    pub modified: Vec<DiffModified>,
     pub limitations: Vec<String>,
     pub degraded: bool,
 }
@@ -237,7 +251,7 @@ fn xlsx_blocks(bytes: &[u8]) -> Result<Vec<Block>> {
 }
 
 /// LCS 差异 → removed/added，再把相似的 removed+added 配对为 modified。
-fn classify(from: &[Block], to: &[Block]) -> (Vec<ChangeItem>, Vec<ChangeItem>, Vec<ModifiedItem>) {
+fn classify(from: &[Block], to: &[Block]) -> (Vec<DiffChange>, Vec<DiffChange>, Vec<DiffModified>) {
     let (removed, added) = lcs_diff(from, to);
     let mut removed_used = vec![false; removed.len()];
     let mut added_used = vec![false; added.len()];
@@ -258,20 +272,20 @@ fn classify(from: &[Block], to: &[Block]) -> (Vec<ChangeItem>, Vec<ChangeItem>, 
         if let Some(ai) = best {
             removed_used[ri] = true;
             added_used[ai] = true;
-            modified.push(ModifiedItem {
+            modified.push(DiffModified {
                 before: removed[ri].text.clone(),
                 after: added[ai].text.clone(),
                 locator: added[ai].locator.clone(),
             });
         }
     }
-    let removed: Vec<ChangeItem> = removed
+    let removed: Vec<DiffChange> = removed
         .into_iter()
         .enumerate()
         .filter(|(i, _)| !removed_used[*i])
         .map(|(_, c)| c)
         .collect();
-    let added: Vec<ChangeItem> = added
+    let added: Vec<DiffChange> = added
         .into_iter()
         .enumerate()
         .filter(|(i, _)| !added_used[*i])
@@ -280,7 +294,7 @@ fn classify(from: &[Block], to: &[Block]) -> (Vec<ChangeItem>, Vec<ChangeItem>, 
     (added, removed, modified)
 }
 
-fn lcs_diff(from: &[Block], to: &[Block]) -> (Vec<ChangeItem>, Vec<ChangeItem>) {
+fn lcs_diff(from: &[Block], to: &[Block]) -> (Vec<DiffChange>, Vec<DiffChange>) {
     let n = from.len();
     let m = to.len();
     let mut dp = vec![vec![0usize; m + 1]; n + 1];
@@ -302,19 +316,19 @@ fn lcs_diff(from: &[Block], to: &[Block]) -> (Vec<ChangeItem>, Vec<ChangeItem>) 
             i += 1;
             j += 1;
         } else if dp[i + 1][j] >= dp[i][j + 1] {
-            removed.push(ChangeItem { text: from[i].text.clone(), locator: from[i].locator.clone() });
+            removed.push(DiffChange { text: from[i].text.clone(), locator: from[i].locator.clone() });
             i += 1;
         } else {
-            added.push(ChangeItem { text: to[j].text.clone(), locator: to[j].locator.clone() });
+            added.push(DiffChange { text: to[j].text.clone(), locator: to[j].locator.clone() });
             j += 1;
         }
     }
     while i < n {
-        removed.push(ChangeItem { text: from[i].text.clone(), locator: from[i].locator.clone() });
+        removed.push(DiffChange { text: from[i].text.clone(), locator: from[i].locator.clone() });
         i += 1;
     }
     while j < m {
-        added.push(ChangeItem { text: to[j].text.clone(), locator: to[j].locator.clone() });
+        added.push(DiffChange { text: to[j].text.clone(), locator: to[j].locator.clone() });
         j += 1;
     }
     (removed, added)

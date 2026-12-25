@@ -85,6 +85,13 @@ pub fn is_cancelled(job_id: i64) -> bool {
     with_cancel(|m| m.get(&job_id).map(|f| f.load(Ordering::Relaxed)).unwrap_or(false))
 }
 
+/// 以 DB 状态为准的取消判定（每个库独立，避免跨库 job_id 冲突）。
+pub fn is_cancelled_in_db(conn: &Connection, job_id: i64) -> bool {
+    conn.query_row("SELECT status FROM ai_job WHERE id=?1", [job_id], |r| r.get::<_, String>(0))
+        .map(|s| s == "cancelled")
+        .unwrap_or(false)
+}
+
 pub fn clear_cancel(job_id: i64) {
     with_cancel(|m| {
         m.remove(&job_id);

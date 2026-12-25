@@ -478,6 +478,7 @@ pub struct Activity {
     pub occurred_at: String,
     pub corrected_at: Option<String>,
     pub original_content: Option<String>,
+    pub summary_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -645,40 +646,32 @@ pub struct Metrics {
     pub by_scenario: Vec<ScenarioMetrics>,
 }
 
-// ===== S4b：版本变更总结（契约 S4 §3）=====
+// ===== S4b：版本变更总结（契约 S4 §3，DTO 对齐前端）=====
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChangeItem {
+pub struct SummaryChangeItem {
     pub text: String,
-    pub locator: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModifiedItem {
-    pub before: String,
-    pub after: String,
-    pub locator: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceRef {
-    pub locator: String,
-    pub label: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SummaryContent {
-    pub overview: String,
-    pub added: Vec<ChangeItem>,
-    pub removed: Vec<ChangeItem>,
-    pub modified: Vec<ModifiedItem>,
-    pub key_impacts: Vec<String>,
-    pub sources: Vec<SourceRef>,
+    pub locator: Option<String>,
     pub inferred: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummarySourceLocator {
+    pub label: String,
+    pub locator: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeSummaryJson {
+    pub overview: String,
+    pub additions: Vec<SummaryChangeItem>,
+    pub deletions: Vec<SummaryChangeItem>,
+    pub modifications: Vec<SummaryChangeItem>,
+    pub impacts: Vec<SummaryChangeItem>,
+    pub sources: Vec<SummarySourceLocator>,
     pub limitations: Vec<String>,
 }
 
@@ -687,14 +680,22 @@ pub struct SummaryContent {
 pub struct AiChangeSummary {
     pub id: i64,
     pub document_id: i64,
-    pub from_version_id: Option<i64>,
+    pub from_version_id: i64,
     pub to_version_id: i64,
     pub model_id: Option<i64>,
-    pub prompt_version: Option<String>,
+    pub prompt_version: String,
     pub status: String,
-    pub summary_json: Option<SummaryContent>,
+    pub summary_json: Option<ChangeSummaryJson>,
     pub error: Option<String>,
     pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_version_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_version_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

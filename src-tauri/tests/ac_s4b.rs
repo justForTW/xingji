@@ -11,7 +11,7 @@ use std::time::Duration;
 use tempfile::tempdir;
 use xingji_lib::db;
 use xingji_lib::models::{CreateTaskInput, Progress, SaveModelInput, Task};
-use xingji_lib::services::{config, credential, file, model, summary, task, topic, version};
+use xingji_lib::services::{activity, ai_job, config, credential, file, model, summary, task, topic, version};
 use xingji_lib::Connection;
 
 fn setup() -> (Connection, PathBuf) {
@@ -215,7 +215,7 @@ fn ac09_save_triggers_fixed_pair_and_no_duplicate() {
     // 保存（扫描快照）自动触发，版本对固定
     let sums = summary::list_summaries(&conn, Some(doc), None).unwrap();
     assert_eq!(sums.len(), 1);
-    assert_eq!(sums[0].from_version_id, Some(v1));
+    assert_eq!(sums[0].from_version_id, v1);
     assert_eq!(sums[0].to_version_id, v2);
     assert_eq!(sums[0].status, "待处理");
 
@@ -230,10 +230,8 @@ fn ac09_save_triggers_fixed_pair_and_no_duplicate() {
     assert_eq!(again.summary_id, sums[0].id);
     assert_eq!(summary::list_summaries(&conn, Some(doc), None).unwrap().len(), 1);
 
-    // 同哈希 → 跳过
-    let same = summary::enqueue(&conn, doc, Some(v2), v2).unwrap();
-    assert!(!same.triggered);
-    assert_eq!(same.status, "跳过");
+    // from==to / 同哈希 → VALIDATION
+    assert!(summary::enqueue(&conn, doc, Some(v2), v2).is_err());
 
     stop.store(true, Ordering::Relaxed);
 }
@@ -254,14 +252,16 @@ fn ac10_diff_classification_matches_reality_txt() {
     let s = summary::get_summary(&conn, sums[0].id).unwrap();
     assert_eq!(s.status, "已完成");
     let c = s.summary_json.unwrap();
-    assert!(c.added.iter().any(|x| x.text == "新增段落"), "added: {:?}", c.added);
-    assert!(c.removed.iter().any(|x| x.text == "第二段"), "removed: {:?}", c.removed);
+    assert!(c.additions.iter().any(|x| x.text == "新增段落"), "additions: {:?}", c.additions);
+    assert!(c.deletions.iter().any(|x| x.text == "第二段"), "deletions: {:?}", c.deletions);
     assert!(
-        c.modified.iter().any(|m| m.before == "结论：通过" && m.after == "结论：驳回"),
-        "modified: {:?}", c.modified
+        c.modifications.iter().any(|m| m.text.contains("结论：通过") && m.text.contains("结论：驳回")),
+        "modifications: {:?}", c.modifications
     );
     assert!(!c.sources.is_empty());
-    assert!(c.inferred);
+    // 差异项 inferred=false，模型影响项 inferred=true
+    assert!(c.additions.iter().all(|x| !x.inferred));
+    assert!(!c.impacts.is_empty() && c.impacts.iter().all(|i| i.inferred));
     stop.store(true, Ordering::Relaxed);
 }
 
@@ -279,14 +279,14 @@ fn ac10_diff_docx_paragraph_and_table_locator() {
     let s = summary::get_summary(&conn, sums[0].id).unwrap();
     assert_eq!(s.status, "已完成");
     let c = s.summary_json.unwrap();
-    assert!(c.added.iter().any(|x| x.text == "补充说明"), "added: {:?}", c.added);
+    assert!(c.additions.iter().any(|x| x.text == "补充说明"), "additions: {:?}", c.additions);
     assert!(
-        c.modified.iter().any(|m| m.before == "旧结论" && m.after == "新结论"),
-        "modified: {:?}", c.modified
+        c.modifications.iter().any(|m| m.text.contains("旧结论") && m.text.contains("新结论")),
+        "modifications: {:?}", c.modifications
     );
     assert!(
-        c.modified.iter().any(|m| m.before == "100" && m.after == "200" && m.locator.contains("表1")),
-        "table modified: {:?}", c.modified
+        c.modifications.iter().any(|m| m.text == "100 → 200" && m.locator.as_deref().unwrap_or("").contains("表1")),
+        "table modifications: {:?}", c.modifications
     );
     stop.store(true, Ordering::Relaxed);
 }
@@ -311,5 +311,43 @@ fn ac10_model_failure_retryable() {
     summary::process(&conn, sid, &|_, _| {}).unwrap();
     let s2 = summary::get_summary(&conn, sid).unwrap();
     assert_eq!(s2.status, "已完成");
+    stop.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn ac10_cancel_skips_with_reason_and_can_regenerate() {
+    let (conn, _root) = setup();
+    let (base, stop) = start_summary_mock(0);
+    setup_model(&conn, &base);
+    let (t, ws) = prepare_task(&conn);
+    let (doc, v1, v2) = make_two_versions(&conn, t.id, &ws, "txt", b"a", b"a\nb");
+    let sums = summary::list_summaries(&conn, Some(doc), None).unwrap();
+    let sid = sums[0].id;
+    let job_id = ai_job::latest_job_for_summary(&conn, sid).unwrap().unwrap();
+    summary::cancel(&conn, job_id).unwrap();
+    let s = summary::get_summary(&conn, sid).unwrap();
+    assert_eq!(s.status, "跳过");
+    assert_eq!(s.error.as_deref(), Some("用户取消分析"));
+    // 取消后可重新生成
+    let re = summary::enqueue(&conn, doc, Some(v1), v2).unwrap();
+    assert!(re.triggered);
+    assert_eq!(re.summary_id, sid);
+    stop.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn ac10_activity_event_carries_summary_id() {
+    let (conn, _root) = setup();
+    let (base, stop) = start_summary_mock(0);
+    setup_model(&conn, &base);
+    let (t, ws) = prepare_task(&conn);
+    let (doc, _v1, _v2) = make_two_versions(&conn, t.id, &ws, "txt", b"a", b"a\nb");
+    let sums = summary::list_summaries(&conn, Some(doc), None).unwrap();
+    let sid = sums[0].id;
+    summary::process(&conn, sid, &|_, _| {}).unwrap();
+    let acts = activity::list_activity(&conn, t.id).unwrap();
+    let ai = acts.iter().find(|a| a.action == "AI 变更总结").expect("应有 AI 变更总结事件");
+    assert_eq!(ai.summary_id, Some(sid));
+    assert_eq!(ai.actor, "system");
     stop.store(true, Ordering::Relaxed);
 }
