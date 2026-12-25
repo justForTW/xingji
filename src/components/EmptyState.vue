@@ -7,6 +7,7 @@ withDefaults(defineProps<{ title?: string; hint?: string }>(), { title: '暂无�
     <div class="glyph" aria-hidden="true">🌿</div>
     <div class="text">{{ title }}</div>
     <small v-if="hint">{{ hint }}</small>
+    <slot />
   </div>
 </template>
 

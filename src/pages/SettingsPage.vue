@@ -108,19 +108,27 @@ async function saveVersionConfig() {
       <h3>版本策略</h3>
       <div class="field">
         <label>自动快照</label>
-        <select disabled>
-          <option>{{ configStore.config.versionAutoSave ? '开启' : '关闭' }}</option>
+        <select v-model="versionAutoSave">
+          <option :value="true">开启</option>
+          <option :value="false">关闭</option>
         </select>
       </div>
       <div class="field">
         <label>保留周期（天）</label>
-        <input type="number" :value="configStore.config.retentionDays" disabled />
+        <input v-model.number="retentionDays" type="number" min="1" />
       </div>
       <div class="field">
         <label>仓库容量（MB）</label>
-        <input type="number" :value="configStore.config.capacityMb" disabled />
+        <input v-model.number="capacityMb" type="number" min="1" />
       </div>
-      <div class="notice">版本策略字段将在 S2/S3 阶段开放编辑（当前仅展示默认值）。</div>
+      <div class="field">
+        <label>忽略规则</label>
+        <input v-model="ignoreRules" placeholder="逗号分隔，例如 ~$*, .git, .DS_Store" />
+      </div>
+      <div class="bottom" style="justify-content: flex-start; margin-top: 12px">
+        <button class="primary" :disabled="savingVersion" @click="saveVersionConfig">保存版本策略</button>
+      </div>
+      <div class="notice">达到容量上限或保留期后，普通快照自动清理；关键版本与归档引用不可清理。</div>
     </div>
   </div>
 

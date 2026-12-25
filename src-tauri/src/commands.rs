@@ -1,15 +1,21 @@
 use crate::contract::{from_result, CmdResult};
 use crate::error::{AppError, Result as AppResult};
+use crate::jobs::{self, JobRegistry};
 use crate::models::{
-    AppConfig, CreateTaskInput, DeleteResult, ListTasksInput, OpenPathResult, Task, TaskDetail, Topic,
-    UpdateTaskInput, Workspace,
+    AppConfig, CreateTaskInput, DeleteResult, Document, GroupSuggestion, JobId, JobInfo,
+    ListTasksInput, OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult, Task,
+    TaskDetail, Topic, UpdateTaskInput, Version, WatchStatus, Workspace,
 };
 use crate::services;
+use crate::watch::WatchManager;
 use rusqlite::Connection;
 use std::sync::Mutex;
-use tauri::{command, State};
+use tauri::{command, AppHandle, State};
 
 pub struct Db(pub Mutex<Connection>);
+
+/// 数据库路径（后台任务开独立连接用）。
+pub struct DbPath(pub String);
 
 fn lock<'a>(state: &'a State<'_, Db>) -> std::sync::MutexGuard<'a, Connection> {
     state
@@ -218,4 +224,261 @@ pub fn open_path(state: State<Db>, path: String) -> CmdResult<OpenPathResult> {
             Err(e) => CmdResult::err(&AppError::Internal(format!("打开失败：{e}"))),
         },
     }
+}
+
+// ===== S2：文件与版本 =====
+
+#[command(rename_all = "camelCase")]
+pub fn scan_workspace(
+    app: AppHandle,
+    db_path: State<DbPath>,
+    jobs: State<JobRegistry>,
+    task_id: i64,
+) -> CmdResult<JobId> {
+    let registry = jobs.inner().clone();
+    let job_id = registry.register("scan");
+    let db = db_path.0.clone();
+    let app = app.clone();
+    let jid = job_id.clone();
+    std::thread::spawn(move || {
+        let conn = match crate::db::open(std::path::Path::new(&db)) {
+            Ok(c) => c,
+            Err(e) => {
+                registry.fail(&jid, e.error_code(), e.to_string());
+                return;
+            }
+        };
+        let cancel_jid = jid.clone();
+        let cancel_reg = registry.clone();
+        let mut progress = |p: Progress| {
+            jobs::emit_progress(
+                &app,
+                &ProgressEvent {
+                    job_id: jid.clone(),
+                    kind: "scan".into(),
+                    phase: p.phase.clone(),
+                    done: p.done,
+                    total: p.total,
+                    message: p.message,
+                },
+            );
+        };
+        let result = services::file::scan_workspace_sync(
+            &conn,
+            task_id,
+            &mut progress,
+            &move || cancel_reg.is_cancelled(&cancel_jid),
+        );
+        match result {
+            Ok(r) => {
+                if registry.is_cancelled(&jid) {
+                    registry.mark_cancelled(&jid);
+                } else {
+                    registry.finish(&jid, serde_json::to_value(&r).ok());
+                }
+            }
+            Err(e) => {
+                if registry.is_cancelled(&jid) {
+                    registry.mark_cancelled(&jid);
+                } else {
+                    registry.fail(&jid, e.error_code(), e.to_string());
+                }
+            }
+        }
+    });
+    CmdResult::ok(JobId { job_id })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_files(
+    state: State<Db>,
+    task_id: i64,
+    folder: Option<String>,
+    query: Option<String>,
+    include_missing: Option<bool>,
+) -> CmdResult<Vec<PhysicalFile>> {
+    handle(&state, |c| {
+        services::file::list_files(
+            c,
+            task_id,
+            folder.as_deref(),
+            query.as_deref(),
+            include_missing.unwrap_or(false),
+        )
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn get_watch_status(watch: State<WatchManager>) -> CmdResult<WatchStatus> {
+    CmdResult::ok(watch.inner().status())
+}
+
+#[command(rename_all = "camelCase")]
+pub fn suggest_groups(state: State<Db>, task_id: i64) -> CmdResult<Vec<GroupSuggestion>> {
+    handle(&state, |c| services::file::suggest_groups(c, task_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn group_files(
+    state: State<Db>,
+    file_ids: Vec<i64>,
+    document_id: Option<i64>,
+    title: Option<String>,
+) -> CmdResult<Document> {
+    handle(&state, |c| {
+        services::file::group_files(c, &file_ids, document_id, title.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn ungroup_file(state: State<Db>, file_id: i64) -> CmdResult<PhysicalFile> {
+    handle(&state, |c| services::file::ungroup_file(c, file_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_documents(state: State<Db>, task_id: i64) -> CmdResult<Vec<Document>> {
+    handle(&state, |c| services::file::list_documents(c, task_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn merge_documents(state: State<Db>, source_id: i64, target_id: i64) -> CmdResult<Document> {
+    handle(&state, |c| services::file::merge_documents(c, source_id, target_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn split_document(
+    state: State<Db>,
+    document_id: i64,
+    file_ids: Vec<i64>,
+    title: String,
+) -> CmdResult<Document> {
+    handle(&state, |c| {
+        services::file::split_document(c, document_id, &file_ids, &title)
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_versions(
+    state: State<Db>,
+    document_id: i64,
+    kind: Option<String>,
+) -> CmdResult<Vec<Version>> {
+    handle(&state, |c| {
+        services::version::list_versions(c, document_id, kind.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn mark_version(
+    state: State<Db>,
+    document_id: i64,
+    file_id: Option<i64>,
+    version_id: Option<i64>,
+    label: String,
+    note: Option<String>,
+    biz_kind: Option<String>,
+) -> CmdResult<Version> {
+    handle(&state, |c| {
+        services::version::mark_version(
+            c,
+            document_id,
+            file_id,
+            version_id,
+            &label,
+            note.as_deref(),
+            biz_kind.as_deref(),
+        )
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn restore_version(
+    state: State<Db>,
+    version_id: i64,
+    mode: String,
+    target_path: Option<String>,
+) -> CmdResult<RestoreResult> {
+    handle(&state, |c| {
+        services::version::restore_version(c, version_id, &mode, target_path.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn set_version_config(
+    state: State<Db>,
+    version_auto_save: Option<bool>,
+    retention_days: Option<i64>,
+    capacity_mb: Option<i64>,
+    ignore_rules: Option<String>,
+) -> CmdResult<AppConfig> {
+    handle(&state, |c| {
+        services::config::set_version_config(
+            c,
+            version_auto_save,
+            retention_days,
+            capacity_mb,
+            ignore_rules,
+        )
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn cleanup_snapshots(
+    app: AppHandle,
+    db_path: State<DbPath>,
+    jobs: State<JobRegistry>,
+) -> CmdResult<JobId> {
+    let registry = jobs.inner().clone();
+    let job_id = registry.register("cleanup");
+    let db = db_path.0.clone();
+    let app = app.clone();
+    let jid = job_id.clone();
+    std::thread::spawn(move || {
+        let conn = match crate::db::open(std::path::Path::new(&db)) {
+            Ok(c) => c,
+            Err(e) => {
+                registry.fail(&jid, e.error_code(), e.to_string());
+                return;
+            }
+        };
+        let cancel_jid = jid.clone();
+        let cancel_reg = registry.clone();
+        let mut progress = |p: Progress| {
+            jobs::emit_progress(
+                &app,
+                &ProgressEvent {
+                    job_id: jid.clone(),
+                    kind: "cleanup".into(),
+                    phase: p.phase.clone(),
+                    done: p.done,
+                    total: p.total,
+                    message: p.message,
+                },
+            );
+        };
+        let result = services::version::cleanup_snapshots_sync(
+            &conn,
+            &mut progress,
+            &move || cancel_reg.is_cancelled(&cancel_jid),
+        );
+        match result {
+            Ok(r) => registry.finish(&jid, serde_json::to_value(&r).ok()),
+            Err(e) => registry.fail(&jid, e.error_code(), e.to_string()),
+        }
+    });
+    CmdResult::ok(JobId { job_id })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn get_job(jobs: State<JobRegistry>, job_id: String) -> CmdResult<JobInfo> {
+    match jobs.inner().get(&job_id) {
+        Some(info) => CmdResult::ok(info),
+        None => CmdResult::err(&AppError::NotFound(format!("作业 {job_id} 不存在"))),
+    }
+}
+
+#[command(rename_all = "camelCase")]
+pub fn cancel_job(jobs: State<JobRegistry>, job_id: String) -> CmdResult<OpenPathResult> {
+    jobs.inner().cancel(&job_id);
+    CmdResult::ok(OpenPathResult {})
 }

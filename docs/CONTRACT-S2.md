@@ -19,7 +19,9 @@
 ```ts
 interface PhysicalFile { id: number; documentId: number | null; workspaceId: number; relativePath: string; folder: string; name: string; ext: string; size: number; mtime: string; hash: string | null; state: 'active'|'missing'; currentVersionLabel: string | null; createdAt: string }
 interface Document { id: number; taskId: number | null; title: string; currentVersionId: number | null; fileCount: number; versionCount: number; createdAt: string }
-interface Version { id: number; documentId: number; fileId: number | null; blobHash: string; label: string | null; kind: 'snapshot'|'business'; note: string | null; trigger: string | null; createdAt: string; protected: boolean; restoredFrom: number | null; size: number; sourcePath: string | null; isCurrent: boolean }
+interface Version { id: number; documentId: number; fileId: number | null; blobHash: string; label: string | null; kind: 'snapshot'|'business'; bizKind: string | null; note: string | null; trigger: string | null; createdAt: string; protected: boolean; restoredFrom: number | null; size: number; sourcePath: string | null; isCurrent: boolean }
+// bizKind：业务版本类型（初稿/修订稿/汇报稿/定稿/自定义），技术快照为 null。mark_version 的 bizKind 参数写入此字段。
+// AppConfig 扩展 ignoreRules: string[]（默认 ['~$*','.git','.DS_Store']），set_version_config 可改。
 interface WatchStatus { running: boolean; watchedRoots: string[]; lastEventAt: string | null; pendingRescan: boolean; lastScanAt: string | null }
 interface GroupSuggestion { fileIds: number[]; reason: string; title: string }
 ```
@@ -55,6 +57,7 @@ Task 自此附带 fileCount/versionCount（list_tasks/get_task）。
 - FilesPage：目录树（全部/01~04）+文件表（名称/修改时间/大小/版本/操作 打开·定位·版本）；关联文件夹、刷新扫描（job 进度条）；缺失文件灰显。
 - VersionsPage：逻辑文档选择器+版本链表（版本号/类型/说明/时间/大小/当前标识/操作 详情·恢复）；标记关键版本弹窗；恢复二次确认；AI 摘要列 S4 占位。
 - TaskDetail 工作文件/文档版本页签接入真实数据。
+- 归组治理 UI（FR-19/25，AC-04 必需）：FilesPage/VersionsPage 提供「归组」入口——选文件→suggest_groups 候选→用户确认→group_files；合并/拆分弹窗展示影响范围后执行；ungroup 移出。不得自动误合并。
 - mock.ts 扩展全部 S2 命令（浏览器演示用内存快照元数据，不做真实文件 IO）。
 
 ## 6. 出口

@@ -1,12 +1,17 @@
 mod commands;
+mod jobs;
+mod watch;
 
+pub mod cas;
 pub mod contract;
 pub mod db;
 pub mod error;
 pub mod models;
 pub mod services;
 
+use jobs::JobRegistry;
 use tauri::Manager;
+use watch::WatchManager;
 
 pub fn run() {
     tauri::Builder::default()
@@ -23,9 +28,24 @@ pub fn run() {
                 .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
             let data_dir = xingji_dir.to_string_lossy().to_string();
             let snapshot_dir = xingji_dir.join("snapshots").to_string_lossy().to_string();
-            services::config::ensure_defaults(&conn, &data_dir, &snapshot_dir)
-                .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+            services::config::ensure_defaults(&conn, &data_dir, &snapshot_dir)?;
+
+            // 已绑定主目录（重启补扫/监听的范围）
+            let roots: Vec<String> = {
+                let mut stmt = conn
+                    .prepare("SELECT DISTINCT root_path FROM workspace WHERE mode = 'primary'")?;
+                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let db_path_str = db_path.to_string_lossy().into_owned();
+
             app.manage(commands::Db(std::sync::Mutex::new(conn)));
+            app.manage(commands::DbPath(db_path_str.clone()));
+            app.manage(JobRegistry::default());
+            app.manage(WatchManager::default());
+
+            let watch = app.state::<WatchManager>().inner().clone();
+            watch.start(roots, db_path_str);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -45,6 +65,22 @@ pub fn run() {
             commands::delete_subtask,
             commands::bind_workspace,
             commands::open_path,
+            commands::scan_workspace,
+            commands::list_files,
+            commands::get_watch_status,
+            commands::suggest_groups,
+            commands::group_files,
+            commands::ungroup_file,
+            commands::list_documents,
+            commands::merge_documents,
+            commands::split_document,
+            commands::list_versions,
+            commands::mark_version,
+            commands::restore_version,
+            commands::set_version_config,
+            commands::cleanup_snapshots,
+            commands::get_job,
+            commands::cancel_job,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

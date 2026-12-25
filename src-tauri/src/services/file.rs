@@ -177,9 +177,9 @@ pub fn scan_workspace_sync(
         let mtime = mtime_str(&meta);
         let (file_id, doc_id, old_hash) = upsert_pf(conn, ws.id, rel, &hash, size, mtime.as_deref())?;
         seen.insert(rel.clone());
-        match old_hash {
+        match old_hash.as_deref() {
             None => added += 1,
-            Some(oh) if oh != hash => updated += 1,
+            Some(oh) if oh != hash.as_str() => updated += 1,
             _ => {}
         }
         // 已归组且内容变化的文件 → 写 CAS + 快照版本
@@ -375,7 +375,7 @@ pub fn group_files(
 }
 
 pub fn ungroup_file(conn: &Connection, file_id: i64) -> Result<PhysicalFile> {
-    let f = physical_file_by_id(conn, file_id)?;
+    physical_file_by_id(conn, file_id)?;
     conn.execute(
         "UPDATE physical_file SET document_id = NULL WHERE id = ?1",
         [file_id],
