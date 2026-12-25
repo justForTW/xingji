@@ -1,0 +1,12 @@
+# Custom OpenAI-compatible model provider for the full `sdk` profile.
+# Registers provider id `mock` speaking `openai-completions` against a local
+# gateway, proving the "自定义模型供应商（OpenAI 兼容）" requirement.
+- id: llm-pi-ai
+  config:
+    providers:
+      mock:
+        apiKeyEnv: MOCK_API_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:8787/v1
+        models:
+          - id: mock-model

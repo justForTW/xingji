@@ -1,0 +1,62 @@
+/* 设计令牌 —— 提取自《个人工作台_高保真交互原型.html》7.1 界面设计参数 */
+:root {
+  /* 品牌 / 语义色 */
+  --nav-bg: #172e29;
+  --nav-hover: #365b50;
+  --nav-text: #d4e4de;
+  --nav-text-dim: #91afa4;
+  --primary: #236d60;
+  --primary-strong: #195c50;
+  --primary-soft: #dceee7;
+  --primary-softer: #edf5f2;
+  --focus-ring: #61a69b;
+
+  /* 场景色 */
+  --bg: #f6f8f7;
+  --bg-accent: #f2f5f3;
+  --surface: #ffffff;
+  --text: #25332f;
+  --text-head: #142d25;
+  --text-muted: #71827b;
+  --text-faint: #74837c;
+  --border: #e0e7e2;
+  --border-soft: #e6ebe7;
+  --border-faint: #e7ece8;
+
+  /* 布局 */
+  --sidebar-width: 222px;
+  --topbar-height: 65px;
+
+  /* 圆角 */
+  --radius-card: 9px;
+  --radius-btn: 7px;
+  --radius-panel: 12px;
+  --radius-dialog: 14px;
+
+  /* 字号 */
+  --fs-title: 26px;
+  --fs-body: 14px;
+  --fs-aux: 12px;
+  --fs-small: 11px;
+
+  /* 状态色（待办/进行中/待验收/已完成/已取消） */
+  --status-todo: #99aaa1;
+  --status-progress: #4d93c7;
+  --status-review: #d6a64b;
+  --status-done: #46987d;
+  --status-cancel: #99aaa1;
+
+  /* 优先级（保留文字标签） */
+  --prio-urgent: #a83d35;
+  --prio-urgent-bg: #fbe7e4;
+  --prio-high: #9a651a;
+  --prio-high-bg: #fff0d6;
+  --prio-normal: #375d91;
+  --prio-normal-bg: #e3edf8;
+
+  /* 阴影 */
+  --shadow-card: 0 1px 3px #1c32290a;
+  --shadow-card-hover: 0 2px 6px #19342815;
+  --shadow-dialog: 0 20px 80px #102f2440;
+  --overlay-bg: #142b2460;
+}

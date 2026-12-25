@@ -1,0 +1,10 @@
+#!/bin/sh
+# Workaround launcher: boot the DSH runtime via the signed Desktop app's
+# Electron binary, because the pip `deepseek-harness-runtime-bin` single-file
+# exe is ad-hoc signed while its embedded native addons are Developer-ID signed
+# (hardened runtime) — macOS library validation rejects that combination.
+# ELECTRON_RUN_AS_NODE=1 makes the Electron binary behave as a plain signed
+# Node.js, and the asar-aware fs resolves the packaged node_modules.
+export ELECTRON_RUN_AS_NODE=1
+exec "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" \
+  "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"

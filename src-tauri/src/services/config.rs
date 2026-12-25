@@ -1,0 +1,123 @@
+use crate::error::{AppError, Result};
+use crate::models::AppConfig;
+use rusqlite::Connection;
+
+pub const KEY_ROOT_PATH: &str = "rootPath";
+pub const KEY_DATA_DIR: &str = "dataDir";
+pub const KEY_SNAPSHOT_DIR: &str = "snapshotDir";
+pub const KEY_VERSION_AUTO_SAVE: &str = "versionAutoSave";
+pub const KEY_RETENTION_DAYS: &str = "retentionDays";
+pub const KEY_CAPACITY_MB: &str = "capacityMb";
+
+pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
+    let mut stmt = conn.prepare("SELECT value FROM config WHERE key = ?1")?;
+    let mut rows = stmt.query([key])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
+    }
+}
+
+pub fn set(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO config(key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [key, value],
+    )?;
+    Ok(())
+}
+
+fn get_or_default(conn: &Connection, key: &str, default: &str) -> String {
+    get(conn, key)
+        .ok()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+/// 启动时补齐缺省的配置项（dataDir/snapshotDir 由上层注入 app_local_data_dir）。
+pub fn ensure_defaults(conn: &Connection, data_dir: &str, snapshot_dir: &str) -> Result<()> {
+    let seed: &[(&str, &str)] = &[
+        (KEY_DATA_DIR, data_dir),
+        (KEY_SNAPSHOT_DIR, snapshot_dir),
+        (KEY_VERSION_AUTO_SAVE, "true"),
+        (KEY_RETENTION_DAYS, "30"),
+        (KEY_CAPACITY_MB, "1024"),
+    ];
+    for (k, v) in seed {
+        if get(conn, k)?.is_none() {
+            set(conn, k, v)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn get_config(conn: &Connection) -> Result<AppConfig> {
+    let root_path = get(conn, KEY_ROOT_PATH)?;
+    let data_dir = get_or_default(conn, KEY_DATA_DIR, "");
+    let snapshot_dir = get_or_default(conn, KEY_SNAPSHOT_DIR, "");
+    let version_auto_save = matches!(
+        get_or_default(conn, KEY_VERSION_AUTO_SAVE, "true").as_str(),
+        "true" | "1"
+    );
+    let retention_days = get_or_default(conn, KEY_RETENTION_DAYS, "30")
+        .parse()
+        .unwrap_or(30);
+    let capacity_mb = get_or_default(conn, KEY_CAPACITY_MB, "1024")
+        .parse()
+        .unwrap_or(1024);
+    Ok(AppConfig {
+        root_path,
+        data_dir,
+        snapshot_dir,
+        version_auto_save,
+        retention_days,
+        capacity_mb,
+    })
+}
+
+pub fn set_root(conn: &Connection, path: &str) -> Result<AppConfig> {
+    if path.trim().is_empty() {
+        return Err(AppError::InvalidArg("路径不能为空".into()));
+    }
+    if let Err(e) = std::fs::create_dir_all(path) {
+        return Err(match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                AppError::Permission(format!("无权限创建目录：{e}"))
+            }
+            _ => AppError::Io(e),
+        });
+    }
+    set(conn, KEY_ROOT_PATH, path)?;
+    get_config(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+    use tempfile::tempdir;
+
+    #[test]
+    fn set_root_creates_dir_and_persists() {
+        let conn = db::open_in_memory().unwrap();
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("nested").join("root");
+        let s = target.to_string_lossy().to_string();
+        let cfg = set_root(&conn, &s).unwrap();
+        assert_eq!(cfg.root_path.as_deref(), Some(s.as_str()));
+        assert!(target.exists());
+    }
+
+    #[test]
+    fn defaults_applied_when_seeded() {
+        let conn = db::open_in_memory().unwrap();
+        ensure_defaults(&conn, "/data", "/data/snap").unwrap();
+        let cfg = get_config(&conn).unwrap();
+        assert_eq!(cfg.data_dir, "/data");
+        assert_eq!(cfg.snapshot_dir, "/data/snap");
+        assert!(cfg.version_auto_save);
+        assert_eq!(cfg.retention_days, 30);
+        assert_eq!(cfg.capacity_mb, 1024);
+    }
+}

@@ -1,0 +1,29 @@
+# Controlled profile overlay for the full `sdk` profile.
+# Proves "受控业务工具 + 禁用 Shell/联网/任意文件访问" are config-toggled.
+#
+# 1) Insert one read-only business tool. The relative `name` is anchored beside
+#    this patch file (Loader "inserted relative paths are anchored beside their
+#    patch file").
+- insert:
+    - id: list-dir-tool
+      name: './custom_tool_bundle'
+
+# 2) Disable the shell tools.
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+
+# 3) Disable web / networking tools.
+- id: tool-web
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: web-fetch-http
+  disabled: true
+
+# 4) Disable the native file tools (no arbitrary read/write/edit).
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true

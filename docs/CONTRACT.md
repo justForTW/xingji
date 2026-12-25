@@ -1,4 +1,6 @@
-# 共享契约 v1（S1）
+# 共享契约 v1.1（S1）
+
+> v1.1 变更：create_task 增加可选 status（初始状态，默认待办；已完成须过结项门禁）；明确 S2 起 Task 附带 fileCount/versionCount。
 
 所有并行开发以本文件为准。修改契约必须通知 lead 并同步前后端。
 
@@ -45,7 +47,7 @@ interface AppConfig { rootPath: string | null; dataDir: string; snapshotDir: str
 | set_topic_archived | {id, archived} | Topic（停用不删历史） |
 | list_tasks | {query?, status?, priority?, topicId?, topLevel?, sort?} | Task[]（query 匹配 title/code/专题名；topLevel=true 仅顶层；sort: due\|updated，默认 updated 降序） |
 | get_task | {id} | TaskDetail（fileCount/versionCount S1 恒 0） |
-| create_task | {title, topicId?, parentId?, source?, requirement?, acceptance?, taskType?, priority?, startAt?, dueAt?, note?, folderStrategy, bindPath?} | TaskDetail（parentId 存在时继承父专题；folderStrategy 见 §2） |
+| create_task | {title, topicId?, parentId?, source?, requirement?, acceptance?, taskType?, priority?, startAt?, dueAt?, note?, folderStrategy, bindPath?, status?} | TaskDetail（parentId 存在时继承父专题；folderStrategy 见 §2；status 为初始状态，默认待办，取已完成时按结项门禁校验并置 progress=100/completedAt） |
 | update_task | {id, title?, topicId?, source?, requirement?, acceptance?, taskType?, priority?, startAt?, dueAt?, note?, progress?} | Task |
 | transition_task | {id, status, reason?} | Task（按 §2 流转校验，非法 VALIDATION） |
 | add_subtask | {parentId, title, dueAt?} | Task |
@@ -55,6 +57,8 @@ interface AppConfig { rootPath: string | null; dataDir: string; snapshotDir: str
 | open_path | {path} | {}（OS 默认方式打开目录/文件；S1 限 root 或已绑定 workspace 内，越界 PERMISSION） |
 
 前端选目录用 `@tauri-apps/plugin-dialog` 的 open({directory:true})，不经后端命令。
+
+S2 起：list_tasks 与 get_task 返回的 Task 附带 fileCount/versionCount（S1 后端可省略，前端已按可选字段处理，缺省显示「—」）。
 
 ## 5. 前端 API 层规则
 - `src/api/types.ts` 镜像本契约；`src/api/client.ts` 封装 invoke：解包络，ok=false 抛 `ApiError{code,message}`。

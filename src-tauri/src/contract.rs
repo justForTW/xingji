@@ -1,0 +1,53 @@
+use crate::error::{AppError, Result};
+use serde::Serialize;
+
+/// 命令返回包络（契约 §1）：成功 { ok, data }；失败 { ok: false, error_code, message }。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CmdResult<T> {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl<T> CmdResult<T> {
+    pub fn ok(data: T) -> Self {
+        CmdResult {
+            ok: true,
+            data: Some(data),
+            error_code: None,
+            message: None,
+        }
+    }
+
+    /// 成功但附带说明（例如 auto 目录创建失败仍保留草稿）。
+    pub fn ok_with_message(data: T, message: String) -> Self {
+        CmdResult {
+            ok: true,
+            data: Some(data),
+            error_code: None,
+            message: Some(message),
+        }
+    }
+
+    pub fn err(error: &AppError) -> Self {
+        CmdResult {
+            ok: false,
+            data: None,
+            error_code: Some(error.error_code().to_string()),
+            message: Some(error.to_string()),
+        }
+    }
+}
+
+/// 把 service 层 `Result<T>` 转成命令返回值。
+pub fn from_result<T>(r: Result<T>) -> CmdResult<T> {
+    match r {
+        Ok(v) => CmdResult::ok(v),
+        Err(e) => CmdResult::err(&e),
+    }
+}

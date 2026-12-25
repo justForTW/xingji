@@ -1,0 +1,68 @@
+use crate::error::{AppError, Result};
+use rusqlite::Connection;
+use std::path::Path;
+
+/// 内嵌迁移脚本（版本号即数组下标 + 1）。
+pub const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+
+/// 打开磁盘数据库并完成迁移配置（生产路径由 lib.rs 传入）。
+pub fn open(path: &Path) -> Result<Connection> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+/// 打开内存数据库（测试用）。
+pub fn open_in_memory() -> Result<Connection> {
+    let conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA foreign_keys = ON;")
+        .map_err(AppError::Db)?;
+    // WAL 持久化于库文件；内存库返回 "memory"，无害。
+    let _mode: String = conn
+        .query_row("PRAGMA journal_mode=WAL;", [], |row| row.get(0))
+        .map_err(AppError::Db)?;
+    Ok(())
+}
+
+/// 按 PRAGMA user_version 顺序执行未应用的迁移。
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let current: i64 = conn
+        .query_row("PRAGMA user_version;", [], |row| row.get(0))
+        .map_err(AppError::Db)?;
+    for (i, sql) in MIGRATIONS.iter().enumerate() {
+        let target = (i + 1) as i64;
+        if current < target {
+            apply_migration(conn, sql, target)?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_migration(conn: &Connection, sql: &str, target: i64) -> Result<()> {
+    conn.execute_batch("BEGIN;").map_err(AppError::Db)?;
+    let r = conn
+        .execute_batch(sql)
+        .and_then(|_| conn.execute_batch(&format!("PRAGMA user_version = {target};")));
+    match r {
+        Ok(()) => {
+            conn.execute_batch("COMMIT;").map_err(AppError::Db)?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(AppError::Db(e))
+        }
+    }
+}
