@@ -1,0 +1,3 @@
+# MSRV 感知解析：自动选择与当前 rustc 兼容的依赖版本
+[resolver]
+incompatible-rust-versions = "fallback"

@@ -1,0 +1,10 @@
+node_modules/
+.cargo-home/
+dist/
+src-tauri/target/
+spikes/**/target/
+*.local
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
