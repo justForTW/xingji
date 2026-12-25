@@ -522,20 +522,64 @@ pub fn delete_task(conn: &Connection, id: i64, delete_files: bool) -> Result<Del
     task_by_id(conn, id)?;
     let task_ids = descendant_ids(conn, id)?;
     // 先收集自有主工作目录（删除后用于可选磁盘清理）
-    let roots: Vec<String> = {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT root_path FROM workspace WHERE mode='primary' AND task_id IN ({})",
-            placeholders(task_ids.len())
-        ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(task_ids.iter()), |r| r.get(0))?;
-        let mut v = Vec::new();
-        for r in rows { v.push(r?); }
-        v
-    };
+    let roots = primary_roots_for_tasks(conn, &task_ids)?;
 
-    let tx = conn.unchecked_transaction()?;
-    let ws_ids = select_ids_in(conn, "SELECT id FROM workspace WHERE task_id IN", &task_ids)?;
-    let doc_ids = select_ids_in(conn, "SELECT id FROM document WHERE task_id IN", &task_ids)?;
+    // 后台监听补扫/其他命令可能短暂占用写锁：忙时重试整段事务（失败自动回滚）
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        match delete_task_tx(conn, &task_ids) {
+            Ok(freed) => {
+                // 可选磁盘清理：仅该任务自有主工作目录，移入回收站（canonicalize 防越界，绝不删他人文件）
+                let mut files_deleted = false;
+                if delete_files {
+                    for root in &roots {
+                        if trash_own_dir(root) {
+                            files_deleted = true;
+                        }
+                    }
+                }
+                return Ok(DeleteTaskResult { deleted: true, freed_blobs: freed, files_deleted });
+            }
+            Err(e) if attempt < 5 && is_sqlite_busy(&e) => {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn is_sqlite_busy(e: &AppError) -> bool {
+    match e {
+        AppError::Db(rusqlite::Error::SqliteFailure(err, _)) => matches!(
+            err.code,
+            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+        ),
+        _ => false,
+    }
+}
+
+fn primary_roots_for_tasks(conn: &Connection, task_ids: &[i64]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for chunk in task_ids.chunks(IN_BATCH) {
+        let sql = format!(
+            "SELECT root_path FROM workspace WHERE mode='primary' AND task_id IN ({})",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| r.get(0))?;
+        for r in rows {
+            out.push(r?);
+        }
+    }
+    Ok(out)
+}
+
+/// 一个事务内完成全部元数据删除（BEGIN IMMEDIATE 避免读后升级写锁失败；失败自动回滚）。
+fn delete_task_tx(conn: &Connection, task_ids: &[i64]) -> Result<i64> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let ws_ids = select_ids_in(conn, "SELECT id FROM workspace WHERE task_id IN", task_ids)?;
+    let doc_ids = select_ids_in(conn, "SELECT id FROM document WHERE task_id IN", task_ids)?;
     let file_ids = select_ids_in(conn, "SELECT id FROM physical_file WHERE workspace_id IN", &ws_ids)?;
     let ver_ids = select_ids_in(conn, "SELECT id FROM version WHERE document_id IN", &doc_ids)?;
 
@@ -546,39 +590,29 @@ pub fn delete_task(conn: &Connection, id: i64, delete_files: bool) -> Result<Del
     exec_in(conn, "DELETE FROM ai_job WHERE reference_id IN", &doc_ids)?;
 
     // 核心元数据（子先父后）
-    exec_in(conn, "DELETE FROM result WHERE task_id IN", &task_ids)?;
-    exec_in(conn, "DELETE FROM activity WHERE task_id IN", &task_ids)?;
-    exec_in(conn, "DELETE FROM archive WHERE task_id IN", &task_ids)?;
-    exec_in(conn, "DELETE FROM reminder WHERE task_id IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM result WHERE task_id IN", task_ids)?;
+    exec_in(conn, "DELETE FROM activity WHERE task_id IN", task_ids)?;
+    exec_in(conn, "DELETE FROM archive WHERE task_id IN", task_ids)?;
+    exec_in(conn, "DELETE FROM reminder WHERE task_id IN", task_ids)?;
     exec_in(conn, "UPDATE version SET restored_from=NULL WHERE document_id IN", &doc_ids)?;
     exec_in(conn, "DELETE FROM version WHERE document_id IN", &doc_ids)?;
     exec_in(conn, "DELETE FROM physical_file WHERE workspace_id IN", &ws_ids)?;
-    exec_in(conn, "DELETE FROM document WHERE task_id IN", &task_ids)?;
-    exec_in(conn, "DELETE FROM workspace WHERE task_id IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM document WHERE task_id IN", task_ids)?;
+    exec_in(conn, "DELETE FROM workspace WHERE task_id IN", task_ids)?;
 
     // 检索索引（ref_id 以文本存储，CAST 比较）
-    exec_in(conn, "DELETE FROM search_index WHERE kind='task' AND CAST(ref_id AS INTEGER) IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM search_index WHERE kind='task' AND CAST(ref_id AS INTEGER) IN", task_ids)?;
     exec_in(conn, "DELETE FROM search_index WHERE kind='file' AND CAST(ref_id AS INTEGER) IN", &file_ids)?;
     exec_in(conn, "DELETE FROM search_index WHERE kind='version' AND CAST(ref_id AS INTEGER) IN", &ver_ids)?;
 
     // 任务：先解除父子自引用再删（子先父后由解除引用保证）
-    exec_in(conn, "UPDATE task SET parent_id=NULL WHERE id IN", &task_ids)?;
-    exec_in(conn, "DELETE FROM task WHERE id IN", &task_ids)?;
+    exec_in(conn, "UPDATE task SET parent_id=NULL WHERE id IN", task_ids)?;
+    exec_in(conn, "DELETE FROM task WHERE id IN", task_ids)?;
 
     // 孤儿快照 blob 清理（全局无 version 引用）；只删 CAS 存储文件
     let freed = cleanup_orphan_blobs(conn)?;
     tx.commit()?;
-
-    // 可选磁盘清理：仅该任务自有主工作目录，移入回收站（canonicalize 防越界，绝不删他人文件）
-    let mut files_deleted = false;
-    if delete_files {
-        for root in roots {
-            if trash_own_dir(&root) {
-                files_deleted = true;
-            }
-        }
-    }
-    Ok(DeleteTaskResult { deleted: true, freed_blobs: freed, files_deleted })
+    Ok(freed)
 }
 
 /// 将任务自有工作目录移入回收站（优先 trash）；canonicalize 校验为真实目录，失败回退永久删除。
@@ -607,23 +641,31 @@ fn descendant_ids(conn: &Connection, id: i64) -> Result<Vec<i64>> {
     Ok(out)
 }
 
+const IN_BATCH: usize = 400;
+
 fn placeholders(n: usize) -> String {
     std::iter::repeat("?").take(n).collect::<Vec<_>>().join(",")
 }
 
 pub(crate) fn exec_in(conn: &Connection, prefix: &str, ids: &[i64]) -> Result<usize> {
     if ids.is_empty() { return Ok(0); }
-    let sql = format!("{prefix} ({})", placeholders(ids.len()));
-    Ok(conn.execute(&sql, rusqlite::params_from_iter(ids.iter()))?)
+    let mut total = 0;
+    for chunk in ids.chunks(IN_BATCH) {
+        let sql = format!("{prefix} ({})", placeholders(chunk.len()));
+        total += conn.execute(&sql, rusqlite::params_from_iter(chunk.iter()))?;
+    }
+    Ok(total)
 }
 
 fn select_ids_in(conn: &Connection, prefix: &str, ids: &[i64]) -> Result<Vec<i64>> {
     if ids.is_empty() { return Ok(Vec::new()); }
-    let sql = format!("{prefix} ({})", placeholders(ids.len()));
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| r.get(0))?;
     let mut out = Vec::new();
-    for r in rows { out.push(r?); }
+    for chunk in ids.chunks(IN_BATCH) {
+        let sql = format!("{prefix} ({})", placeholders(chunk.len()));
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| r.get(0))?;
+        for r in rows { out.push(r?); }
+    }
     Ok(out)
 }
 
