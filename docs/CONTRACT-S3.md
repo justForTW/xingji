@@ -1,6 +1,14 @@
-# 共享契约 S3 草案（归档·备份·可靠性）——待 S2 完成后冻结为 v3
+# 共享契约 v3（S3：归档·备份·可靠性）——已冻结
 
-范围：FR-06~07、27~31；出口 AC-06、08。沿用 v1.1 包络（error_code snake_case）/枚举/平铺参数约定。lead 维护。
+范围：FR-06~07、27~31；出口 AC-06、08。沿用 v1.1 包络（error_code snake_case，data 内 camelCase）/枚举/平铺参数约定。
+
+## 0. 实现要点（后端）
+- 复用 S2 jobs.rs（长任务 export_backup/restore_backup 走 job://progress）、cas.rs（快照哈希校验）。
+- 备份格式：destPath 下生成 `xingji-backup-<时间戳>/`，含 `metadata.db`（SQLite 备份 API 或 VACUUM INTO）、`snapshots/`（CAS 仓库副本）、`manifest.json`（版本/快照哈希清单/原文件可选清单）；includeOriginals 时附 `originals/`（工作原文件相对路径副本）。
+- verify_backup：读 manifest 校验快照哈希与 db 可读；restore_backup：默认恢复至 destDir 新位置，重建 db+快照，校验哈希，失败不留指向缺失内容的成功记录。
+- archive manifest：JSON 含任务/成果/version_id/blob_hash 清单；归档锁定成果版本 protected。
+- 诊断只读聚合；日志脱敏（不含正文/凭据）。
+- 新增迁移 0003（如需 activity 扩展字段 content/kind/corrected_at/original_content；0001 activity 仅 action/summary，需补列）。
 
 ## 1. 新增类型
 ```ts
