@@ -339,6 +339,17 @@ pub fn delete_file(state: State<Db>, file_id: i64, delete_local: Option<bool>) -
 }
 
 #[command(rename_all = "camelCase")]
+pub fn create_file(
+    state: State<Db>,
+    task_id: i64,
+    folder: Option<String>,
+    name: String,
+    content: Option<String>,
+) -> CmdResult<PhysicalFile> {
+    handle(&state, |c| services::file::create_file(c, task_id, folder.as_deref(), &name, content.as_deref()))
+}
+
+#[command(rename_all = "camelCase")]
 pub fn suggest_groups(state: State<Db>, task_id: i64) -> CmdResult<Vec<GroupSuggestion>> {
     handle(&state, |c| services::file::suggest_groups(c, task_id))
 }

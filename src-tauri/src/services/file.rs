@@ -657,3 +657,141 @@ fn trash_file(abs: &Path) -> bool {
     }
     std::fs::remove_file(abs).is_ok()
 }
+
+/// S5：新建文件。在任务主工作目录的模板文件夹（缺省根）创建，文件名清洗，同名 CONFLICT。
+/// 按扩展名生成内容（.docx/.xlsx 最小合法 OOXML；.md/.txt 写 content；其它空）。
+/// 创建后复用扫描自动版本逻辑入库 + 生成初始版本，返回 PhysicalFile。
+pub fn create_file(
+    conn: &Connection,
+    task_id: i64,
+    folder: Option<&str>,
+    name: &str,
+    content: Option<&str>,
+) -> Result<PhysicalFile> {
+    const FOLDERS: [&str; 4] = ["01-任务要求", "02-参考资料", "03-过程材料", "04-正式成果"];
+    let ws = workspace::primary_for_task(conn, task_id)?
+        .ok_or_else(|| AppError::NotFound("任务未绑定工作目录".into()))?;
+    let root = PathBuf::from(&ws.root_path);
+    if !root.exists() {
+        return Err(AppError::NotFound(format!("工作目录不存在：{}", ws.root_path)));
+    }
+    let folder_clean = match folder.map(|f| f.trim()).filter(|f| !f.is_empty()) {
+        None => "",
+        Some(f) => {
+            if !FOLDERS.contains(&f) {
+                return Err(AppError::InvalidArg("folder 须为模板文件夹之一（01-任务要求/02-参考资料/03-过程材料/04-正式成果）或缺省".into()));
+            }
+            f
+        }
+    };
+    let clean_name = sanitize_filename(name)?;
+    let rel = if folder_clean.is_empty() { clean_name.clone() } else { format!("{folder_clean}/{clean_name}") };
+    let abs = root.join(&rel);
+    if abs.exists() {
+        return Err(AppError::Conflict(format!("同名文件已存在：{rel}")));
+    }
+    let dup: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM physical_file WHERE workspace_id=?1 AND relative_path=?2)",
+        params![ws.id, rel],
+        |r| r.get(0),
+    )?;
+    if dup {
+        return Err(AppError::Conflict(format!("同名文件已存在：{rel}")));
+    }
+    if let Some(parent) = abs.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_new_file_content(&abs, content)?;
+
+    // 复用扫描自动版本逻辑：入库 + 单文件文档 + 初始快照
+    let mut progress = |_: Progress| {};
+    scan_workspace_sync(conn, task_id, &mut progress, &|| false)?;
+    let sql = format!("{PF_SELECT} WHERE pf.workspace_id = ?1 AND pf.relative_path = ?2");
+    conn.query_row(&sql, params![ws.id, rel], pf_from_row)
+        .map_err(|e| super::map_query_error(e, "新建文件"))
+}
+
+/// 文件名清洗：拒绝路径分隔符/穿越；去除 OS 非法字符与控制字符；空名拒绝。
+fn sanitize_filename(name: &str) -> Result<String> {
+    let trimmed = name.trim();
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+        return Err(AppError::InvalidArg("文件名不得含路径分隔符或穿越（..）".into()));
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').trim().to_string();
+    if cleaned.is_empty() {
+        return Err(AppError::InvalidArg("文件名非法或为空".into()));
+    }
+    Ok(cleaned)
+}
+
+fn write_new_file_content(abs: &Path, content: Option<&str>) -> Result<()> {
+    let ext = abs.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "docx" => write_docx_template(abs, content.unwrap_or("")),
+        "xlsx" => write_xlsx_template(abs, content.unwrap_or("")),
+        "md" | "txt" | "text" | "log" | "csv" | "json" => {
+            std::fs::write(abs, content.unwrap_or("")).map_err(AppError::Io)
+        }
+        _ => std::fs::write(abs, "").map_err(AppError::Io),
+    }
+}
+
+fn zip_write(abs: &Path, entries: &[(&str, String)]) -> Result<()> {
+    use std::io::Write;
+    let file = std::fs::File::create(abs).map_err(AppError::Io)?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opts: zip::write::FileOptions<()> =
+        zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, body) in entries {
+        zip.start_file(*name, opts).map_err(|e| AppError::Internal(format!("OOXML 写入失败：{e}")))?;
+        zip.write_all(body.as_bytes()).map_err(AppError::Io)?;
+    }
+    zip.finish().map_err(|e| AppError::Internal(format!("OOXML 收尾失败：{e}")))?;
+    Ok(())
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+/// 最小合法 .docx（Word 可打开）：[Content_Types].xml + _rels/.rels + word/document.xml。
+fn write_docx_template(abs: &Path, text: &str) -> Result<()> {
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
+    let body = if text.is_empty() {
+        "<w:p/>".to_string()
+    } else {
+        format!("<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", xml_escape(text))
+    };
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr></w:body></w:document>"
+    );
+    zip_write(abs, &[
+        ("[Content_Types].xml", content_types.to_string()),
+        ("_rels/.rels", rels.to_string()),
+        ("word/document.xml", document),
+    ])
+}
+
+/// 最小合法 .xlsx（Excel 可打开）：复用 OOXML  Spreadsheet 最小包。
+fn write_xlsx_template(abs: &Path, text: &str) -> Result<()> {
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
+    let workbook = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>";
+    let wb_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>";
+    let cell = if text.is_empty() { String::new() } else { format!("<c r=\"A1\" t=\"inlineStr\"><is><t>{}</t></is></c>", xml_escape(text)) };
+    let sheet = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\">{cell}</row></sheetData></worksheet>"
+    );
+    zip_write(abs, &[
+        ("[Content_Types].xml", content_types.to_string()),
+        ("_rels/.rels", rels.to_string()),
+        ("xl/workbook.xml", workbook.to_string()),
+        ("xl/_rels/workbook.xml.rels", wb_rels.to_string()),
+        ("xl/worksheets/sheet1.xml", sheet),
+    ])
+}
