@@ -13,7 +13,7 @@ from pathlib import Path
 from deepseek_harness import DeepSeekHarness, DeepSeekHarnessConfig
 
 HERE = Path(__file__).resolve().parent
-HOME = HERE / "poc-home-controlled"
+HOME = HERE / "dsh-home-controlled"
 WORKSPACE = HERE / "workspace"
 
 

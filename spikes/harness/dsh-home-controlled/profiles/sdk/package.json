@@ -1,0 +1,16 @@
+{
+  "name": "dsh-profile-sdk",
+  "private": true,
+  "dependencies": {
+    "@xingji/list-dir": "file:/Users/leichen/Desktop/P/xingji/spikes/harness/custom_tool_bundle"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-sdk-app",
+        "@xingji/list-dir"
+      ]
+    }
+  }
+}

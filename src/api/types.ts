@@ -136,6 +136,7 @@ export interface CreateTaskInput {
   note?: string | null
   folderStrategy: FolderStrategy
   bindPath?: string | null
+  status?: TaskStatus
 }
 
 export interface UpdateTaskInput {

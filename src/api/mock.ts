@@ -275,6 +275,11 @@ function createTask(args: Record<string, unknown>): CmdResult<TaskDetail> {
     return err('VALIDATION', '开始日期不能晚于截止日期')
   }
   const priority = (args.priority as Priority) ?? '普通'
+  const initialStatus = (args.status as TaskStatus) ?? '待办'
+  if (!['待办', '进行中', '待验收', '已完成'].includes(initialStatus)) {
+    return err('VALIDATION', `非法初始状态：${initialStatus}`)
+  }
+  const done = initialStatus === '已完成'
   const task: Task = {
     id: db.nextTaskId++,
     code: nextCode(),
@@ -285,12 +290,12 @@ function createTask(args: Record<string, unknown>): CmdResult<TaskDetail> {
     requirement: (args.requirement as string) ?? null,
     acceptance: (args.acceptance as string) ?? null,
     taskType: (args.taskType as string) ?? null,
-    status: '待办',
+    status: initialStatus,
     priority,
     startAt,
     dueAt,
-    completedAt: null,
-    progress: 0,
+    completedAt: done ? nowStamp() : null,
+    progress: done ? 100 : 0,
     note: (args.note as string) ?? null,
     createdAt: nowStamp(),
     updatedAt: nowStamp(),

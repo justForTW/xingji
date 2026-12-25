@@ -18,7 +18,6 @@ export function apply(ctx) {
     parameters: {
       path: {
         type: 'string',
-        required: false,
         description: 'Directory to list; absolute or relative to the working directory. Defaults to the current directory.',
       },
     },

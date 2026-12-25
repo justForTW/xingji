@@ -226,11 +226,26 @@ pub fn create_task(conn: &Connection, input: CreateTaskInput) -> Result<CreateTa
         None | Some("") => FolderStrategy::Auto,
         Some(s) => FolderStrategy::parse(s)?,
     };
+    let status = match input.status.as_deref() {
+        None | Some("") => TaskStatus::Todo,
+        Some(s) => TaskStatus::parse(s)?,
+    };
+    if status == TaskStatus::Canceled {
+        return Err(AppError::InvalidArg("初始状态不能为「已取消」".into()));
+    }
+    // 初始「已完成」：新建任务无子任务，天然满足结项门禁；置 progress=100 / completedAt。
+    let is_done = status == TaskStatus::Done;
+    let progress: i64 = if is_done { 100 } else { 0 };
+    let completed_at: Option<String> = if is_done {
+        Some(chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string())
+    } else {
+        None
+    };
     let code = next_code(conn)?;
     conn.execute(
         "INSERT INTO task(code, topic_id, parent_id, title, source, requirement, acceptance, \
-         task_type, status, priority, start_at, due_at, note) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '待办', ?9, ?10, ?11, ?12)",
+         task_type, status, priority, start_at, due_at, note, progress, completed_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             code.as_str(),
             topic_id,
@@ -240,10 +255,13 @@ pub fn create_task(conn: &Connection, input: CreateTaskInput) -> Result<CreateTa
             input.requirement.as_deref(),
             input.acceptance.as_deref(),
             input.task_type.as_deref(),
+            status.as_str(),
             priority.as_str(),
             input.start_at.as_deref(),
             input.due_at.as_deref(),
             input.note.as_deref(),
+            progress,
+            completed_at.as_deref(),
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -523,6 +541,42 @@ mod tests {
         assert_eq!(a.code, "W-001");
         assert_eq!(b.code, "W-002");
         assert_ne!(a.code, b.code);
+    }
+
+    #[test]
+    fn create_task_initial_status() {
+        let conn = conn();
+        let t = new_task(&conn, "默认待办");
+        assert_eq!(t.status, TaskStatus::Todo);
+        assert_eq!(t.progress, 0);
+        assert!(t.completed_at.is_none());
+
+        let done = create_task(
+            &conn,
+            CreateTaskInput {
+                title: "已完成".into(),
+                status: Some("已完成".into()),
+                folder_strategy: Some("none".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .detail
+        .task;
+        assert_eq!(done.status, TaskStatus::Done);
+        assert_eq!(done.progress, 100);
+        assert!(done.completed_at.is_some());
+
+        let r = create_task(
+            &conn,
+            CreateTaskInput {
+                title: "取消".into(),
+                status: Some("已取消".into()),
+                folder_strategy: Some("none".into()),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(r, Err(AppError::InvalidArg(_))));
     }
 
     #[test]

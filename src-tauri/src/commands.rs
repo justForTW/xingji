@@ -75,7 +75,16 @@ pub fn set_topic_archived(state: State<Db>, id: i64, archived: bool) -> CmdResul
 }
 
 #[command(rename_all = "camelCase")]
-pub fn list_tasks(state: State<Db>, input: ListTasksInput) -> CmdResult<Vec<Task>> {
+pub fn list_tasks(
+    state: State<Db>,
+    query: Option<String>,
+    status: Option<String>,
+    priority: Option<String>,
+    topic_id: Option<i64>,
+    top_level: Option<bool>,
+    sort: Option<String>,
+) -> CmdResult<Vec<Task>> {
+    let input = ListTasksInput { query, status, priority, topic_id, top_level, sort };
     handle(&state, |c| services::task::list_tasks(c, &input))
 }
 

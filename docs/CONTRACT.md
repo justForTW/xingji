@@ -11,6 +11,7 @@
 { "ok": false, "error_code": "VALIDATION", "message": "人类可读说明" }
 ```
 error_code 枚举：`INVALID_ARG` `NOT_FOUND` `CONFLICT` `VALIDATION` `IO` `PERMISSION` `DB` `INTERNAL`。
+注意：包络字段 `error_code` 为 snake_case（契约固定，前后端一致）；data 内部字段才用 camelCase。
 长任务（S2+）返回 `{ jobId }` 并通过事件 `job://progress` 推送进度；S1 无长任务。
 
 ## 2. 约定
@@ -26,6 +27,8 @@ error_code 枚举：`INVALID_ARG` `NOT_FOUND` `CONFLICT` `VALIDATION` `IO` `PERM
 - 校验规则：title 必填非空；startAt ≤ dueAt（两者都有时）；子任务禁止循环、与父同专题；同一目录不能被两个任务设为主目录；任务编号唯一。
 - 状态流转：待办→进行中/已取消；进行中→待验收/已取消；待验收→已完成/进行中(退回须 reason)；已完成→进行中(重新打开)；任意→已取消(须 reason)。进入已完成：无未完成子任务（S1 门禁；S3 加归档校验），progress=100、completedAt=now；重新打开清 completedAt。
 - 目录创建失败：任务仍创建成功（保留草稿语义），workspace=null，包络 ok=true 且 message 说明失败原因。
+- update_task 文本字段清除语义：传空字符串 "" 清空，缺省/null 保留原值。
+- 子任务为单层：仅可挂到顶层任务（结构上杜绝循环）；专题计数含子任务；任务与子任务共用 W-### 序列。
 
 ## 3. 类型（TS 表示，Rust 对应 serde 结构）
 ```ts

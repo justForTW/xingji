@@ -11,33 +11,6 @@ import type {
   UpdateTaskInput,
 } from '@/api/types'
 
-// —— 状态机（与 mock/契约 §2 一致，仅用于「初始状态」补齐合法流转路径）——
-const TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
-  待办: ['进行中', '已取消'],
-  进行中: ['待验收', '已取消'],
-  待验收: ['已完成', '进行中', '已取消'],
-  已完成: ['进行中', '已取消'],
-  已取消: [],
-}
-
-function pathTo(from: TaskStatus, to: TaskStatus): TaskStatus[] {
-  if (from === to) return []
-  const queue: TaskStatus[][] = [[from]]
-  const seen = new Set<TaskStatus>([from])
-  while (queue.length) {
-    const path = queue.shift()!
-    const last = path[path.length - 1]
-    for (const next of TRANSITIONS[last]) {
-      if (next === to) return [...path.slice(1), next]
-      if (!seen.has(next)) {
-        seen.add(next)
-        queue.push([...path, next])
-      }
-    }
-  }
-  return []
-}
-
 export interface BoardFilters {
   query?: string
   priority?: Priority
@@ -95,14 +68,8 @@ export const useTasksStore = defineStore('tasks', () => {
   }
 
   async function createTask(input: CreateTaskInput, initialStatus: TaskStatus = '待办') {
-    const { data, message } = await client.create_task(input)
-    let { task } = data
-    if (initialStatus !== '待办') {
-      for (const s of pathTo('待办', initialStatus)) {
-        task = await client.transition_task({ id: task.id, status: s })
-      }
-    }
-    return { task, detail: data, message }
+    const { data, message } = await client.create_task({ ...input, status: initialStatus })
+    return { task: data.task, detail: data, message }
   }
 
   async function transition(input: TransitionTaskInput) {

@@ -1,0 +1,22 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: false
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@xingji/list-dir':
+        specifier: file:/Users/leichen/Desktop/P/xingji/spikes/harness/custom_tool_bundle
+        version: file:../../../custom_tool_bundle
+
+packages:
+
+  '@xingji/list-dir@file:../../../custom_tool_bundle':
+    resolution: {directory: ../../../custom_tool_bundle, type: directory}
+
+snapshots:
+
+  '@xingji/list-dir@file:../../../custom_tool_bundle': {}
