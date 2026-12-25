@@ -68,14 +68,14 @@ pub fn grant_root(
     grant_by_id(conn, id)
 }
 
-/// 撤销授权（即时生效：置 revoked_at，后续校验立即拒绝）。
-pub fn revoke_root(conn: &Connection, id: i64) -> Result<()> {
-    grant_by_id(conn, id)?;
+/// 撤销授权（即时生效：置 revoked_at，后续校验立即拒绝）。返回被撤销的规范化根。
+pub fn revoke_root(conn: &Connection, id: i64) -> Result<String> {
+    let g = grant_by_id(conn, id)?;
     conn.execute(
         "UPDATE access_grant SET revoked_at = datetime('now') WHERE id = ?1",
         [id],
     )?;
-    Ok(())
+    Ok(g.canonical_root)
 }
 
 /// 每次工具调用/引用前的路径校验：规范化（解析符号链接与 ..），必须落在某个生效授权根内。

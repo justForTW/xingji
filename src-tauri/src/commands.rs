@@ -969,7 +969,7 @@ pub fn create_session(
     state: State<Db>,
     title: Option<String>,
     model_id: Option<i64>,
-    scope: Option<i64>,
+    scope: Option<crate::models::ChatScope>,
 ) -> CmdResult<Session> {
     handle(&state, |c| services::chat::create_session(c, title.as_deref(), model_id, scope))
 }
@@ -996,21 +996,29 @@ pub fn send_message(
     db_path: State<DbPath>,
     session_id: i64,
     content: String,
-    scope: Option<serde_json::Value>,
+    scope: Option<crate::models::ChatScope>,
     model_id: Option<i64>,
+    regenerate: Option<bool>,
 ) -> CmdResult<ChatJob> {
+    let regenerate = regenerate.unwrap_or(false);
     let guard = lock(&state);
-    let prepared = services::chat::prepare_turn(&guard, session_id);
+    let input = if regenerate {
+        match services::chat::regenerate_input(&guard, session_id) {
+            Ok(s) => s,
+            Err(e) => return CmdResult::err(&e),
+        }
+    } else {
+        content
+    };
+    let prepared = services::chat::prepare_turn(&guard, session_id, model_id, scope);
     let wrapper = services::config::get(&guard, "dshWrapperPath").ok().flatten().unwrap_or_default();
+    let mcp_bin = services::config::get(&guard, "xingjiMcpBin").ok().flatten().unwrap_or_default();
     let data_dir = services::config::get(&guard, services::config::KEY_DATA_DIR).ok().flatten().unwrap_or_default();
-    if let Some(mid) = model_id {
-        let _ = guard.execute("UPDATE ai_session SET model_id=?1 WHERE id=?2", rusqlite::params![mid, session_id]);
-    }
-    let _ = scope;
+    let chat_model = services::model::resolve_route(&guard, "chat").ok();
+    let dbp = db_path.0.clone();
     drop(guard);
     match prepared {
         Ok((job, flag)) => {
-            let dbp = db_path.0.clone();
             let home = format!("{data_dir}/dsh-home");
             let app2 = app.clone();
             std::thread::spawn(move || {
@@ -1018,12 +1026,36 @@ pub fn send_message(
                     Ok(c) => c,
                     Err(_) => return,
                 };
-                let mut carrier = services::harness::ProcessCarrier::new(
-                    wrapper,
-                    "sdk-minimal".to_string(),
-                    home,
-                    flag.clone(),
-                );
+                let (provider, base_url, model_key, api_key) = match &chat_model {
+                    Some(m) => {
+                        let key = m.secret_ref.as_deref()
+                            .and_then(|r| services::credential::get(r).ok().flatten())
+                            .unwrap_or_default();
+                        (m.provider.clone(), m.base_url.clone(), m.model_key.clone(), key)
+                    }
+                    None => ("mock".into(), "http://127.0.0.1:8787/v1".into(), "mock-model".into(), String::new()),
+                };
+                let patches = match services::harness::build_controlled_patches(
+                    &home, &mcp_bin, &dbp, &provider, &base_url, &model_key, "XINGJI_LLM_API_KEY",
+                ) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        services::chat::finish_turn(&conn, job.job_id, session_id);
+                        return;
+                    }
+                };
+                let config = services::harness::CarrierConfig {
+                    wrapper_path: wrapper,
+                    profile: "sdk-minimal".into(),
+                    home: home.clone(),
+                    cwd: data_dir.clone(),
+                    provider,
+                    model: model_key,
+                    max_tokens: 2048,
+                    patches,
+                    env: vec![("XINGJI_LLM_API_KEY".into(), api_key)],
+                };
+                let mut carrier = services::harness::ProcessCarrier::new(config, flag.clone());
                 let emit = move |ty: &str, payload: serde_json::Value| {
                     use tauri::Emitter;
                     let _ = app2.emit(
@@ -1031,7 +1063,7 @@ pub fn send_message(
                         serde_json::json!({ "sessionId": session_id, "type": ty, "payload": payload }),
                     );
                 };
-                let _ = services::chat::run_turn(&conn, session_id, &content, &mut carrier, &emit, &flag);
+                let _ = services::chat::run_turn(&conn, session_id, &input, &mut carrier, &emit, &flag, regenerate);
                 services::chat::finish_turn(&conn, job.job_id, session_id);
             });
             CmdResult::ok(job)
@@ -1066,8 +1098,13 @@ pub fn grant_root(
 
 #[command(rename_all = "camelCase")]
 pub fn revoke_root(state: State<Db>, id: i64) -> CmdResult<OpenPathResult> {
-    handle(&state, |c| {
-        services::permission::revoke_root(c, id)?;
-        Ok(OpenPathResult {})
-    })
+    let guard = lock(&state);
+    match services::permission::revoke_root(&guard, id) {
+        Ok(root) => {
+            // 即时中止 scope=paths 含失效目录的进行中轮次（失败关闭）
+            services::chat::abort_turns_for_path(&root);
+            CmdResult::ok(OpenPathResult {})
+        }
+        Err(e) => CmdResult::err(&e),
+    }
 }

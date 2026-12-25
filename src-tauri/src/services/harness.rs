@@ -353,3 +353,31 @@ impl Drop for ProcessCarrier {
         }
     }
 }
+
+/// 生成受控 profile patch 栈（pi-ai 供应商 + MCP stdio 桥接 + 禁 Shell/文件工具 + 沙箱 read-only
+/// + initialize 等待 MCP 首连）。写入 home 目录，返回 patch 文件路径。对齐 spike-harness 实测配方。
+pub fn build_controlled_patches(
+    home: &str,
+    mcp_bin: &str,
+    db_path: &str,
+    provider: &str,
+    base_url: &str,
+    model_key: &str,
+    api_key_env: &str,
+) -> Result<Vec<String>> {
+    std::fs::create_dir_all(home).map_err(AppError::Io)?;
+    let provider_patch = format!(
+        "- insert:\n    - id: llm-pi-ai\n      name: '@deepseek-ai/dsh-llm-pi-ai'\n      config:\n        providers:\n          {provider}:\n            apiKeyEnv: {api_key_env}\n            api: openai-completions\n            baseURL: {base_url}\n            models:\n              - id: {model_key}\n"
+    );
+    let controlled_patch = format!(
+        "- insert:\n    - id: mcp-business\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: business\n        transport: stdio\n        command: {mcp_bin}\n        args: []\n        env:\n          XINGJI_DB_PATH: {db_path}\n        failOnStartupError: true\n        startupTimeoutMs: 20000\n- id: persistent-bash\n  disabled: true\n- id: persistent-pwsh\n  disabled: true\n- id: terminal-bash\n  disabled: true\n- id: terminal-pwsh\n  disabled: true\n- id: tool-fs\n  disabled: true\n- id: sandbox-policy\n  config:\n    mode: read-only\n    workspaceRoot: !!js process.cwd()\n- id: sdk-jsonrpc-server\n  config:\n    maxTokensAsSuccess: false\n    startupWaitMs: 5000\n"
+    );
+    let p1 = std::path::Path::new(home).join("provider.patch.yml");
+    let p2 = std::path::Path::new(home).join("controlled.patch.yml");
+    std::fs::write(&p1, provider_patch).map_err(AppError::Io)?;
+    std::fs::write(&p2, controlled_patch).map_err(AppError::Io)?;
+    Ok(vec![
+        p1.to_string_lossy().into_owned(),
+        p2.to_string_lossy().into_owned(),
+    ])
+}

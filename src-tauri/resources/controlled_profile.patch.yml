@@ -1,0 +1,56 @@
+# 行迹 S4c 受控 profile patch 栈（sdk-minimal 基座）——参考资源/固化配方
+# 运行时由 services/harness.rs::build_controlled_patches 以具体路径生成等价 patch
+# （provider baseURL/model、MCP 二进制绝对路径、XINGJI_DB_PATH）。本文件为可读参考。
+# 依据：DECISION-001 + spikes/harness-packaging/profile_controlled_full.patch.yml（spike-harness 实测 boot exit 0）。
+- insert:
+    # 1) OpenAI 兼容模型供应商（sdk-minimal 仅 DeepSeek Messages adapter，须自插 pi-ai）
+    - id: llm-pi-ai
+      name: '@deepseek-ai/dsh-llm-pi-ai'
+      config:
+        providers:
+          mock:                       # 生产替换为实际 provider id
+            apiKeyEnv: XINGJI_LLM_API_KEY
+            api: openai-completions
+            baseURL: http://127.0.0.1:8787/v1   # 生产替换为模型网关
+            models:
+              - id: mock-model        # 生产替换为 model_key
+    # 2) MCP 桥接：受控只读业务工具（Rust 权限层）。stdio 由 DSH 拉起 xingji-mcp 子进程，
+    #    子进程以 WAL 独立连接读 access_grant，每次 tools/call 重查 → 撤销即时、失败关闭。
+    #    （生产亦可改 streamable-http 指向主进程 MCP server，见 DECISION-001/spike 建议。）
+    - id: mcp-business
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: business          # 工具名呈现为 mcp__business__<tool>
+        transport: stdio
+        command: /绝对路径/xingji-mcp   # 运行时填二进制绝对路径
+        args: []
+        env:
+          XINGJI_DB_PATH: /绝对路径/xingji.db
+        failOnStartupError: true      # fail-closed
+        startupTimeoutMs: 20000
+
+# 3) 禁用默认 Shell（sdk-minimal 行 id 为 persistent-*/terminal-*）
+- id: persistent-bash
+  disabled: true
+- id: persistent-pwsh
+  disabled: true
+- id: terminal-bash
+  disabled: true
+- id: terminal-pwsh
+  disabled: true
+
+# 4) 禁用本地文件工具（含 read_image）：文件读取一律走 MCP 业务工具 + Rust 权限层
+- id: tool-fs
+  disabled: true
+
+# 5) 沙箱收紧 read-only（作用于 DSH 原生工具；MCP 工具由 Rust 侧受控）
+- id: sandbox-policy
+  config:
+    mode: read-only
+    workspaceRoot: !!js process.cwd()   # config 覆盖为整体替换，须重述 workspaceRoot
+
+# 6) initialize 等待 MCP 首次工具发现（sdk-minimal 默认 startupWaitMs=0 不等待）
+- id: sdk-jsonrpc-server
+  config:
+    maxTokensAsSuccess: false
+    startupWaitMs: 5000
