@@ -95,7 +95,7 @@ export interface AppConfig {
   versionAutoSave: boolean
   retentionDays: number
   capacityMb: number
-  ignoreRules?: string[]
+  ignoreRules: string[]
 }
 
 // —— 命令入参（§4）——
@@ -210,8 +210,8 @@ export interface Version {
   size: number
   sourcePath: string | null
   isCurrent: boolean
-  // S2 前端展示扩展：mark_version 的 bizKind（版本类型）；契约 Version 未列，mock/展示使用。
-  bizKind?: string | null
+  // 业务版本类型（初稿/修订稿/汇报稿/定稿/自定义）；技术快照为 null。
+  bizKind: string | null
 }
 
 export interface WatchStatus {

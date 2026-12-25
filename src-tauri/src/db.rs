@@ -3,7 +3,10 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// 内嵌迁移脚本（版本号即数组下标 + 1）。
-pub const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+pub const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_version_biz_kind.sql"),
+];
 
 /// 打开磁盘数据库并完成迁移配置（生产路径由 lib.rs 传入）。
 pub fn open(path: &Path) -> Result<Connection> {

@@ -171,6 +171,7 @@ function seedFiles(): PhysicalFile[] {
     { id: 4, documentId: null, workspaceId: 1, relativePath: '02-参考资料/智能研发工作台方案.pptx', folder: '02-参考资料', name: '智能研发工作台方案.pptx', ext: 'pptx', size: 2936012, mtime: '2026-12-24 17:20:00', hash: 'sha256-rq4', state: 'active', currentVersionLabel: null, createdAt: '2026-12-24 17:20:00' },
     { id: 5, documentId: 1, workspaceId: 1, relativePath: '03-过程材料/关于AICoding技术侧推广方案的报告.docx', folder: '03-过程材料', name: '关于AICoding技术侧推广方案的报告.docx', ext: 'docx', size: 88064, mtime: '2026-12-25 09:16:00', hash: 'sha256-rq5', state: 'active', currentVersionLabel: 'V0.4', createdAt: '2026-12-23 15:10:00' },
     { id: 6, documentId: null, workspaceId: 1, relativePath: '03-过程材料/旧版方案草稿.docx', folder: '03-过程材料', name: '旧版方案草稿.docx', ext: 'docx', size: 51200, mtime: '2026-12-20 00:00:00', hash: null, state: 'missing', currentVersionLabel: null, createdAt: '2026-12-20 00:00:00' },
+    { id: 7, documentId: null, workspaceId: 1, relativePath: '03-过程材料/同业AI编程工具调研报告.docx', folder: '03-过程材料', name: '同业AI编程工具调研报告.docx', ext: 'docx', size: 67584, mtime: '2026-12-24 15:20:00', hash: 'sha256-rq7', state: 'active', currentVersionLabel: null, createdAt: '2026-12-24 15:20:00' },
   ]
 }
 
@@ -235,7 +236,7 @@ function seedDb(): MockDb {
     nextTaskId: 9,
     nextWorkspaceId: 2,
     nextCode: 34,
-    nextFileId: 7,
+    nextFileId: 8,
     nextDocumentId: 2,
     nextVersionId: 5,
   }
@@ -954,7 +955,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       if (args.versionAutoSave !== undefined) cfg.versionAutoSave = Boolean(args.versionAutoSave)
       if (args.retentionDays !== undefined) cfg.retentionDays = Number(args.retentionDays)
       if (args.capacityMb !== undefined) cfg.capacityMb = Number(args.capacityMb)
-      if (args.ignoreRules !== undefined) cfg.ignoreRules = Array.isArray(args.ignoreRules) ? (args.ignoreRules as string[]) : undefined
+      if (args.ignoreRules !== undefined && Array.isArray(args.ignoreRules)) cfg.ignoreRules = args.ignoreRules as string[]
       db.config = cfg
       save()
       return ok(db.config)

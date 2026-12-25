@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { client, errorMessage, subscribeJobProgress } from '@/api/client'
-import type { Document, GroupFilesInput, JobStatus, PhysicalFile, WatchStatus } from '@/api/types'
+import type { Document, GroupFilesInput, GroupSuggestion, JobStatus, PhysicalFile, WatchStatus } from '@/api/types'
 
 export interface ScanState {
   jobId: string
@@ -111,6 +111,10 @@ export const useFilesStore = defineStore('files', () => {
     return await client.bind_workspace(taskId, path)
   }
 
+  async function suggestGroups(taskId: number): Promise<GroupSuggestion[]> {
+    return await client.suggest_groups(taskId)
+  }
+
   async function ungroupFile(fileId: number): Promise<void> {
     await client.ungroup_file(fileId)
   }
@@ -130,5 +134,6 @@ export const useFilesStore = defineStore('files', () => {
     groupFiles,
     ungroupFile,
     bindWorkspace,
+    suggestGroups,
   }
 })

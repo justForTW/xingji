@@ -3,6 +3,7 @@ import { mockInvoke, resetMockDb } from '@/api/mock'
 import type {
   AppConfig,
   Document,
+  GroupSuggestion,
   JobHandle,
   JobInfo,
   PhysicalFile,
@@ -17,14 +18,14 @@ beforeEach(() => resetMockDb())
 afterEach(() => vi.useRealTimers())
 
 describe('S2 mock —— 文件与扫描', () => {
-  it('list_files 返回任务1的 5 个活跃文件；includeMissing 含缺失文件', async () => {
+  it('list_files 返回任务1的 6 个活跃文件；includeMissing 含缺失文件', async () => {
     const active = await invoke<PhysicalFile[]>('list_files', { taskId: 1 })
     expect(active.ok).toBe(true)
-    if (active.ok) expect(active.data).toHaveLength(5)
+    if (active.ok) expect(active.data).toHaveLength(6)
 
     const all = await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })
     if (all.ok) {
-      expect(all.data).toHaveLength(6)
+      expect(all.data).toHaveLength(7)
       expect(all.data.some((f) => f.state === 'missing')).toBe(true)
     }
   })
@@ -115,5 +116,63 @@ describe('S2 mock —— 文档与版本', () => {
       expect(res.data.retentionDays).toBe(30)
       expect(res.data.capacityMb).toBe(2048)
     }
+  })
+})
+
+describe('S2 mock —— 归组治理（AC-04）', () => {
+  it('suggest_groups 给出未归组 Word 文档候选，不自动合并', async () => {
+    const res = await invoke<GroupSuggestion[]>('suggest_groups', { taskId: 1 })
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      expect(res.data.length).toBe(1)
+      expect(res.data[0].fileIds.length).toBe(2)
+      // 建议尚未执行：文件仍保持未归组
+      expect(res.data[0].fileIds.every((id) => id > 0)).toBe(true)
+    }
+  })
+
+  it('group_files 人工确认后新建逻辑文档', async () => {
+    const before = await invoke<Document[]>('list_documents', { taskId: 1 })
+    const count = before.ok ? before.data.length : 0
+
+    const res = await invoke<Document>('group_files', { fileIds: [1, 7], title: '调研报告文档组' })
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      expect(res.data.title).toBe('调研报告文档组')
+      expect(res.data.fileCount).toBe(2)
+    }
+
+    const after = await invoke<Document[]>('list_documents', { taskId: 1 })
+    if (after.ok) expect(after.data).toHaveLength(count + 1)
+  })
+
+  it('ungroup_file 移出逻辑文档但保留历史版本', async () => {
+    const res = await invoke<PhysicalFile>('ungroup_file', { fileId: 5 })
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.data.documentId).toBeNull()
+
+    // 历史版本仍在原文档
+    const versions = await invoke<Version[]>('list_versions', { documentId: 1 })
+    if (versions.ok) expect(versions.data.length).toBe(4)
+  })
+
+  it('merge_documents 合并版本链', async () => {
+    await invoke<Document>('group_files', { fileIds: [1, 7], title: '调研报告文档组' })
+    // source=新文档(id 2), target=原报告文档(id 1)
+    const res = await invoke<Document>('merge_documents', { sourceId: 2, targetId: 1 })
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.data.fileCount).toBeGreaterThanOrEqual(2)
+
+    const docs = await invoke<Document[]>('list_documents', { taskId: 1 })
+    if (docs.ok) expect(docs.data.length).toBe(1)
+  })
+
+  it('split_document 拆分出新文档', async () => {
+    const res = await invoke<Document>('split_document', { documentId: 1, fileIds: [5], title: '评审意见汇编' })
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.data.title).toBe('评审意见汇编')
+
+    const docs = await invoke<Document[]>('list_documents', { taskId: 1 })
+    if (docs.ok) expect(docs.data.length).toBe(2)
   })
 })

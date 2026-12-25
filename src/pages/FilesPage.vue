@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import type { PhysicalFile } from '@/api/types'
+import type { GroupSuggestion, PhysicalFile } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { toast } from '@/components/toast'
+import { confirm } from '@/components/confirm'
 import FolderTree from '@/components/FolderTree.vue'
 import FileTable from '@/components/FileTable.vue'
 import AppModal from '@/components/AppModal.vue'
@@ -30,6 +31,18 @@ const query = ref('')
 const showBind = ref(false)
 const bindPath = ref('')
 
+// 文件选择（归组治理）
+const selectedIds = ref<number[]>([])
+
+// 归组建议
+const showSuggest = ref(false)
+const suggestions = ref<GroupSuggestion[]>([])
+const suggestLoading = ref(false)
+
+// 归组到文档
+const showGroup = ref(false)
+const groupForm = reactive({ mode: 'existing' as 'existing' | 'new', documentId: null as number | null, newTitle: '' })
+
 const basePath = computed(() => tasksStore.detail?.workspace?.rootPath ?? '')
 
 onMounted(async () => {
@@ -39,6 +52,7 @@ onMounted(async () => {
 
 watch(taskId, async (id) => {
   if (id == null) return
+  selectedIds.value = []
   await Promise.all([tasksStore.fetchTask(id), filesStore.fetchDocuments(id)])
   await refresh()
 })
@@ -46,6 +60,9 @@ watch(taskId, async (id) => {
 async function refresh() {
   if (taskId.value == null) return
   await filesStore.fetchFiles(taskId.value, folder.value === '全部' ? undefined : folder.value, query.value || undefined, true)
+}
+async function refreshDocs() {
+  if (taskId.value != null) await filesStore.fetchDocuments(taskId.value)
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -99,6 +116,105 @@ async function confirmBind() {
     toast(errorMessage(e), 'error')
   }
 }
+
+// —— 选择 ——
+function toggleSelect(id: number, checked: boolean) {
+  selectedIds.value = checked
+    ? [...new Set([...selectedIds.value, id])]
+    : selectedIds.value.filter((x) => x !== id)
+}
+function selectAll(checked: boolean) {
+  selectedIds.value = checked ? filesStore.files.filter((f) => f.state === 'active').map((f) => f.id) : []
+}
+
+// —— 归组建议 ——
+async function openSuggest() {
+  if (taskId.value == null) return
+  suggestLoading.value = true
+  showSuggest.value = true
+  try {
+    suggestions.value = await filesStore.suggestGroups(taskId.value)
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    suggestLoading.value = false
+  }
+}
+async function applySuggestion(s: GroupSuggestion) {
+  const yes = await confirm({
+    title: '采用归组建议',
+    message: `将 ${s.fileIds.length} 个文件归入新逻辑文档「${s.title}」？\n依据：${s.reason}`,
+    confirmText: '确认归组',
+  })
+  if (!yes) return
+  try {
+    await filesStore.groupFiles({ fileIds: s.fileIds, title: s.title })
+    showSuggest.value = false
+    selectedIds.value = []
+    await Promise.all([refresh(), refreshDocs()])
+    toast('已归组为逻辑文档', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+// —— 归组到文档 ——
+function openGroup() {
+  if (selectedIds.value.length === 0) {
+    toast('请先勾选要归组的文件', 'error')
+    return
+  }
+  groupForm.mode = 'existing'
+  groupForm.documentId = filesStore.documents.length > 0 ? filesStore.documents[0].id : null
+  groupForm.newTitle = ''
+  showGroup.value = true
+}
+async function confirmGroup() {
+  const ids = selectedIds.value
+  if (ids.length === 0) return
+  let documentId: number | undefined
+  let title: string | undefined
+  if (groupForm.mode === 'existing') {
+    if (groupForm.documentId == null) {
+      toast('请选择目标文档', 'error')
+      return
+    }
+    documentId = groupForm.documentId
+  } else {
+    title = groupForm.newTitle.trim()
+    if (!title) {
+      toast('请填写新文档名称', 'error')
+      return
+    }
+  }
+  try {
+    await filesStore.groupFiles({ fileIds: ids, documentId, title })
+    showGroup.value = false
+    selectedIds.value = []
+    await Promise.all([refresh(), refreshDocs()])
+    toast('归组完成', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+// —— 移出文档 ——
+async function ungroupFile(f: PhysicalFile) {
+  const yes = await confirm({
+    title: '移出逻辑文档',
+    message: `将「${f.name}」移出当前逻辑文档？历史版本会保留。`,
+    confirmText: '确认移出',
+    danger: true,
+  })
+  if (!yes) return
+  try {
+    await filesStore.ungroupFile(f.id)
+    await Promise.all([refresh(), refreshDocs()])
+    toast('已移出逻辑文档', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
 </script>
 
 <template>
@@ -116,6 +232,8 @@ async function confirmBind() {
       <option v-for="t in tasksStore.tasks" :key="t.id" :value="t.id">{{ t.code }} · {{ t.title }}</option>
     </select>
     <div class="spacer"></div>
+    <button :disabled="selectedIds.length === 0" @click="openGroup">归组到文档…</button>
+    <button @click="openSuggest">归组建议…</button>
     <button :disabled="filesStore.scanning" @click="onScan">
       {{ filesStore.scanning ? '扫描中…' : '刷新扫描' }}
     </button>
@@ -134,14 +252,20 @@ async function confirmBind() {
           <b>{{ folder === '全部' ? '全部文件' : folder }}</b>
           <span v-if="basePath" class="path" style="margin-left: 8px">{{ basePath }}/</span>
         </span>
+        <span class="muted" v-if="selectedIds.length">已选 {{ selectedIds.length }} 个文件</span>
         <div class="spacer"></div>
         <input class="search" v-model="query" placeholder="搜索文件名称" />
       </div>
       <FileTable
         :files="filesStore.files"
         :base-path="basePath"
+        selectable
+        :selected-ids="selectedIds"
         @open="openFile"
         @locate="locateFile"
+        @toggle="toggleSelect"
+        @select-all="selectAll"
+        @ungroup="ungroupFile"
       />
     </div>
   </div>
@@ -156,6 +280,47 @@ async function confirmBind() {
     </div>
     <template #actions>
       <button type="button" class="primary" @click="confirmBind">确认关联</button>
+    </template>
+  </AppModal>
+
+  <AppModal :open="showSuggest" title="归组建议" @close="showSuggest = false">
+    <div v-if="suggestLoading" class="muted">分析中…</div>
+    <div v-else-if="suggestions.length === 0" class="notice">当前没有可归组的候选（未归组文件不足或类型分散）。</div>
+    <div v-else class="sugg-list">
+      <div v-for="(s, i) in suggestions" :key="i" class="sugg">
+        <div class="sugg-head">
+          <b>{{ s.title }}</b>
+          <button type="button" class="primary small" @click="applySuggestion(s)">采用</button>
+        </div>
+        <div class="muted">涉及 {{ s.fileIds.length }} 个文件</div>
+        <small class="muted">{{ s.reason }}</small>
+      </div>
+    </div>
+  </AppModal>
+
+  <AppModal :open="showGroup" title="归组到文档" @close="showGroup = false">
+    <p class="muted" style="margin-top: 0">将已勾选的 {{ selectedIds.length }} 个文件归入逻辑文档，形成版本链。</p>
+    <div class="formgrid">
+      <label class="wide">
+        归组方式
+        <select v-model="groupForm.mode">
+          <option value="existing">加入已有文档</option>
+          <option value="new">新建逻辑文档</option>
+        </select>
+      </label>
+      <label v-if="groupForm.mode === 'existing'" class="wide">
+        目标文档
+        <select v-model.number="groupForm.documentId">
+          <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">{{ d.title }}</option>
+        </select>
+      </label>
+      <label v-else class="wide">
+        新文档名称
+        <input v-model="groupForm.newTitle" placeholder="例如：同业AI编程工具调研报告" />
+      </label>
+    </div>
+    <template #actions>
+      <button type="button" class="primary" @click="confirmGroup">确认归组</button>
     </template>
   </AppModal>
 </template>
@@ -189,6 +354,24 @@ async function confirmBind() {
   align-items: center;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.small {
+  padding: 5px 10px;
+}
+.sugg-list {
+  display: grid;
+  gap: 10px;
+}
+.sugg {
+  border: 1px solid #e0e7e2;
+  border-radius: 9px;
+  padding: 12px;
+}
+.sugg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
 }
 @media (max-width: 650px) {
   .subgrid {

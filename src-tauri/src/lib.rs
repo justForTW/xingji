@@ -9,6 +9,8 @@ pub mod error;
 pub mod models;
 pub mod services;
 
+pub use rusqlite::Connection;
+
 use jobs::JobRegistry;
 use tauri::Manager;
 use watch::WatchManager;

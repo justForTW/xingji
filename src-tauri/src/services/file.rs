@@ -59,8 +59,8 @@ fn pf_from_row(row: &Row) -> rusqlite::Result<PhysicalFile> {
         mtime: row.get(5)?,
         hash: row.get(6)?,
         state,
-        current_version_label: row.get(8)?,
-        created_at: row.get(9)?,
+        current_version_label: row.get(9)?,
+        created_at: row.get(8)?,
     })
 }
 
@@ -104,13 +104,14 @@ fn walk_dir(
     dir: &Path,
     out: &mut Vec<(String, String)>,
     skip_prefix: Option<&Path>,
+    rules: &[String],
 ) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy().into_owned();
-        // 跳过锁文件、隐藏缓存、.git
-        if name_str.starts_with('.') || name_str == ".git" || name_str.starts_with("~$") {
+        // 跳过隐藏项（.git/.DS_Store 等）与配置的忽略规则（如 ~$* 锁文件）
+        if name_str.starts_with('.') || rules.iter().any(|r| matches_rule(&name_str, r)) {
             continue;
         }
         let path = entry.path();
@@ -121,7 +122,7 @@ fn walk_dir(
         }
         let ft = entry.file_type()?;
         if ft.is_dir() {
-            walk_dir(root, &path, out, skip_prefix)?;
+            walk_dir(root, &path, out, skip_prefix, rules)?;
         } else if ft.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -132,6 +133,14 @@ fn walk_dir(
         }
     }
     Ok(())
+}
+
+/// 简单规则匹配：以 `*` 结尾按前缀匹配，否则精确匹配。
+fn matches_rule(name: &str, rule: &str) -> bool {
+    match rule.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => name == rule,
+    }
 }
 
 /// 完整目录树扫描（长任务核心，可单测）。progress 推送进度，cancelled 用于中断。
@@ -149,10 +158,11 @@ pub fn scan_workspace_sync(
     }
     let snapshot_dir = config::get(conn, config::KEY_SNAPSHOT_DIR)?.unwrap_or_default();
     let skip_prefix = std::fs::canonicalize(&snapshot_dir).ok();
+    let ignore_rules = config::get_ignore_rules(conn);
 
     let mut entries: Vec<(String, String)> = Vec::new();
     progress(Progress::new("scanning", 0, 0, "遍历目录树"));
-    walk_dir(&root, &root, &mut entries, skip_prefix.as_deref())?;
+    walk_dir(&root, &root, &mut entries, skip_prefix.as_deref(), &ignore_rules)?;
 
     let mut added: i64 = 0;
     let mut updated: i64 = 0;

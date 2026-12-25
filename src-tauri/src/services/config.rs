@@ -38,13 +38,14 @@ fn get_or_default(conn: &Connection, key: &str, default: &str) -> String {
 
 /// 启动时补齐缺省的配置项（dataDir/snapshotDir 由上层注入 app_local_data_dir）。
 pub fn ensure_defaults(conn: &Connection, data_dir: &str, snapshot_dir: &str) -> Result<()> {
+    let ignore_rules_json = serde_json::to_string(&default_ignore_rules()).unwrap_or_default();
     let seed: &[(&str, &str)] = &[
         (KEY_DATA_DIR, data_dir),
         (KEY_SNAPSHOT_DIR, snapshot_dir),
         (KEY_VERSION_AUTO_SAVE, "true"),
         (KEY_RETENTION_DAYS, "30"),
         (KEY_CAPACITY_MB, "1024"),
-        (KEY_IGNORE_RULES, ""),
+        (KEY_IGNORE_RULES, &ignore_rules_json),
     ];
     for (k, v) in seed {
         if get(conn, k)?.is_none() {
@@ -68,6 +69,7 @@ pub fn get_config(conn: &Connection) -> Result<AppConfig> {
     let capacity_mb = get_or_default(conn, KEY_CAPACITY_MB, "1024")
         .parse()
         .unwrap_or(1024);
+    let ignore_rules = get_ignore_rules(conn);
     Ok(AppConfig {
         root_path,
         data_dir,
@@ -75,6 +77,7 @@ pub fn get_config(conn: &Connection) -> Result<AppConfig> {
         version_auto_save,
         retention_days,
         capacity_mb,
+        ignore_rules,
     })
 }
 
@@ -100,7 +103,7 @@ pub fn set_version_config(
     version_auto_save: Option<bool>,
     retention_days: Option<i64>,
     capacity_mb: Option<i64>,
-    ignore_rules: Option<String>,
+    ignore_rules: Option<Vec<String>>,
 ) -> Result<AppConfig> {
     if let Some(v) = version_auto_save {
         set(conn, KEY_VERSION_AUTO_SAVE, if v { "true" } else { "false" })?;
@@ -118,9 +121,21 @@ pub fn set_version_config(
         set(conn, KEY_CAPACITY_MB, &m.to_string())?;
     }
     if let Some(r) = ignore_rules {
-        set(conn, KEY_IGNORE_RULES, &r)?;
+        set(conn, KEY_IGNORE_RULES, &serde_json::to_string(&r).unwrap_or_default())?;
     }
     get_config(conn)
+}
+
+pub fn default_ignore_rules() -> Vec<String> {
+    vec!["~$*".to_string(), ".git".to_string(), ".DS_Store".to_string()]
+}
+
+/// 读取忽略规则（JSON 数组字符串，[ "~$*", ".git", ".DS_Store" ]）。
+pub fn get_ignore_rules(conn: &Connection) -> Vec<String> {
+    match get(conn, KEY_IGNORE_RULES).ok().flatten() {
+        Some(s) => serde_json::from_str::<Vec<String>>(&s).unwrap_or_else(|_| default_ignore_rules()),
+        None => default_ignore_rules(),
+    }
 }
 
 #[cfg(test)]

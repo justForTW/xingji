@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 
 const VERSION_SELECT: &str = "SELECT v.id, v.document_id, v.file_id, v.blob_hash, v.label, v.kind, \
-    v.note, v.trigger, v.created_at, v.protected, v.restored_from, \
+    v.note, v.trigger, v.created_at, v.protected, v.restored_from, v.biz_kind, \
     COALESCE(s.size, 0) AS size, \
     (w.root_path || '/' || pf.relative_path) AS source_path, \
     CASE WHEN d.current_version_id = v.id THEN 1 ELSE 0 END AS is_current \
@@ -27,12 +27,13 @@ fn version_from_row(row: &Row) -> rusqlite::Result<Version> {
         kind,
         note: row.get(6)?,
         trigger: row.get(7)?,
+        biz_kind: row.get(11)?,
         created_at: row.get(8)?,
         protected: row.get::<_, i64>(9)? != 0,
         restored_from: row.get(10)?,
-        size: row.get(11)?,
-        source_path: row.get(12)?,
-        is_current: row.get::<_, i64>(13)? != 0,
+        size: row.get(12)?,
+        source_path: row.get(13)?,
+        is_current: row.get::<_, i64>(14)? != 0,
     })
 }
 
@@ -128,8 +129,8 @@ pub fn mark_version(
         (None, None) => return Err(AppError::InvalidArg("须提供 fileId 或 versionId".into())),
     };
     conn.execute(
-        "INSERT INTO version(document_id, file_id, blob_hash, label, kind, note, trigger, protected) \
-         VALUES (?1, ?2, ?3, ?4, 'business', ?5, ?6, 1)",
+        "INSERT INTO version(document_id, file_id, blob_hash, label, kind, note, trigger, protected, biz_kind) \
+         VALUES (?1, ?2, ?3, ?4, 'business', ?5, 'mark', 1, ?6)",
         params![
             document_id,
             resolved_file_id,

@@ -51,6 +51,8 @@ impl WatchManager {
         std::thread::spawn(move || mgr.run(roots, db_path));
     }
 
+    /// 停止监听（供后续关闭/换根时调用；当前由进程退出自然释放）。
+    #[allow(dead_code)]
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
         let mut g = self.inner.lock().unwrap();

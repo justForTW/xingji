@@ -182,6 +182,7 @@ pub struct AppConfig {
     pub version_auto_save: bool,
     pub retention_days: i64,
     pub capacity_mb: i64,
+    pub ignore_rules: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -358,6 +359,7 @@ pub struct Version {
     pub kind: VersionKind,
     pub note: Option<String>,
     pub trigger: Option<String>,
+    pub biz_kind: Option<String>,
     pub created_at: String,
     pub protected: bool,
     pub restored_from: Option<i64>,

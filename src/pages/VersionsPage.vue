@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { BizKind, Version } from '@/api/types'
-import { errorMessage } from '@/api/client'
+import type { BizKind, PhysicalFile, Version } from '@/api/types'
+import { client, errorMessage } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
@@ -33,6 +33,15 @@ const restoreOpen = ref(false)
 const restoreVersion = ref<Version | null>(null)
 const restoreMode = ref<'save_as' | 'overwrite'>('save_as')
 
+const mergeOpen = ref(false)
+const mergeSourceId = ref<number | null>(null)
+const mergeTargetId = ref<number | null>(null)
+
+const splitOpen = ref(false)
+const splitForm = reactive({ documentId: null as number | null, fileIds: [] as number[], title: '' })
+
+const docFiles = computed(() => filesStore.files.filter((f) => f.documentId === documentId.value))
+
 onMounted(async () => {
   await tasksStore.fetchBoard()
   if (tasksStore.tasks.length > 0) taskId.value = tasksStore.tasks[0].id
@@ -41,7 +50,7 @@ onMounted(async () => {
 watch(taskId, async (id) => {
   documentId.value = null
   if (id == null) return
-  await filesStore.fetchDocuments(id)
+  await Promise.all([filesStore.fetchDocuments(id), filesStore.fetchFiles(id, undefined, undefined, true)])
   if (filesStore.documents.length > 0) documentId.value = filesStore.documents[0].id
 })
 
@@ -115,6 +124,90 @@ async function submitRestore() {
 function gotoFiles() {
   router.push({ name: 'files' })
 }
+
+// —— 合并文档 ——
+function openMerge() {
+  if (filesStore.documents.length < 2) {
+    toast('至少需要两个逻辑文档才能合并', 'error')
+    return
+  }
+  mergeSourceId.value = filesStore.documents[0].id
+  mergeTargetId.value = filesStore.documents[1].id
+  mergeOpen.value = true
+}
+
+async function confirmMerge() {
+  const sourceId = mergeSourceId.value
+  const targetId = mergeTargetId.value
+  if (sourceId == null || targetId == null || sourceId === targetId) {
+    toast('请选择不同的源文档与目标文档', 'error')
+    return
+  }
+  const source = filesStore.documents.find((d) => d.id === sourceId)
+  const target = filesStore.documents.find((d) => d.id === targetId)
+  const yes = await confirm({
+    title: '合并文档',
+    message: `将「${source?.title ?? ''}」(${source?.fileCount ?? 0} 文件·${source?.versionCount ?? 0} 版本) 合并入「${target?.title ?? ''}」(${target?.fileCount ?? 0} 文件·${target?.versionCount ?? 0} 版本)。\n旧关联与历史将保留，合并为一条版本链。`,
+    confirmText: '确认合并',
+    danger: true,
+  })
+  if (!yes) return
+  try {
+    await client.merge_documents(sourceId, targetId)
+    mergeOpen.value = false
+    await refreshAfterDocChange(targetId)
+    toast('文档已合并', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+// —— 拆分文档 ——
+function openSplit() {
+  if (documentId.value == null) {
+    toast('请先选择逻辑文档', 'error')
+    return
+  }
+  splitForm.documentId = documentId.value
+  splitForm.fileIds = []
+  splitForm.title = ''
+  splitOpen.value = true
+}
+
+function toggleSplitFile(id: number, checked: boolean) {
+  splitForm.fileIds = checked ? [...new Set([...splitForm.fileIds, id])] : splitForm.fileIds.filter((x) => x !== id)
+}
+
+async function confirmSplit() {
+  const docId = splitForm.documentId
+  const ids = splitForm.fileIds
+  const title = splitForm.title.trim()
+  if (docId == null || ids.length === 0 || !title) {
+    toast('请选择被拆分的文件并填写新文档名称', 'error')
+    return
+  }
+  const yes = await confirm({
+    title: '拆分文档',
+    message: `将 ${ids.length} 个文件从当前文档拆到新逻辑文档「${title}」，其余文件与历史保留在原文档。`,
+    confirmText: '确认拆分',
+    danger: true,
+  })
+  if (!yes) return
+  try {
+    await client.split_document(docId, ids, title)
+    splitOpen.value = false
+    await refreshAfterDocChange(docId)
+    toast('文档已拆分', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function refreshAfterDocChange(keepDocId: number) {
+  await filesStore.fetchDocuments(taskId.value ?? 0)
+  if (filesStore.documents.some((d) => d.id === keepDocId)) documentId.value = keepDocId
+  else documentId.value = filesStore.documents.length > 0 ? filesStore.documents[0].id : null
+}
 </script>
 
 <template>
@@ -136,6 +229,9 @@ function gotoFiles() {
       <option :value="null">选择文档</option>
       <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">{{ d.title }}</option>
     </select>
+    <div class="spacer"></div>
+    <button :disabled="filesStore.documents.length < 2" @click="openMerge">合并文档…</button>
+    <button :disabled="documentId == null" @click="openSplit">拆分文档…</button>
   </div>
 
   <div class="panel">
@@ -209,6 +305,51 @@ function gotoFiles() {
       </button>
     </template>
   </AppModal>
+
+  <AppModal :open="mergeOpen" title="合并文档" @close="mergeOpen = false">
+    <p class="muted" style="margin-top: 0">将源文档的文件与版本整体并入目标文档，形成一条版本链；旧关联与历史保留。</p>
+    <div class="formgrid">
+      <label>
+        源文档（合并入目标后删除）
+        <select v-model.number="mergeSourceId">
+          <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">
+            {{ d.title }}（{{ d.fileCount }} 文件 / {{ d.versionCount }} 版本）
+          </option>
+        </select>
+      </label>
+      <label>
+        目标文档
+        <select v-model.number="mergeTargetId">
+          <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">
+            {{ d.title }}（{{ d.fileCount }} 文件 / {{ d.versionCount }} 版本）
+          </option>
+        </select>
+      </label>
+    </div>
+    <template #actions>
+      <button type="button" class="danger" @click="confirmMerge">确认合并</button>
+    </template>
+  </AppModal>
+
+  <AppModal :open="splitOpen" title="拆分文档" @close="splitOpen = false">
+    <p class="muted" style="margin-top: 0">勾选要拆出的文件，其余文件与历史保留在原文档。</p>
+    <div class="splitlist">
+      <label v-for="f in docFiles" :key="f.id" class="splititem">
+        <input type="checkbox" :checked="splitForm.fileIds.includes(f.id)" @change="toggleSplitFile(f.id, ($event.target as HTMLInputElement).checked)" />
+        <span>{{ f.name }}</span>
+      </label>
+      <div v-if="docFiles.length === 0" class="muted">该文档暂无文件</div>
+    </div>
+    <div class="formgrid" style="margin-top: 12px">
+      <label class="wide">
+        新文档名称
+        <input v-model="splitForm.title" placeholder="例如：评审意见汇编" />
+      </label>
+    </div>
+    <template #actions>
+      <button type="button" class="danger" @click="confirmSplit">确认拆分</button>
+    </template>
+  </AppModal>
 </template>
 
 <style scoped>
@@ -219,5 +360,18 @@ function gotoFiles() {
 .docheader b {
   display: block;
   color: #142d25;
+}
+.splitlist {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+.splititem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
 }
 </style>

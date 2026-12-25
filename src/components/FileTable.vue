@@ -1,14 +1,32 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { PhysicalFile } from '@/api/types'
 import { fileIconClass, formatSize, shortDate } from '@/lib/format'
 import EmptyState from './EmptyState.vue'
 
-const props = defineProps<{ files: PhysicalFile[]; basePath: string }>()
+const props = withDefaults(
+  defineProps<{
+    files: PhysicalFile[]
+    basePath: string
+    selectable?: boolean
+    selectedIds?: number[]
+  }>(),
+  { selectable: false, selectedIds: () => [] },
+)
 const emit = defineEmits<{
   (e: 'open', file: PhysicalFile): void
   (e: 'locate', file: PhysicalFile): void
   (e: 'versions', file: PhysicalFile): void
+  (e: 'ungroup', file: PhysicalFile): void
+  (e: 'toggle', fileId: number, checked: boolean): void
+  (e: 'selectAll', checked: boolean): void
 }>()
+
+const selectedSet = computed(() => new Set(props.selectedIds ?? []))
+const selectableFiles = computed(() => props.files.filter((f) => f.state === 'active'))
+const allSelected = computed(
+  () => selectableFiles.value.length > 0 && selectableFiles.value.every((f) => selectedSet.value.has(f.id)),
+)
 
 function fullPath(f: PhysicalFile): string {
   const base = props.basePath.replace(/\/$/, '')
@@ -21,6 +39,14 @@ function fullPath(f: PhysicalFile): string {
     <table>
       <thead>
         <tr>
+          <th v-if="selectable" class="checkcol">
+            <input
+              type="checkbox"
+              :checked="allSelected"
+              :aria-label="allSelected ? '取消全选' : '全选'"
+              @change="emit('selectAll', ($event.target as HTMLInputElement).checked)"
+            />
+          </th>
           <th>名称</th>
           <th>修改时间</th>
           <th>大小</th>
@@ -30,10 +56,19 @@ function fullPath(f: PhysicalFile): string {
       </thead>
       <tbody>
         <tr v-for="f in files" :key="f.id" :class="{ missing: f.state === 'missing' }">
+          <td v-if="selectable" class="checkcol">
+            <input
+              type="checkbox"
+              :checked="selectedSet.has(f.id)"
+              :disabled="f.state === 'missing'"
+              @change="emit('toggle', f.id, ($event.target as HTMLInputElement).checked)"
+            />
+          </td>
           <td>
             <span class="fileicon" :class="fileIconClass(f.ext)">{{ f.ext.toUpperCase() }}</span>
             <span class="fname">{{ f.name }}</span>
             <span v-if="f.state === 'missing'" class="tag cancel">缺失</span>
+            <span v-else-if="f.documentId != null" class="tag">已归组</span>
           </td>
           <td><small>{{ shortDate(f.mtime) }}</small></td>
           <td><small>{{ formatSize(f.size) }}</small></td>
@@ -43,6 +78,9 @@ function fullPath(f: PhysicalFile): string {
             <button class="ghost op" @click="emit('locate', f)">定位</button>
             <button v-if="f.documentId != null || f.currentVersionLabel" class="ghost op" @click="emit('versions', f)">
               版本
+            </button>
+            <button v-if="f.documentId != null" class="ghost op danger-text" @click="emit('ungroup', f)">
+              移出
             </button>
           </td>
         </tr>
@@ -100,5 +138,14 @@ tr.missing .fname {
 .op {
   padding: 4px 8px;
   color: #246c58;
+}
+.danger-text {
+  color: #a83d35;
+}
+.checkcol {
+  width: 34px;
+}
+.checkcol input {
+  cursor: pointer;
 }
 </style>

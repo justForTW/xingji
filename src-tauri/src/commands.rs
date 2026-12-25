@@ -409,7 +409,7 @@ pub fn set_version_config(
     version_auto_save: Option<bool>,
     retention_days: Option<i64>,
     capacity_mb: Option<i64>,
-    ignore_rules: Option<String>,
+    ignore_rules: Option<Vec<String>>,
 ) -> CmdResult<AppConfig> {
     handle(&state, |c| {
         services::config::set_version_config(
