@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import type { GroupSuggestion, PhysicalFile } from '@/api/types'
+import type { GroupSuggestion, PhysicalFile, Preview } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
+import { formatSize } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import FolderTree from '@/components/FolderTree.vue'
@@ -25,6 +26,7 @@ const FOLDERS: FolderItem[] = [
 const tasksStore = useTasksStore()
 const filesStore = useFilesStore()
 const router = useRouter()
+const route = useRoute()
 const tauri = isTauri()
 
 const taskId = ref<number | null>(null)
@@ -47,10 +49,36 @@ const groupForm = reactive({ mode: 'existing' as 'existing' | 'new', documentId:
 
 const basePath = computed(() => tasksStore.detail?.workspace?.rootPath ?? '')
 
+// S5：文件预览（preview_file）
+const previewOpen = ref(false)
+const previewFile = ref<PhysicalFile | null>(null)
+const previewData = ref<Preview | null>(null)
+const previewLoading = ref(false)
+const previewError = ref('')
+
+/** S5：从搜索/版本页定位文件（/files?taskId=..&file=..） */
+function applyRouteQuery() {
+  const q = route?.query ?? {}
+  const qTask = q.taskId != null && String(q.taskId) !== '' ? Number(q.taskId) : null
+  const qFile = q.file != null ? String(q.file) : ''
+  if (qFile && query.value !== qFile) query.value = qFile
+  if (qTask != null && Number.isFinite(qTask) && tasksStore.tasks.some((t) => t.id === qTask) && taskId.value !== qTask) {
+    taskId.value = qTask
+  }
+}
+
 onMounted(async () => {
   await tasksStore.fetchBoard()
-  if (tasksStore.tasks.length > 0) taskId.value = tasksStore.tasks[0].id
+  applyRouteQuery()
+  if (taskId.value == null && tasksStore.tasks.length > 0) taskId.value = tasksStore.tasks[0].id
 })
+
+watch(
+  () => route?.query,
+  () => {
+    if (route?.name === 'files') applyRouteQuery()
+  },
+)
 
 watch(taskId, async (id) => {
   if (id == null) return
@@ -103,6 +131,44 @@ async function openFile(f: PhysicalFile) {
 async function locateFile(f: PhysicalFile) {
   await client.open_path(`${basePath.value}/${f.folder}`)
   if (!tauri) toast('已模拟定位所在目录', 'success')
+}
+
+function previewKindLabel(kind: Preview['kind']): string {
+  if (kind === 'pdf') return 'PDF 内嵌预览'
+  if (kind === 'image') return '图片内嵌预览'
+  if (kind === 'text') return '文本预览'
+  return 'Office · 本地应用打开'
+}
+
+async function openPreview(f: PhysicalFile) {
+  previewFile.value = f
+  previewOpen.value = true
+  previewData.value = null
+  previewError.value = ''
+  previewLoading.value = true
+  try {
+    previewData.value = await client.preview_file(f.id)
+  } catch (e) {
+    previewError.value = errorMessage(e)
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function closePreview() {
+  previewOpen.value = false
+  previewLoading.value = false
+  previewError.value = ''
+  previewData.value = null
+}
+
+async function openInLocal(f: PhysicalFile) {
+  try {
+    await client.open_path(`${basePath.value}/${f.relativePath}`)
+    if (!tauri) toast('已模拟用本地默认应用打开', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
 }
 
 function openBind() {
@@ -280,12 +346,72 @@ async function ungroupFile(f: PhysicalFile) {
         :selected-ids="selectedIds"
         @open="openFile"
         @locate="locateFile"
+        @preview="openPreview"
         @toggle="toggleSelect"
         @select-all="selectAll"
         @ungroup="ungroupFile"
       />
     </div>
   </div>
+
+  <AppModal
+    :open="previewOpen"
+    :title="`文件预览 · ${previewFile?.name ?? ''}`"
+    wide
+    hide-cancel
+    @close="closePreview"
+  >
+    <div v-if="previewLoading" class="muted previewstate">正在生成预览…</div>
+    <div v-else-if="previewError" class="notice warn">{{ previewError }}</div>
+    <template v-else-if="previewData">
+      <div class="previewmeta">
+        <span class="tag">{{ previewKindLabel(previewData.kind) }}</span>
+        <span class="path">{{ previewFile?.relativePath }}</span>
+        <span class="muted">· {{ formatSize(previewFile?.size ?? 0) }}</span>
+        <span v-if="previewData.mime" class="muted">· {{ previewData.mime }}</span>
+      </div>
+
+      <div v-if="previewData.kind === 'pdf'" class="previewbox">
+        <iframe :src="previewData.url" class="previewframe" title="PDF 预览"></iframe>
+      </div>
+      <div v-else-if="previewData.kind === 'image'" class="previewbox imgbox">
+        <img :src="previewData.url" class="previewimg" :alt="previewFile?.name ?? '图片预览'" />
+      </div>
+      <div v-else-if="previewData.kind === 'text'" class="previewbox">
+        <pre class="previewtext">{{ previewData.text }}</pre>
+      </div>
+      <div v-else class="officebox">
+        <div class="notice">
+          Office 文档（{{ (previewFile?.ext ?? '').toUpperCase() }}）不内嵌渲染，将调用本地默认应用打开。
+        </div>
+        <button v-if="previewFile" type="button" class="primary" @click="openInLocal(previewFile)">
+          用本地默认应用打开
+        </button>
+      </div>
+
+      <div class="notice" style="margin-top: 12px">
+        <template v-if="previewData.kind === 'pdf' || previewData.kind === 'image'">
+          内嵌预览由 preview_file 返回的 URL 提供（桌面端为本地 asset URL，浏览器演示为 data URL）。
+        </template>
+        <template v-else-if="previewData.kind === 'text'">
+          文本内容由 preview_file 提取返回，只读预览，不修改原文件。
+        </template>
+        <template v-else>
+          Office 文档由本地默认应用打开；转换预览缓存按权限清理（后端）。
+        </template>
+      </div>
+    </template>
+    <template #actions>
+      <button
+        v-if="previewFile && previewData && previewData.kind !== 'office'"
+        type="button"
+        @click="openInLocal(previewFile)"
+      >
+        用本地应用打开
+      </button>
+      <button type="button" class="primary" @click="closePreview">关闭</button>
+    </template>
+  </AppModal>
 
   <AppModal :open="showBind" title="关联文件夹" @close="showBind = false">
     <div class="field">
@@ -343,6 +469,64 @@ async function ungroupFile(f: PhysicalFile) {
 </template>
 
 <style scoped>
+.previewstate {
+  padding: 24px 0;
+  text-align: center;
+}
+.previewmeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.previewbox {
+  border: 1px solid #e3eae5;
+  border-radius: 10px;
+  background: #fbfdfc;
+  overflow: hidden;
+}
+.previewframe {
+  display: block;
+  width: 100%;
+  height: 520px;
+  border: none;
+  background: #fff;
+}
+.imgbox {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: #f7faf8;
+}
+.previewimg {
+  max-width: 100%;
+  max-height: 500px;
+  border-radius: 8px;
+  background: #fff;
+}
+.previewtext {
+  margin: 0;
+  padding: 14px 16px;
+  max-height: 500px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #2c3d37;
+}
+.officebox {
+  border: 1px solid #e3eae5;
+  border-radius: 10px;
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  background: #fbfdfc;
+}
 .heading-actions {
   display: flex;
   gap: 8px;

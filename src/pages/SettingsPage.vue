@@ -20,6 +20,25 @@ const capacityMb = ref(1024)
 const ignoreRules = ref('')
 const savingVersion = ref(false)
 
+// S5：提醒配置（set_reminder_config）
+const reminderEnabled = ref(true)
+const dueSoonDays = ref(3)
+const systemNotifications = ref(false)
+const savingReminder = ref(false)
+const reminderMsg = ref('')
+
+const notifyPermission = computed(() => {
+  if (typeof Notification === 'undefined') return '当前环境不支持 Web 通知（桌面端由 Tauri notification 插件发送）'
+  switch (Notification.permission) {
+    case 'granted':
+      return '已授权系统通知'
+    case 'denied':
+      return '已拒绝（需在系统设置中重新允许）'
+    default:
+      return '尚未授权（开启系统通知并保存时将请求授权）'
+  }
+})
+
 // S3：备份 / 恢复 / 日志 / 诊断
 const backupDest = ref('')
 const includeOriginals = ref(false)
@@ -47,6 +66,9 @@ onMounted(async () => {
     retentionDays.value = c?.retentionDays ?? 90
     capacityMb.value = c?.capacityMb ?? 1024
     ignoreRules.value = (c?.ignoreRules ?? []).join(', ')
+    reminderEnabled.value = c?.reminderEnabled ?? true
+    dueSoonDays.value = c?.dueSoonDays ?? 3
+    systemNotifications.value = c?.systemNotifications ?? false
   } catch (e) {
     toast(errorMessage(e), 'error')
   }
@@ -97,6 +119,40 @@ async function saveVersionConfig() {
     toast(errorMessage(e), 'error')
   } finally {
     savingVersion.value = false
+  }
+}
+
+async function saveReminderConfig() {
+  const days = Number(dueSoonDays.value)
+  if (!Number.isInteger(days) || days < 1 || days > 30) {
+    reminderMsg.value = '临期天数须为 1–30 的整数'
+    toast(reminderMsg.value, 'error')
+    return
+  }
+  savingReminder.value = true
+  reminderMsg.value = ''
+  try {
+    await configStore.setReminderConfig({
+      enabled: reminderEnabled.value,
+      dueSoonDays: days,
+      systemNotifications: systemNotifications.value,
+    })
+    // 系统通知：开启时请求授权（浏览器 / WebView 支持时）；桌面端由 Tauri notification 插件处理
+    if (systemNotifications.value && reminderEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission()
+      } catch {
+        /* 忽略授权请求失败 */
+      }
+    }
+    // 通知顶栏铃铛立即按新配置刷新
+    window.dispatchEvent(new Event('xingji:reminders-changed'))
+    toast('提醒设置已保存', 'success')
+  } catch (e) {
+    reminderMsg.value = errorMessage(e)
+    toast(reminderMsg.value, 'error')
+  } finally {
+    savingReminder.value = false
   }
 }
 
@@ -203,7 +259,7 @@ async function runExportLogs() {
   <div class="heading">
     <div>
       <h1>系统设置</h1>
-      <p>本地工作根目录、版本策略、系统诊断与备份恢复</p>
+      <p>本地工作根目录、版本策略、提醒设置、系统诊断与备份恢复</p>
     </div>
   </div>
 
@@ -253,6 +309,44 @@ async function runExportLogs() {
         <button class="primary" :disabled="savingVersion" @click="saveVersionConfig">保存版本策略</button>
       </div>
       <div class="notice">达到容量上限或保留期后，普通快照自动清理；关键版本与归档引用不可清理。</div>
+    </div>
+
+    <div class="panel info">
+      <h3>提醒设置</h3>
+      <p class="muted">
+        按日 / 临期（≤ N 天）/ 超期生成任务提醒，顶栏铃铛展示；每条提醒支持「稍后提醒（+1 天）」与「忽略」单次操作。默认只提醒未完成且未取消的活跃任务。
+      </p>
+      <div class="field">
+        <label>启用提醒</label>
+        <select v-model="reminderEnabled" aria-label="启用提醒">
+          <option :value="true">开启</option>
+          <option :value="false">关闭（顶栏铃铛隐藏，list_reminders 返回空）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>临期阈值（天，1–30）</label>
+        <input v-model.number="dueSoonDays" type="number" min="1" max="30" aria-label="临期阈值" />
+      </div>
+      <div class="field">
+        <label>系统通知</label>
+        <select v-model="systemNotifications" aria-label="系统通知">
+          <option :value="false">关闭（仅应用内铃铛）</option>
+          <option :value="true">开启（应用关闭期间可选系统级通知）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>通知权限</label>
+        <div class="muted">{{ notifyPermission }}</div>
+      </div>
+      <div class="bottom" style="justify-content: flex-start; margin-top: 12px">
+        <button class="primary" :disabled="savingReminder" @click="saveReminderConfig">
+          {{ savingReminder ? '保存中…' : '保存提醒设置' }}
+        </button>
+      </div>
+      <div v-if="reminderMsg" class="notice warn" style="margin-top: 10px">{{ reminderMsg }}</div>
+      <div class="notice">
+        提醒配置持久化到后端 AppConfig（reminderEnabled / dueSoonDays / systemNotifications）；系统通知在桌面端由 Tauri notification 插件发送，需用户开启并授权。
+      </div>
     </div>
 
     <div class="panel info">

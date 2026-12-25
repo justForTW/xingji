@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { CreateTaskInput, Priority, Task, TaskStatus } from '@/api/types'
-import { errorMessage } from '@/api/client'
+import type { CalendarTask, CreateTaskInput, Priority, Task, TaskStatus, TimelineTask } from '@/api/types'
+import { client, errorMessage } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useTopicsStore } from '@/stores/topics'
 import { STATUS_DOT } from '@/lib/meta'
+import { currentMonth, monthRange, shiftMonth, todayStr } from '@/lib/dates'
 import { toast } from '@/components/toast'
 import KanbanBoard from '@/components/KanbanBoard.vue'
 import TaskFormModal from '@/components/TaskFormModal.vue'
 import type { TaskFormPayload } from '@/components/forms'
+import TaskCalendar from '@/components/TaskCalendar.vue'
+import TaskTimeline from '@/components/TaskTimeline.vue'
+import ExportTasksModal from '@/components/ExportTasksModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
-type ViewMode = '看板' | '列表'
+type ViewMode = '看板' | '列表' | '日历' | '时间线'
 
 const router = useRouter()
 const route = useRoute()
@@ -33,8 +37,46 @@ const topicNames = computed(() => {
 
 const listTasks = computed(() => tasks.tasks)
 
+// S5：日历 / 时间线 / 导出
+const today = todayStr()
+const calMonth = ref(currentMonth())
+const calTasks = ref<CalendarTask[]>([])
+const calLoading = ref(false)
+const tlTasks = ref<TimelineTask[]>([])
+const tlLoading = ref(false)
+const exportOpen = ref(false)
+
+async function loadCalendar() {
+  calLoading.value = true
+  try {
+    const r = monthRange(calMonth.value)
+    calTasks.value = await client.list_calendar({ from: r.from, to: r.to })
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    calLoading.value = false
+  }
+}
+
+async function loadTimeline() {
+  tlLoading.value = true
+  try {
+    tlTasks.value = await client.list_timeline()
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    tlLoading.value = false
+  }
+}
+
+async function loadViewData() {
+  if (view.value === '日历') await loadCalendar()
+  else if (view.value === '时间线') await loadTimeline()
+}
+
 async function refresh() {
   await tasks.fetchBoard({ query: query.value || undefined, priority: priority.value || undefined })
+  await loadViewData()
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -44,6 +86,13 @@ watch(query, () => {
 })
 watch(priority, () => {
   void refresh()
+})
+watch(view, (v) => {
+  if (v === '日历') void loadCalendar()
+  else if (v === '时间线') void loadTimeline()
+})
+watch(calMonth, () => {
+  if (view.value === '日历') void loadCalendar()
 })
 
 onMounted(async () => {
@@ -55,7 +104,7 @@ function topicNameOf(id: number | null): string {
   return id == null ? '未分类' : (topicNames.value[id] ?? '未分类')
 }
 
-function openTask(task: Task) {
+function openTask(task: { id: number }) {
   router.push({ name: 'task', params: { id: String(task.id) } })
 }
 
@@ -107,7 +156,10 @@ function clearFilters() {
       <h1>任务工作台</h1>
       <p>管理工作安排、办理进度与过程成果</p>
     </div>
-    <button class="primary" @click="openNew('待办')">＋ 新建任务</button>
+    <div class="heading-actions">
+      <button type="button" @click="exportOpen = true">导出</button>
+      <button class="primary" @click="openNew('待办')">＋ 新建任务</button>
+    </div>
   </div>
 
   <div class="panel">
@@ -129,8 +181,8 @@ function clearFilters() {
       <div class="seg">
         <button :class="{ active: view === '看板' }" @click="view = '看板'">看板</button>
         <button :class="{ active: view === '列表' }" @click="view = '列表'">列表</button>
-        <button disabled title="S5 迭代实现">日历 · S5</button>
-        <button disabled title="S5 迭代实现">时间线 · S5</button>
+        <button :class="{ active: view === '日历' }" @click="view = '日历'">日历</button>
+        <button :class="{ active: view === '时间线' }" @click="view = '时间线'">时间线</button>
       </div>
     </div>
 
@@ -143,7 +195,7 @@ function clearFilters() {
       @create="openNew"
     />
 
-    <div v-else class="tablewrap listview">
+    <div v-else-if="view === '列表'" class="tablewrap listview">
       <table>
         <thead>
           <tr>
@@ -178,9 +230,28 @@ function clearFilters() {
         hint="调整搜索或筛选条件，或新建任务"
       />
     </div>
+
+    <div v-else-if="view === '日历'" class="calview">
+      <div class="viewhint muted">日历视图按任务实际截止日期（due_at）展示，不受上方搜索 / 优先级筛选影响；可在月历中点击任务查看详情。</div>
+      <TaskCalendar
+        :tasks="calTasks"
+        :month="calMonth"
+        :today="today"
+        :topic-names="topicNames"
+        :loading="calLoading"
+        @open="openTask"
+        @update:month="calMonth = $event"
+        @today="calMonth = currentMonth()"
+      />
+    </div>
+
+    <div v-else class="tlview">
+      <div class="viewhint muted">时间线按任务开始日期到截止日期的区间展示，缺开始或截止日期的任务进入「未计划」；不受上方搜索 / 优先级筛选影响。</div>
+      <TaskTimeline :tasks="tlTasks" :today="today" :topic-names="topicNames" :loading="tlLoading" @open="openTask" />
+    </div>
   </div>
 
-  <div class="footerhint">拖动任务卡片调整状态；点击卡片查看工作文件夹和关联版本。</div>
+  <div class="footerhint">拖动任务卡片调整状态；点击卡片查看工作文件夹和关联版本；日历 / 时间线视图支持按截止日期与计划区间总览任务。</div>
 
   <TaskFormModal
     :open="showNew"
@@ -189,11 +260,26 @@ function clearFilters() {
     @close="showNew = false"
     @submit="onCreate"
   />
+
+  <ExportTasksModal :open="exportOpen" :topics="topics.topics" @close="exportOpen = false" />
 </template>
 
 <style scoped>
+.heading-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .listview {
   padding: 0 16px 18px;
+}
+.calview,
+.tlview {
+  padding-top: 6px;
+}
+.viewhint {
+  padding: 10px 16px 0;
+  font-size: 11.5px;
 }
 .statuscell {
   display: inline-flex;

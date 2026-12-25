@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import type { AiChangeSummary, BizKind, Version } from '@/api/types'
-import { client, errorMessage } from '@/api/client'
+import { useRoute, useRouter } from 'vue-router'
+import type { AiChangeSummary, BizKind, Version, VersionDiff } from '@/api/types'
+import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
@@ -10,12 +10,14 @@ import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import VersionTable from '@/components/VersionTable.vue'
 import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
+import VersionDiffModal from '@/components/VersionDiffModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
 
 const BIZ_KINDS: BizKind[] = ['初稿', '修订稿', '汇报稿', '定稿', '自定义']
 
 const router = useRouter()
+const route = useRoute()
 const tasksStore = useTasksStore()
 const filesStore = useFilesStore()
 const versionsStore = useVersionsStore()
@@ -46,12 +48,30 @@ const summaryOpen = ref(false)
 const summaryDetail = ref<AiChangeSummary | null>(null)
 const summaryBusy = ref(false)
 
+// S5：版本对比（diff_versions）
+const compareFromId = ref<number | null>(null)
+const compareToId = ref<number | null>(null)
+const compareOpen = ref(false)
+const compareBusy = ref(false)
+const compareError = ref('')
+const compareDiff = ref<VersionDiff | null>(null)
+const pendingVersionId = ref<number | null>(null)
+const pendingShowVersionId = ref<number | null>(null)
+
 const docFiles = computed(() => filesStore.files.filter((f) => f.documentId === documentId.value))
 
 onMounted(async () => {
   await versionsStore.subscribeSummaries(onSummaryTerminal)
   await tasksStore.fetchBoard()
-  if (tasksStore.tasks.length > 0) taskId.value = tasksStore.tasks[0].id
+  // S5：支持从搜索结果定位版本（/versions?taskId=..&versionId=..）
+  const qTask = route.query.taskId != null && String(route.query.taskId) !== '' ? Number(route.query.taskId) : null
+  const qVersion = route.query.versionId != null && String(route.query.versionId) !== '' ? Number(route.query.versionId) : null
+  if (qVersion != null && Number.isFinite(qVersion)) pendingVersionId.value = qVersion
+  if (qTask != null && Number.isFinite(qTask) && tasksStore.tasks.some((t) => t.id === qTask)) {
+    taskId.value = qTask
+  } else if (tasksStore.tasks.length > 0) {
+    taskId.value = tasksStore.tasks[0].id
+  }
 })
 
 onUnmounted(() => {
@@ -77,17 +97,134 @@ async function refreshSummaryDetail(id: number) {
 
 watch(taskId, async (id) => {
   documentId.value = null
+  compareOpen.value = false
+  compareDiff.value = null
   if (id == null) return
-  await Promise.all([filesStore.fetchDocuments(id), filesStore.fetchFiles(id, undefined, undefined, true)])
-  if (filesStore.documents.length > 0) documentId.value = filesStore.documents[0].id
+  await Promise.all([
+    tasksStore.fetchTask(id),
+    filesStore.fetchDocuments(id),
+    filesStore.fetchFiles(id, undefined, undefined, true),
+  ])
+  if (filesStore.documents.length === 0) return
+  // 从搜索结果带入的版本：定位所属文档并打开版本详情
+  const wanted = pendingVersionId.value
+  if (wanted != null) {
+    let targetDoc = filesStore.documents[0].id
+    for (const d of filesStore.documents) {
+      await versionsStore.fetchVersions({ documentId: d.id })
+      if (versionsStore.versions.some((v) => v.id === wanted)) {
+        targetDoc = d.id
+        break
+      }
+    }
+    pendingVersionId.value = null
+    pendingShowVersionId.value = wanted
+    documentId.value = targetDoc
+    return
+  }
+  documentId.value = filesStore.documents[0].id
 })
 
 watch(documentId, async (id) => {
   if (id != null) {
     await versionsStore.fetchVersions({ documentId: id })
     await versionsStore.fetchSummaries(id)
+    const showId = pendingShowVersionId.value
+    if (showId != null) {
+      pendingShowVersionId.value = null
+      const v = versionsStore.versions.find((x) => x.id === showId)
+      if (v) showDetail(v)
+      else toast('目标版本不存在或已变更', 'info')
+    }
   }
 })
+
+watch(
+  () => versionsStore.versions,
+  () => ensureCompareDefaults(),
+  { immediate: true },
+)
+
+function ensureCompareDefaults() {
+  const vs = versionsStore.versions
+  if (vs.length < 2) {
+    compareFromId.value = null
+    compareToId.value = vs[0]?.id ?? null
+    return
+  }
+  if (
+    compareToId.value != null &&
+    compareFromId.value != null &&
+    vs.some((v) => v.id === compareToId.value) &&
+    vs.some((v) => v.id === compareFromId.value)
+  ) {
+    return
+  }
+  const targetIdx = Math.max(0, vs.findIndex((v) => v.isCurrent))
+  const target = vs[targetIdx] ?? vs[0]
+  const base = vs[targetIdx + 1] ?? vs[targetIdx - 1] ?? null
+  compareToId.value = target.id
+  compareFromId.value = base?.id ?? null
+}
+
+function versionLabelOf(id: number | null): string {
+  if (id == null) return '—'
+  const v = versionsStore.versions.find((x) => x.id === id)
+  return v ? (v.label ?? `#${v.id}`) : `#${id}`
+}
+
+async function runCompare() {
+  const fromId = compareFromId.value
+  const toId = compareToId.value
+  if (fromId == null || toId == null) {
+    toast('请选择基准版本与目标版本', 'error')
+    return
+  }
+  if (fromId === toId) {
+    toast('请选择两个不同的版本进行对比', 'error')
+    return
+  }
+  compareOpen.value = true
+  compareBusy.value = true
+  compareError.value = ''
+  compareDiff.value = null
+  try {
+    compareDiff.value = await client.diff_versions(fromId, toId)
+  } catch (e) {
+    compareError.value = errorMessage(e)
+  } finally {
+    compareBusy.value = false
+  }
+}
+
+function compareFromTable(base: Version, target: Version) {
+  compareFromId.value = base.id
+  compareToId.value = target.id
+  void runCompare()
+}
+
+/** 二进制版本：用本地默认应用分别打开基准 / 目标版本（open_path）。 */
+async function openLocalVersion(side: 'from' | 'to') {
+  const id = side === 'from' ? compareFromId.value : compareToId.value
+  if (id == null) return
+  const v = versionsStore.versions.find((x) => x.id === id)
+  if (!v) return
+  if (!v.sourcePath) {
+    toast('该版本无来源路径（快照或未关联文件），无法用本地工具打开', 'info')
+    return
+  }
+  const root = tasksStore.detail?.workspace?.rootPath ?? ''
+  const abs =
+    v.sourcePath.startsWith('/') || v.sourcePath.startsWith('~')
+      ? v.sourcePath
+      : `${root.replace(/\/$/, '')}/${v.sourcePath}`
+  try {
+    await client.open_path(abs)
+    if (!isTauri()) toast(`已模拟用本地工具打开：${abs}`, 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
 
 function openMark() {
   markForm.label = 'V1.0'
@@ -349,6 +486,32 @@ async function refreshAfterDocChange(keepDocId: number) {
       <b>{{ filesStore.documents.find((d) => d.id === documentId)?.title ?? '' }}</b>
       <small class="muted">关联任务 W-026 · 逻辑文档组</small>
     </div>
+    <div v-if="documentId != null" class="comparebar">
+      <b>版本对比</b>
+      <template v-if="versionsStore.versions.length >= 2">
+        <select v-model.number="compareFromId" aria-label="对比基准版本">
+          <option v-for="v in versionsStore.versions" :key="v.id" :value="v.id">
+            {{ v.label ?? `#${v.id}` }}（{{ v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿') }}）
+          </option>
+        </select>
+        <span class="muted">→</span>
+        <select v-model.number="compareToId" aria-label="对比目标版本">
+          <option v-for="v in versionsStore.versions" :key="v.id" :value="v.id">
+            {{ v.label ?? `#${v.id}` }}（{{ v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿') }}）
+          </option>
+        </select>
+        <button
+          type="button"
+          class="primary"
+          :disabled="compareBusy || compareFromId == null || compareToId == null || compareFromId === compareToId"
+          @click="runCompare"
+        >
+          {{ compareBusy ? '对比中…' : '对比' }}
+        </button>
+        <small class="muted">段落增删改高亮；二进制文件显示元数据差异并可用本地工具分别打开</small>
+      </template>
+      <small v-else class="muted">当前文档不足两个版本，标记关键版本后可进行对比。</small>
+    </div>
     <VersionTable
       v-if="documentId != null"
       :versions="versionsStore.versions"
@@ -359,6 +522,7 @@ async function refreshAfterDocChange(keepDocId: number) {
       @retry-summary="onRetrySummary"
       @generate-summary="onGenerateSummary"
       @cancel-summary="onCancelSummary"
+      @compare="compareFromTable"
     />
     <EmptyState
       v-else-if="filesStore.documents.length === 0"
@@ -473,6 +637,17 @@ async function refreshAfterDocChange(keepDocId: number) {
     @close="summaryOpen = false"
     @retry="onRetrySummaryById"
   />
+
+  <VersionDiffModal
+    :open="compareOpen"
+    :diff="compareDiff"
+    :from-label="versionLabelOf(compareFromId)"
+    :to-label="versionLabelOf(compareToId)"
+    :busy="compareBusy"
+    :error="compareError"
+    @close="compareOpen = false"
+    @open-local="openLocalVersion"
+  />
 </template>
 
 <style scoped>
@@ -480,6 +655,26 @@ async function refreshAfterDocChange(keepDocId: number) {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
+}
+.comparebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid #e6ebe7;
+  background: #f8fbf9;
+}
+.comparebar b {
+  font-size: 13px;
+  color: #1d342c;
+}
+.comparebar select {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.comparebar small {
+  font-size: 11px;
 }
 .docheader {
   padding: 15px 16px;

@@ -16,6 +16,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'open', file: PhysicalFile): void
   (e: 'locate', file: PhysicalFile): void
+  (e: 'preview', file: PhysicalFile): void
   (e: 'versions', file: PhysicalFile): void
   (e: 'ungroup', file: PhysicalFile): void
   (e: 'toggle', fileId: number, checked: boolean): void
@@ -76,6 +77,7 @@ function fullPath(f: PhysicalFile): string {
           <td class="ops">
             <button class="ghost op" @click="emit('open', f)">打开</button>
             <button class="ghost op" @click="emit('locate', f)">定位</button>
+            <button v-if="f.state === 'active'" class="ghost op" @click="emit('preview', f)">预览</button>
             <button v-if="f.documentId != null || f.currentVersionLabel" class="ghost op" @click="emit('versions', f)">
               版本
             </button>

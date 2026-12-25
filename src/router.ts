@@ -9,8 +9,6 @@ declare module 'vue-router' {
   }
 }
 
-const Placeholder = () => import('./pages/PlaceholderPage.vue')
-
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/board' },
   {
@@ -70,8 +68,14 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/stats',
     name: 'stats',
-    component: Placeholder,
-    meta: { title: '工作统计', nav: 'stats', phase: 'S5', desc: '任务与成果的统计看板。' },
+    component: () => import('./pages/StatsPage.vue'),
+    meta: { title: '工作统计', nav: 'stats' },
+  },
+  {
+    path: '/search',
+    name: 'search',
+    component: () => import('./pages/SearchPage.vue'),
+    meta: { title: '搜索结果' },
   },
   {
     path: '/settings',

@@ -14,6 +14,7 @@ const emit = defineEmits<{
   (e: 'retry-summary', summary: AiChangeSummary): void
   (e: 'generate-summary', version: Version, prevVersion: Version): void
   (e: 'cancel-summary', summary: AiChangeSummary): void
+  (e: 'compare', base: Version, target: Version): void
 }>()
 
 function kindLabel(v: Version): string {
@@ -97,6 +98,15 @@ function summaryFor(v: Version): AiChangeSummary | null {
           <td class="ops">
             <button class="ghost op" type="button" @click="emit('detail', v)">详情</button>
             <button class="ghost op" type="button" @click="emit('restore', v)">恢复</button>
+            <button
+              v-if="prevOf(i)"
+              class="ghost op"
+              type="button"
+              :title="`对比 ${prevOf(i)!.label ?? '前一版本'} → ${v.label ?? '当前版本'}`"
+              @click="emit('compare', prevOf(i)!, v)"
+            >
+              对比
+            </button>
           </td>
         </tr>
       </tbody>

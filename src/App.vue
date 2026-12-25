@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmHost from './components/ConfirmHost.vue'
 import ToastHost from './components/ToastHost.vue'
+import GlobalSearch from './components/GlobalSearch.vue'
+import ReminderBell from './components/ReminderBell.vue'
 
 interface NavItem {
   key: string
@@ -77,7 +79,7 @@ const today = computed(() =>
 
       <div class="local">
         <em>● 本地优先</em>
-        <small>个人工作台 · S1</small>
+        <small>个人工作台 · S5</small>
       </div>
     </aside>
 
@@ -85,6 +87,8 @@ const today = computed(() =>
       <header class="topbar">
         <div class="crumb">个人工作空间　/　<span>{{ crumb }}</span></div>
         <div class="topright">
+          <GlobalSearch />
+          <ReminderBell />
           <span class="muted">{{ today }}</span>
           <div class="avatar">我</div>
         </div>
@@ -198,7 +202,7 @@ const today = computed(() =>
 }
 .topright {
   display: flex;
-  gap: 18px;
+  gap: 12px;
   align-items: center;
 }
 .avatar {
