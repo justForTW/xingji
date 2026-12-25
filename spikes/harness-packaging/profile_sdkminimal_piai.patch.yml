@@ -1,0 +1,14 @@
+# DECISION-001 base validation: add an OpenAI-compatible provider to the
+# explicit sdk-minimal tree (pi-ai row inserted, since sdk-minimal ships only
+# the DeepSeek "Messages" adapter).
+- insert:
+    - id: llm-pi-ai
+      name: '@deepseek-ai/dsh-llm-pi-ai'
+      config:
+        providers:
+          mock:
+            apiKeyEnv: MOCK_API_KEY
+            api: openai-completions
+            baseURL: http://127.0.0.1:8787/v1
+            models:
+              - id: mock-model

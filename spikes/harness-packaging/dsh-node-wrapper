@@ -1,0 +1,4 @@
+#!/bin/sh
+NODE="$(cd "$(dirname "$0")" && pwd)/node-vendor"
+CLOSURE="$(cd "$(dirname "$0")" && pwd)/vendor-node/node_modules/@deepseek-ai/dsh/lib/bin.js"
+exec "$NODE" "$CLOSURE" "$@"

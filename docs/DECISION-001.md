@@ -20,8 +20,8 @@ S4 AI 对话保留 **固定版本 DeepSeek Harness + Python SDK sidecar（子进
 
 ## 阻塞项与缓解
 - **A（高）macOS 签名 bug**：pip 运行时单文件 exe ad-hoc 签名，内嵌 .node 为 DeepSeek Developer ID + Hardened Runtime，macOS 库校验拒绝 dlopen。
-  - 开发期：用已验证的 Electron 载体绕行（ELECTRON_RUN_AS_NODE=1 引导 asar lib/bin.js）仅供本机开发测试，非产品方案。
-  - 产品期：S4 前置「运行时打包/签名 spike」（task-6）——尝试 ① 以 disable-library-validation entitlement 重签 exe ② 将 exe+addons 重签为一致签名 ③ 自建签名一致载体 ④ 向 DeepSeek 反馈等修复。须产出可随安装包分发、无需预装桌面应用的启动方案。
+  - **已消除（2026-12-25，task-6 验证通过）**：采用 **npm-vendor 载体**——ad-hoc 签名标准 Node + `@deepseek-ai/dsh@0.3.0-rc.2` npm 闭包 + wrapper，端到端会话验证通过（final_response 正常返回，无签名错误），无需预装桌面应用。详见 spikes/harness-packaging/CONCLUSIONS.md。
+  - 打包：node-vendor（按平台）+ npm 闭包 + wrapper 作 Tauri sidecar 资源；正式分发对 app bundle 做 Developer ID 签名+公证。Windows 须 S4 复验（签名 bug 为 macOS 特有）。
 - **B（中）无 token 级流式**：UI 采用事件级进度（工具调用进度 + 完整消息），不做打字机效果；FR-40「流式回复」以事件级进度+分段呈现满足，验收口径据此调整。
 - **C（中）无内建停止**：停止=终止子进程；会话 checkpoint 已缓解丢失，UI 明示「停止将结束本轮」。
 

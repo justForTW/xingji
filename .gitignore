@@ -12,3 +12,9 @@ spikes/harness/*home*/
 *.db
 *.db-wal
 *.db-shm
+spikes/harness-packaging/*home*/
+spikes/harness-packaging/node-*
+spikes/harness-packaging/runtime-*/
+spikes/harness-packaging/vendor-node/
+spikes/harness-packaging/*.log
+spikes/harness-packaging/asar-require-builtin.node
