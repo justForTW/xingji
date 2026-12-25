@@ -16,8 +16,9 @@ CREATE TABLE IF NOT EXISTS model(
   model_key TEXT NOT NULL,
   context_limit INTEGER,
   capabilities TEXT,
-  timeout_ms INTEGER NOT NULL DEFAULT 30000,
+  timeout_ms INTEGER,
   enabled INTEGER NOT NULL DEFAULT 1,
+  last_test_json TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

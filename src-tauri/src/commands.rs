@@ -4,9 +4,9 @@ use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AppConfig, Archive, ArchiveValidation, CreateTaskInput, DeleteResult, Diagnostics,
     Document, GroupSuggestion, JobId, JobInfo, ListTasksInput, Metrics, Model, ModelRoute,
-    OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult, SaveModelInput, Task,
-    TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput, VerifyResult, Version, WatchStatus,
-    Workspace,
+    OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult, RouteConfig, SaveModelInput,
+    Task, TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput, VerifyResult, Version,
+    WatchStatus, Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -710,7 +710,7 @@ pub fn save_model(
     base_url: String,
     model_key: String,
     context_limit: Option<i64>,
-    capabilities: Option<Vec<String>>,
+    capabilities: Option<String>,
     timeout_ms: Option<i64>,
     enabled: Option<bool>,
     secret_ref: Option<String>,
@@ -760,7 +760,7 @@ pub fn set_model_route(
     scenario: String,
     model_id: i64,
     fallback_id: Option<i64>,
-    config: Option<serde_json::Value>,
+    config: Option<RouteConfig>,
 ) -> CmdResult<ModelRoute> {
     handle(&state, |c| {
         services::model::set_model_route(c, &scenario, model_id, fallback_id, config)

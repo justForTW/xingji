@@ -1,24 +1,40 @@
 use crate::error::{AppError, Result};
 use crate::models::{
-    DeleteResult, Metrics, Model, ModelRoute, SaveModelInput, ScenarioMetrics, TestResult,
+    DeleteResult, Metrics, Model, ModelRoute, RouteConfig, SaveModelInput, ScenarioMetrics,
+    TestResult,
 };
 use crate::services::credential;
-use rusqlite::{params, Connection, Row, ToSql};
-use serde_json::Value;
+use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
+pub const SCENARIOS: [&str; 3] = ["chat", "version_summary", "period_summary"];
+
 const MODEL_SELECT: &str = "SELECT m.id, m.provider_id, p.name, p.provider, p.protocol, p.base_url, \
     p.secret_ref, m.model_key, m.context_limit, m.capabilities, m.timeout_ms, m.enabled, p.enabled, \
-    (SELECT outcome FROM model_metric WHERE model_id = m.id ORDER BY id DESC LIMIT 1) AS test_status, \
-    m.created_at FROM model m JOIN model_provider p ON p.id = m.provider_id";
+    m.last_test_json, m.created_at FROM model m JOIN model_provider p ON p.id = m.provider_id";
 
-fn model_from_row(row: &Row) -> rusqlite::Result<Model> {
-    let caps_raw: Option<String> = row.get(9)?;
-    let capabilities = caps_raw
-        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
-        .unwrap_or_default();
-    Ok(Model {
+/// 内部行（含 provider_enabled / last_test_json），对外经 to_dto 输出前端 DTO。
+pub(crate) struct ModelRow {
+    pub id: i64,
+    pub provider_id: i64,
+    pub name: String,
+    pub provider: String,
+    pub protocol: String,
+    pub base_url: String,
+    pub secret_ref: Option<String>,
+    pub model_key: String,
+    pub context_limit: Option<i64>,
+    pub capabilities: Option<String>,
+    pub timeout_ms: Option<i64>,
+    pub enabled: bool,
+    pub provider_enabled: bool,
+    pub last_test_json: Option<String>,
+    pub created_at: String,
+}
+
+fn model_row_from_row(row: &Row) -> rusqlite::Result<ModelRow> {
+    Ok(ModelRow {
         id: row.get(0)?,
         provider_id: row.get(1)?,
         name: row.get(2)?,
@@ -28,27 +44,53 @@ fn model_from_row(row: &Row) -> rusqlite::Result<Model> {
         secret_ref: row.get(6)?,
         model_key: row.get(7)?,
         context_limit: row.get(8)?,
-        capabilities,
+        capabilities: row.get(9)?,
         timeout_ms: row.get(10)?,
         enabled: row.get::<_, i64>(11)? != 0,
         provider_enabled: row.get::<_, i64>(12)? != 0,
-        test_status: row.get(13)?,
+        last_test_json: row.get(13)?,
         created_at: row.get(14)?,
     })
 }
 
-fn load_model(conn: &Connection, id: i64) -> Result<Model> {
+fn to_dto(r: ModelRow) -> Model {
+    let test_result = r
+        .last_test_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<TestResult>(s).ok());
+    let tested = test_result.is_some();
+    let has_credential = r.secret_ref.is_some();
+    Model {
+        id: r.id,
+        name: r.name,
+        provider: r.provider,
+        protocol: r.protocol,
+        base_url: r.base_url,
+        model_key: r.model_key,
+        context_limit: r.context_limit,
+        capabilities: r.capabilities,
+        timeout_ms: r.timeout_ms,
+        enabled: r.enabled,
+        tested,
+        test_result,
+        secret_ref: r.secret_ref,
+        has_credential,
+        created_at: r.created_at,
+    }
+}
+
+fn load_model(conn: &Connection, id: i64) -> Result<ModelRow> {
     let sql = format!("{MODEL_SELECT} WHERE m.id = ?1");
-    conn.query_row(&sql, [id], model_from_row)
+    conn.query_row(&sql, [id], model_row_from_row)
         .map_err(|e| super::map_query_error(e, "模型"))
 }
 
 pub fn list_models(conn: &Connection) -> Result<Vec<Model>> {
     let mut stmt = conn.prepare(&format!("{MODEL_SELECT} ORDER BY m.id ASC"))?;
-    let rows = stmt.query_map([], model_from_row)?;
+    let rows = stmt.query_map([], model_row_from_row)?;
     let mut out = Vec::new();
     for r in rows {
-        out.push(r?);
+        out.push(to_dto(r?));
     }
     Ok(out)
 }
@@ -75,11 +117,6 @@ pub fn save_model(conn: &Connection, input: SaveModelInput) -> Result<Model> {
         return Err(AppError::Validation("名称/服务商/协议/模型标识不能为空".into()));
     }
     validate_base_url(&input.base_url)?;
-    let caps_json = input
-        .capabilities
-        .as_ref()
-        .map(|c| serde_json::to_string(c).unwrap_or_default());
-    let timeout = input.timeout_ms.unwrap_or(30000);
     let enabled = input.enabled.unwrap_or(true);
     match input.id {
         Some(id) => {
@@ -91,9 +128,9 @@ pub fn save_model(conn: &Connection, input: SaveModelInput) -> Result<Model> {
             )?;
             conn.execute(
                 "UPDATE model SET model_key=?1, context_limit=?2, capabilities=?3, timeout_ms=?4, enabled=?5 WHERE id=?6",
-                params![input.model_key.trim(), input.context_limit, caps_json, timeout, enabled, id],
+                params![input.model_key.trim(), input.context_limit, input.capabilities, input.timeout_ms, enabled, id],
             )?;
-            load_model(conn, id)
+            Ok(to_dto(load_model(conn, id)?))
         }
         None => {
             conn.execute(
@@ -103,17 +140,26 @@ pub fn save_model(conn: &Connection, input: SaveModelInput) -> Result<Model> {
             let pid = conn.last_insert_rowid();
             conn.execute(
                 "INSERT INTO model(provider_id, model_key, context_limit, capabilities, timeout_ms, enabled) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![pid, input.model_key.trim(), input.context_limit, caps_json, timeout, enabled],
+                params![pid, input.model_key.trim(), input.context_limit, input.capabilities, input.timeout_ms, enabled],
             )?;
             let id = conn.last_insert_rowid();
-            load_model(conn, id)
+            Ok(to_dto(load_model(conn, id)?))
         }
     }
 }
 
 pub fn delete_model(conn: &Connection, id: i64) -> Result<DeleteResult> {
     let m = load_model(conn, id)?;
-    conn.execute("DELETE FROM model_route WHERE model_id=?1 OR fallback_id=?1", [id])?;
+    // 被场景默认路由引用 → 拒绝；仅被 fallback 引用 → 先清空再删
+    let primary_refs: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM model_route WHERE model_id=?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    if primary_refs > 0 {
+        return Err(AppError::Validation("该模型被场景默认路由引用，无法删除".into()));
+    }
+    conn.execute("UPDATE model_route SET fallback_id=NULL WHERE fallback_id=?1", [id])?;
     conn.execute("DELETE FROM model_metric WHERE model_id=?1", [id])?;
     conn.execute("DELETE FROM model WHERE id=?1", [id])?;
     let remaining: i64 = conn.query_row(
@@ -133,7 +179,7 @@ pub fn delete_model(conn: &Connection, id: i64) -> Result<DeleteResult> {
 pub fn set_model_enabled(conn: &Connection, id: i64, enabled: bool) -> Result<Model> {
     load_model(conn, id)?;
     conn.execute("UPDATE model SET enabled=?1 WHERE id=?2", params![enabled, id])?;
-    load_model(conn, id)
+    Ok(to_dto(load_model(conn, id)?))
 }
 
 fn chat_url(base: &str) -> String {
@@ -192,7 +238,7 @@ fn probe_stream(url: &str, secret: Option<&str>, model_key: &str, timeout: Durat
     }
 }
 
-/// 连通/鉴权/请求/流式测试（仅非敏感样例）。停用拒新请求；凭据只用于 Authorization，不出现在结果/日志。
+/// 连通/鉴权/请求/流式测试（仅非敏感样例）。停用拒新请求；凭据只用于 Authorization，不进结果/日志。
 pub fn test_model(conn: &Connection, id: i64) -> Result<TestResult> {
     let m = load_model(conn, id)?;
     if !m.enabled || !m.provider_enabled {
@@ -212,7 +258,7 @@ pub fn test_model(conn: &Connection, id: i64) -> Result<TestResult> {
         None => None,
     };
     let url = chat_url(&m.base_url);
-    let timeout = Duration::from_millis(m.timeout_ms.max(1) as u64);
+    let timeout = Duration::from_millis(m.timeout_ms.unwrap_or(30000).max(1) as u64);
     let start = Instant::now();
     let body = serde_json::json!({
         "model": m.model_key,
@@ -242,7 +288,7 @@ pub fn test_model(conn: &Connection, id: i64) -> Result<TestResult> {
             result.connectivity = true;
             result.auth = status != 401 && status != 403;
             result.request = (200..300).contains(&status);
-            if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body_str) {
                 input_tokens = v.get("usage").and_then(|u| u.get("prompt_tokens")).and_then(|x| x.as_i64());
                 output_tokens = v.get("usage").and_then(|u| u.get("completion_tokens")).and_then(|x| x.as_i64());
             }
@@ -268,29 +314,48 @@ pub fn test_model(conn: &Connection, id: i64) -> Result<TestResult> {
     }
     let outcome = if result.request { "ok" } else { "error" };
     record_metric(conn, id, "test", input_tokens, output_tokens, result.latency_ms, ttft, outcome)?;
+    // 持久化最近测试结果（供 list_models 回查 tested/testResult）
+    let json = serde_json::to_string(&result)
+        .map_err(|e| AppError::Internal(format!("测试结果序列化失败：{e}")))?;
+    conn.execute("UPDATE model SET last_test_json=?1 WHERE id=?2", params![json, id])?;
     Ok(result)
 }
 
 // ===== 路由 =====
 
-fn route_from_row(row: &Row) -> rusqlite::Result<ModelRoute> {
-    let config_raw: Option<String> = row.get(3)?;
-    let config = config_raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    Ok(ModelRoute {
-        scenario: row.get(0)?,
-        model_id: row.get(1)?,
-        fallback_id: row.get(2)?,
-        config,
-    })
+fn parse_config(raw: Option<String>) -> Option<RouteConfig> {
+    raw.and_then(|s| serde_json::from_str::<RouteConfig>(&s).ok())
 }
 
-fn get_route(conn: &Connection, scenario: &str) -> Result<ModelRoute> {
-    conn.query_row(
-        "SELECT scenario, model_id, fallback_id, config_json FROM model_route WHERE scenario=?1",
-        [scenario],
-        route_from_row,
-    )
-    .map_err(|e| super::map_query_error(e, "模型路由"))
+/// 单场景路由 DTO（未配置时 modelId/fallbackId/config 为 null）。
+fn route_dto(conn: &Connection, scenario: &str) -> Result<ModelRoute> {
+    let row = conn
+        .query_row(
+            "SELECT model_id, fallback_id, config_json FROM model_route WHERE scenario=?1",
+            [scenario],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(match row {
+        Some((model_id, fallback_id, config_json)) => ModelRoute {
+            scenario: scenario.to_string(),
+            model_id: Some(model_id),
+            fallback_id,
+            config: parse_config(config_json),
+        },
+        None => ModelRoute {
+            scenario: scenario.to_string(),
+            model_id: None,
+            fallback_id: None,
+            config: None,
+        },
+    })
 }
 
 pub fn set_model_route(
@@ -298,46 +363,61 @@ pub fn set_model_route(
     scenario: &str,
     model_id: i64,
     fallback_id: Option<i64>,
-    config: Option<Value>,
+    config: Option<RouteConfig>,
 ) -> Result<ModelRoute> {
-    if !matches!(scenario, "chat" | "version_summary" | "period_summary") {
+    if !SCENARIOS.contains(&scenario) {
         return Err(AppError::InvalidArg(format!("未知场景：{scenario}")));
     }
-    load_model(conn, model_id)?;
+    let primary = load_model(conn, model_id)?;
+    if !primary.enabled {
+        return Err(AppError::Validation("默认模型须处于启用状态".into()));
+    }
     if let Some(fid) = fallback_id {
         load_model(conn, fid)?;
+        let authorized = config.as_ref().and_then(|c| c.fallback_authorized).unwrap_or(false);
+        if !authorized {
+            return Err(AppError::Validation(
+                "设置备选模型须显式授权同等数据范围（config.fallbackAuthorized=true）".into(),
+            ));
+        }
     }
-    let config_json = config.as_ref().map(|c| serde_json::to_string(c).unwrap_or_default());
+    let config_json = config
+        .as_ref()
+        .map(|c| serde_json::to_string(c).unwrap_or_default());
     conn.execute(
         "INSERT INTO model_route(scenario, model_id, fallback_id, config_json) VALUES (?1,?2,?3,?4) \
          ON CONFLICT(scenario) DO UPDATE SET model_id=excluded.model_id, fallback_id=excluded.fallback_id, config_json=excluded.config_json",
         params![scenario, model_id, fallback_id, config_json],
     )?;
-    get_route(conn, scenario)
+    route_dto(conn, scenario)
 }
 
+/// 固定返回三场景（未配置为 null）。
 pub fn get_model_routes(conn: &Connection) -> Result<Vec<ModelRoute>> {
-    let mut stmt =
-        conn.prepare("SELECT scenario, model_id, fallback_id, config_json FROM model_route ORDER BY scenario")?;
-    let rows = stmt.query_map([], route_from_row)?;
     let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
+    for s in SCENARIOS {
+        out.push(route_dto(conn, s)?);
     }
     Ok(out)
 }
 
 /// 路由解析：主模型启用则用主，否则启用且已授权的备选；均不可用则拒绝（停用拒新请求）。
 pub fn resolve_route(conn: &Connection, scenario: &str) -> Result<Model> {
-    let route = get_route(conn, scenario)?;
-    let primary = load_model(conn, route.model_id)?;
+    let (model_id, fallback_id) = conn
+        .query_row(
+            "SELECT model_id, fallback_id FROM model_route WHERE scenario=?1",
+            [scenario],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
+        )
+        .map_err(|e| super::map_query_error(e, "模型路由"))?;
+    let primary = load_model(conn, model_id)?;
     if primary.enabled && primary.provider_enabled {
-        return Ok(primary);
+        return Ok(to_dto(primary));
     }
-    if let Some(fid) = route.fallback_id {
+    if let Some(fid) = fallback_id {
         let fb = load_model(conn, fid)?;
         if fb.enabled && fb.provider_enabled {
-            return Ok(fb);
+            return Ok(to_dto(fb));
         }
     }
     Err(AppError::Validation(format!(
@@ -347,6 +427,39 @@ pub fn resolve_route(conn: &Connection, scenario: &str) -> Result<Model> {
 
 // ===== 遥测（实测优先，缺失 NULL，不估算）=====
 
+struct Agg {
+    requests: i64,
+    success: i64,
+    failed: i64,
+    input: Option<i64>,
+    output: Option<i64>,
+    lat: Option<f64>,
+    ttft: Option<f64>,
+}
+
+fn aggregate(conn: &Connection, wh: &str, vals: &[Box<dyn ToSql>]) -> Result<Agg> {
+    let sql = format!(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN outcome='ok' THEN 1 ELSE 0 END),0), \
+         COALESCE(SUM(CASE WHEN outcome<>'ok' THEN 1 ELSE 0 END),0), \
+         SUM(input_tokens), SUM(output_tokens), AVG(latency_ms), AVG(ttft_ms) \
+         FROM model_metric{wh}"
+    );
+    let refs: Vec<&dyn ToSql> = vals.iter().map(|v| v.as_ref() as &dyn ToSql).collect();
+    conn.query_row(&sql, refs.as_slice(), |r| {
+        Ok(Agg {
+            requests: r.get(0)?,
+            success: r.get(1)?,
+            failed: r.get(2)?,
+            input: r.get(3)?,
+            output: r.get(4)?,
+            lat: r.get(5)?,
+            ttft: r.get(6)?,
+        })
+    })
+    .map_err(Into::into)
+}
+
+/// from/to 为 YYYY-MM-DD 闭区间；byScenario 固定三场景；Token 缺失 NULL，时延无实测为 0。
 pub fn query_model_metrics(
     conn: &Connection,
     model_id: Option<i64>,
@@ -354,76 +467,55 @@ pub fn query_model_metrics(
     from: Option<&str>,
     to: Option<&str>,
 ) -> Result<Metrics> {
-    let mut wh = String::from(" WHERE 1=1");
-    let mut vals: Vec<Box<dyn ToSql>> = Vec::new();
-    if let Some(m) = model_id {
-        wh.push_str(" AND model_id=?");
-        vals.push(Box::new(m));
-    }
-    if let Some(s) = scenario.filter(|s| !s.trim().is_empty()) {
-        wh.push_str(" AND scenario=?");
-        vals.push(Box::new(s.to_string()));
-    }
-    if let Some(f) = from.filter(|f| !f.trim().is_empty()) {
-        wh.push_str(" AND created_at>=?");
-        vals.push(Box::new(f.to_string()));
-    }
-    if let Some(t) = to.filter(|t| !t.trim().is_empty()) {
-        wh.push_str(" AND created_at<=?");
-        vals.push(Box::new(t.to_string()));
-    }
-    let refs: Vec<&dyn ToSql> = vals.iter().map(|v| v.as_ref() as &dyn ToSql).collect();
+    let build = |extra: Option<&str>| {
+        let mut wh = String::from(" WHERE 1=1");
+        let mut vals: Vec<Box<dyn ToSql>> = Vec::new();
+        if let Some(m) = model_id {
+            wh.push_str(" AND model_id=?");
+            vals.push(Box::new(m));
+        }
+        if let Some(f) = from.filter(|f| !f.trim().is_empty()) {
+            wh.push_str(" AND created_at>=?");
+            vals.push(Box::new(format!("{} 00:00:00", f.trim())));
+        }
+        if let Some(t) = to.filter(|t| !t.trim().is_empty()) {
+            wh.push_str(" AND created_at<=?");
+            vals.push(Box::new(format!("{} 23:59:59", t.trim())));
+        }
+        if let Some(s) = extra {
+            wh.push_str(" AND scenario=?");
+            vals.push(Box::new(s.to_string()));
+        }
+        (wh, vals)
+    };
 
-    let agg_sql = format!(
-        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN outcome='ok' THEN 1 ELSE 0 END),0), \
-         COALESCE(SUM(CASE WHEN outcome<>'ok' THEN 1 ELSE 0 END),0), \
-         SUM(input_tokens), SUM(output_tokens), AVG(latency_ms), AVG(ttft_ms) \
-         FROM model_metric{wh}"
-    );
-    let (requests, success, failed, input_tokens, output_tokens, avg_latency_ms, avg_ttft_ms) =
-        conn.query_row(&agg_sql, refs.as_slice(), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-                r.get::<_, Option<i64>>(4)?,
-                r.get::<_, Option<f64>>(5)?,
-                r.get::<_, Option<f64>>(6)?,
-            ))
-        })?;
+    let (top_wh, top_vals) = build(scenario.filter(|s| !s.trim().is_empty()));
+    let top = aggregate(conn, &top_wh, &top_vals)?;
 
-    let by_sql = format!(
-        "SELECT COALESCE(scenario,''), COUNT(*), COALESCE(SUM(CASE WHEN outcome='ok' THEN 1 ELSE 0 END),0), \
-         COALESCE(SUM(CASE WHEN outcome<>'ok' THEN 1 ELSE 0 END),0), \
-         SUM(input_tokens), SUM(output_tokens), AVG(latency_ms) \
-         FROM model_metric{wh} GROUP BY scenario ORDER BY scenario"
-    );
-    let mut stmt = conn.prepare(&by_sql)?;
-    let rows = stmt.query_map(refs.as_slice(), |r| {
-        Ok(ScenarioMetrics {
-            scenario: r.get(0)?,
-            requests: r.get(1)?,
-            success: r.get(2)?,
-            failed: r.get(3)?,
-            input_tokens: r.get(4)?,
-            output_tokens: r.get(5)?,
-            avg_latency_ms: r.get(6)?,
-        })
-    })?;
     let mut by_scenario = Vec::new();
-    for r in rows {
-        by_scenario.push(r?);
+    for s in SCENARIOS {
+        let (wh, vals) = build(Some(s));
+        let a = aggregate(conn, &wh, &vals)?;
+        by_scenario.push(ScenarioMetrics {
+            scenario: s.to_string(),
+            requests: a.requests,
+            success: a.success,
+            failed: a.failed,
+            input_tokens: a.input,
+            output_tokens: a.output,
+            avg_latency_ms: a.lat.unwrap_or(0.0),
+            avg_ttft_ms: a.ttft.unwrap_or(0.0),
+        });
     }
 
     Ok(Metrics {
-        requests,
-        success,
-        failed,
-        input_tokens,
-        output_tokens,
-        avg_latency_ms,
-        avg_ttft_ms,
+        requests: top.requests,
+        success: top.success,
+        failed: top.failed,
+        input_tokens: top.input,
+        output_tokens: top.output,
+        avg_latency_ms: top.lat.unwrap_or(0.0),
+        avg_ttft_ms: top.ttft.unwrap_or(0.0),
         by_scenario,
     })
 }
