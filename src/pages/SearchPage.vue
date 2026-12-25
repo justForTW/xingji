@@ -8,6 +8,7 @@ import { useTopicsStore } from '@/stores/topics'
 import { highlightParts, searchKindLabel, searchTarget } from '@/lib/search'
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
+import VirtualList from '@/components/VirtualList.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,6 +23,12 @@ const results = ref<SearchHit[]>([])
 const loading = ref(false)
 const error = ref('')
 const searched = ref('')
+// 每次查询完成递增：重置虚拟列表滚动位置
+const loadSeq = ref(0)
+
+function hitKey(h: SearchHit): string {
+  return `${h.kind}-${h.id}`
+}
 
 const kindCounts = computed(() => {
   const map: Record<string, number> = {}
@@ -55,6 +62,7 @@ async function load() {
       to: to.value || undefined,
     })
     searched.value = q
+    loadSeq.value += 1
   } catch (e) {
     error.value = errorMessage(e)
     results.value = []
@@ -142,7 +150,7 @@ onMounted(async () => {
       <button type="button" @click="resetAll">清空</button>
     </div>
 
-    <div class="toolbar" style="padding-top: 0">
+    <div class="toolbar" style="padding-top:0">
       <label class="muted">类型</label>
       <div class="chips">
         <button
@@ -170,7 +178,7 @@ onMounted(async () => {
       <span v-if="selectedKinds.length === 0" class="muted">未选类型 = 搜索全部类型</span>
     </div>
 
-    <div v-if="error" class="notice warn" style="margin: 0 16px 12px">{{ error }}</div>
+    <div v-if="error" class="notice warn" style="margin:0 16px 12px">{{ error }}</div>
     <div v-if="searched" class="resmeta">
       <span>
         关键词「<b>{{ searched }}</b>」共
@@ -182,48 +190,58 @@ onMounted(async () => {
       <span class="muted">点击结果定位到任务 / 文件 / 版本；缺失或越权来源不可定位</span>
     </div>
 
-    <div v-if="loading" class="muted" style="padding: 20px 16px">搜索中…</div>
-    <div v-else-if="results.length > 0" class="hitlist">
-      <button
-        v-for="h in results"
-        :key="`${h.kind}-${h.id}`"
-        type="button"
-        class="hit"
-        :class="{ inaccessible: h.accessState !== '可访问' }"
-        :title="`${searchKindLabel(h.kind)} · ${h.locator}`"
-        @click="pick(h)"
-      >
-        <span class="hitkind" :class="h.kind">{{ searchKindLabel(h.kind) }}</span>
-        <span class="hitbody">
-          <span class="hittitle">
-            <template v-for="(p, i) in highlightParts(h.title, searched)" :key="i">
-              <mark v-if="p.hit">{{ p.text }}</mark>
-              <template v-else>{{ p.text }}</template>
-            </template>
+    <div v-if="loading" class="muted" style="padding:20px 16px">搜索中…</div>
+    <VirtualList
+      v-else-if="results.length > 0"
+      :key="loadSeq"
+      class="hitlist"
+      :items="results"
+      :item-height="112"
+      :height="520"
+      :threshold="24"
+      :key-of="hitKey"
+      aria-label="搜索结果列表"
+    >
+      <template #default="{ item: h }">
+        <button
+          type="button"
+          class="hit"
+          :class="{ inaccessible: h.accessState !== '可访问' }"
+          :title="`${searchKindLabel(h.kind)} · ${h.locator}`"
+          @click="pick(h)"
+        >
+          <span class="hitkind" :class="h.kind">{{ searchKindLabel(h.kind) }}</span>
+          <span class="hitbody">
+            <span class="hittitle">
+              <template v-for="(p, i) in highlightParts(h.title, searched)" :key="i">
+                <mark v-if="p.hit">{{ p.text }}</mark>
+                <template v-else>{{ p.text }}</template>
+              </template>
+            </span>
+            <span class="hitsnip">
+              <template v-for="(p, i) in highlightParts(h.snippet, searched)" :key="i">
+                <mark v-if="p.hit">{{ p.text }}</mark>
+                <template v-else>{{ p.text }}</template>
+              </template>
+            </span>
+            <span class="hitloc">
+              <span class="locator">{{ h.locator }}</span>
+              <span v-if="h.path" class="path">{{ h.path }}</span>
+            </span>
           </span>
-          <span class="hitsnip">
-            <template v-for="(p, i) in highlightParts(h.snippet, searched)" :key="i">
-              <mark v-if="p.hit">{{ p.text }}</mark>
-              <template v-else>{{ p.text }}</template>
-            </template>
+          <span class="hitmeta">
+            <span class="tag" :class="h.accessState === '可访问' ? '' : 'urgent'">{{ h.accessState }}</span>
+            <small class="muted">{{ h.accessState === '可访问' ? '点击定位 →' : '不可定位' }}</small>
           </span>
-          <span class="hitloc">
-            <span class="locator">{{ h.locator }}</span>
-            <span v-if="h.path" class="path">{{ h.path }}</span>
-          </span>
-        </span>
-        <span class="hitmeta">
-          <span class="tag" :class="h.accessState === '可访问' ? '' : 'urgent'">{{ h.accessState }}</span>
-          <small class="muted">{{ h.accessState === '可访问' ? '点击定位 →' : '不可定位' }}</small>
-        </span>
-      </button>
-    </div>
+        </button>
+      </template>
+    </VirtualList>
     <EmptyState
       v-else-if="searched"
       title="未找到匹配结果"
       :hint="`未找到与「${searched}」匹配的内容；可尝试更换关键词或放宽类型 / 专题 / 日期筛选。`"
     >
-      <button type="button" class="ghost" style="margin-top: 12px" @click="resetFilters">重置筛选</button>
+      <button type="button" class="ghost" style="margin-top:12px" @click="resetFilters">重置筛选</button>
     </EmptyState>
     <EmptyState
       v-else
@@ -251,25 +269,25 @@ onMounted(async () => {
 .chip {
   padding: 4px 10px;
   font-size: 12px;
-  border-radius: 20px;
-  background: #f2f5f3;
-  border: 1px solid #e0e7e2;
-  color: #35433e;
+  border-radius: var(--radius-chip);
+  background: var(--surface-3);
+  border: 1px solid var(--border-soft);
+  color: var(--text);
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 .chip.active {
-  background: #dceee7;
-  color: #195c50;
-  border-color: #cfe6dd;
+  background: var(--holo-tint-strong);
+  color: var(--holo-bright);
+  border-color: var(--border-strong);
 }
 .chip small {
   font-size: 10px;
-  background: #fff;
+  background: var(--surface);
   border-radius: 8px;
   padding: 0 4px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .resmeta {
   display: flex;
@@ -277,15 +295,33 @@ onMounted(async () => {
   gap: 14px;
   flex-wrap: wrap;
   padding: 10px 16px;
-  border-top: 1px solid #eef2ef;
-  border-bottom: 1px solid #eef2ef;
+  border-top: 1px solid var(--border-faint);
+  border-bottom: 1px solid var(--border-faint);
   font-size: 12px;
-  color: #40524b;
+  color: var(--text);
 }
 .hitlist {
   display: grid;
   gap: 8px;
   padding: 12px 16px 4px;
+}
+/* 大结果集：窗口化（行高 104 + 间距 8 = 112） */
+.hitlist[data-virtual='on'] {
+  display: block;
+  overflow-y: auto;
+  padding-right: 8px;
+  scrollbar-gutter: stable;
+}
+.hitlist[data-virtual='on'] .hit {
+  height: 104px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.hitlist[data-virtual='on'] .hitsnip {
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .hit {
   display: flex;
@@ -293,44 +329,44 @@ onMounted(async () => {
   align-items: flex-start;
   width: 100%;
   text-align: left;
-  border: 1px solid #e6ede9;
+  border: 1px solid var(--border-soft);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   padding: 11px 12px;
-  color: #2c3d37;
+  color: var(--text);
 }
 .hit:hover {
-  background: #f7fbf9;
-  border-color: #cfe3d7;
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 .hit.inaccessible {
-  background: #fbfbfa;
+  background: var(--surface-2);
   border-style: dashed;
 }
 .hit.inaccessible:hover {
-  background: #faf8f7;
+  background: var(--surface-2);
 }
 .hitkind {
   flex: none;
   font-size: 10px;
   font-weight: 700;
-  background: #e7f1ec;
-  color: #236d60;
+  background: var(--holo-tint);
+  color: var(--holo);
   border-radius: 4px;
   padding: 2px 5px;
   margin-top: 2px;
 }
 .hitkind.topic {
-  background: #f0ecf9;
-  color: #64509a;
+  background: var(--synth-tint);
+  color: var(--synth-bright);
 }
 .hitkind.version {
-  background: #e9f0fb;
-  color: #3563a8;
+  background: var(--info-tint);
+  color: var(--info);
 }
 .hitkind.fulltext {
-  background: #fdf0e2;
-  color: #9a641c;
+  background: var(--signal-tint);
+  color: var(--signal-bright);
 }
 .hitbody {
   display: grid;
@@ -341,11 +377,14 @@ onMounted(async () => {
 .hittitle {
   font-size: 14px;
   font-weight: 700;
-  color: #1d342c;
+  color: var(--text-head);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hitsnip {
   font-size: 12.5px;
-  color: #4d6059;
+  color: var(--text-muted);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -354,7 +393,7 @@ onMounted(async () => {
   gap: 10px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: #7b8d85;
+  color: var(--text-muted);
 }
 .hitmeta {
   display: grid;
@@ -364,14 +403,14 @@ onMounted(async () => {
   padding-top: 1px;
 }
 mark {
-  background: #ffefb8;
+  background: rgba(245,165,36,.32);
   color: inherit;
   padding: 0 1px;
   border-radius: 2px;
 }
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
   margin-top: 10px;
 }
 </style>

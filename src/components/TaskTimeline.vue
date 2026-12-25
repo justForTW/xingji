@@ -87,10 +87,10 @@ function missingLabel(t: TimelineTask): string {
     <template v-if="planned.length > 0">
       <div class="tllegend">
         <span v-for="(color, st) in STATUS_DOT" :key="st" class="lg">
-          <i class="dot" :style="{ background: color }"></i>{{ st }}
+          <i class="dot" :style="{ background:color }"></i>{{ st }}
         </span>
         <span class="lg"><i class="tllegend-today"></i>今天</span>
-        <span class="muted" style="margin-left: auto">点击任务条查看任务详情</span>
+        <span class="muted" style="margin-left:auto">点击任务条查看任务详情</span>
       </div>
       <div class="tlgrid">
         <div class="tlaxis">
@@ -100,14 +100,14 @@ function missingLabel(t: TimelineTask): string {
               v-for="tick in ticks"
               :key="tick.date"
               class="tltick"
-              :style="{ left: (tick.offset / range.days) * 100 + '%' }"
+              :style="{ left:(tick.offset / range.days) * 100 + '%' }"
             >
               {{ tick.label }}
             </span>
             <span
               v-if="todayVisible"
               class="tltoday-axis"
-              :style="{ left: (todayOffset / range.days) * 100 + '%' }"
+              :style="{ left:(todayOffset / range.days) * 100 + '%' }"
             ></span>
           </div>
         </div>
@@ -122,12 +122,12 @@ function missingLabel(t: TimelineTask): string {
               v-for="tick in ticks"
               :key="tick.date"
               class="tlline"
-              :style="{ left: (tick.offset / range.days) * 100 + '%' }"
+              :style="{ left:(tick.offset / range.days) * 100 + '%' }"
             ></span>
             <span
               v-if="todayVisible"
               class="tltoday"
-              :style="{ left: (todayOffset / range.days) * 100 + '%' }"
+              :style="{ left:(todayOffset / range.days) * 100 + '%' }"
               title="今天"
             ></span>
             <button
@@ -140,7 +140,7 @@ function missingLabel(t: TimelineTask): string {
             >
               <span
                 class="tlfill"
-                :style="{ width: Math.max(t.progress, 4) + '%', background: STATUS_DOT[t.status] }"
+                :style="{ width:Math.max(t.progress, 4) + '%', background: STATUS_DOT[t.status] }"
               ></span>
               <span class="tllabel">{{ t.code }} · {{ t.status }} {{ t.progress }}%</span>
             </button>
@@ -191,7 +191,7 @@ function missingLabel(t: TimelineTask): string {
 }
 .tlhead b {
   font-size: 16px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .tlhead .range {
   font-size: 12px;
@@ -202,7 +202,7 @@ function missingLabel(t: TimelineTask): string {
   gap: 12px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: #5c6f66;
+  color: var(--text-muted);
   margin-bottom: 8px;
 }
 .lg {
@@ -220,23 +220,23 @@ function missingLabel(t: TimelineTask): string {
   display: inline-block;
   width: 2px;
   height: 12px;
-  background: #c0564a;
+  background: var(--danger);
 }
 .tlgrid {
-  border: 1px solid #e3eae5;
+  border: 1px solid var(--border-soft);
   border-radius: 10px;
   overflow: hidden;
-  background: #fff;
+  background: var(--surface);
 }
 .tlaxis {
   display: flex;
-  background: #f5f8f6;
-  border-bottom: 1px solid #e3eae5;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-soft);
   height: 34px;
 }
 .tlaxis-space {
   flex: 0 0 290px;
-  border-right: 1px solid #e3eae5;
+  border-right: 1px solid var(--border-soft);
 }
 .tlaxis-track {
   position: relative;
@@ -248,7 +248,7 @@ function missingLabel(t: TimelineTask): string {
   top: 0;
   transform: translateX(-50%);
   font-size: 10px;
-  color: #6d8078;
+  color: var(--text-muted);
   padding-top: 10px;
   white-space: nowrap;
 }
@@ -257,12 +257,12 @@ function missingLabel(t: TimelineTask): string {
   top: 0;
   bottom: 0;
   width: 2px;
-  background: #c0564a;
+  background: var(--danger);
   opacity: 0.65;
 }
 .tlrow {
   display: flex;
-  border-bottom: 1px solid #eef2ef;
+  border-bottom: 1px solid var(--border-faint);
   min-height: 44px;
 }
 .tlrow:last-child {
@@ -280,17 +280,17 @@ function missingLabel(t: TimelineTask): string {
   border: none;
   background: transparent;
   padding: 7px 10px;
-  border-right: 1px solid #e3eae5;
-  color: #2c3d37;
+  border-right: 1px solid var(--border-soft);
+  color: var(--text);
   overflow: hidden;
 }
 .tlinfo:hover {
-  background: #f6faf8;
+  background: var(--surface-2);
 }
 .tlcode {
   font-size: 11px;
   font-weight: 700;
-  color: #246c58;
+  color: var(--holo-bright);
   flex: none;
 }
 .tltitle {
@@ -316,14 +316,14 @@ function missingLabel(t: TimelineTask): string {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: #eef2ef;
+  background: var(--surface-3);
 }
 .tltoday {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2px;
-  background: #c0564a;
+  background: var(--danger);
   opacity: 0.55;
   z-index: 1;
 }
@@ -332,15 +332,15 @@ function missingLabel(t: TimelineTask): string {
   top: 11px;
   height: 22px;
   border-radius: 6px;
-  border: 1px solid #dbe7e1;
-  background: #f2f6f4;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-2);
   overflow: hidden;
   padding: 0;
   text-align: left;
   z-index: 2;
 }
 .tlbar:hover {
-  box-shadow: 0 0 0 2px #cfe6db;
+  box-shadow: 0 0 0 2px rgba(45,212,191,.28);
 }
 .tlbar.done {
   opacity: 0.85;
@@ -359,15 +359,15 @@ function missingLabel(t: TimelineTask): string {
   padding: 0 7px;
   font-size: 10.5px;
   line-height: 22px;
-  color: #1f3d33;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .unplanned {
   margin-top: 14px;
-  border: 1px solid #efe3cf;
-  background: #fdf9f2;
+  border: 1px solid rgba(245,165,36,.4);
+  background: var(--signal-tint);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -379,7 +379,7 @@ function missingLabel(t: TimelineTask): string {
 }
 .uphead b {
   font-size: 13px;
-  color: #8a5a16;
+  color: var(--signal-bright);
 }
 .uplist {
   display: grid;
@@ -390,14 +390,14 @@ function missingLabel(t: TimelineTask): string {
   align-items: center;
   gap: 8px;
   padding: 7px 9px;
-  border: 1px solid #f0e2cb;
+  border: 1px solid rgba(245,165,36,.4);
   border-radius: 7px;
-  background: #fff;
+  background: var(--surface);
   text-align: left;
-  color: #35433e;
+  color: var(--text);
 }
 .upitem:hover {
-  background: #fcf5ea;
+  background: var(--signal-tint);
 }
 .upitem .tltitle {
   flex: 1;

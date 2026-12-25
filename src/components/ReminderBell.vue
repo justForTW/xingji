@@ -153,7 +153,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="enabled" ref="rootEl" class="bellwrap">
+  <div v-if="enabled" ref="rootEl" class="bellwrap" @keydown.esc="open = false">
     <button
       type="button"
       class="bell"
@@ -162,7 +162,10 @@ onUnmounted(() => {
       :title="count > 0 ? `提醒：${count} 项` : '暂无提醒'"
       @click="toggle"
     >
-      <span class="bellico" aria-hidden="true">🔔</span>
+      <svg class="bellico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 9.5a6 6 0 1 1 12 0c0 3.6 1.3 5.2 2 5.9H4c.7-.7 2-2.3 2-5.9Z" />
+        <path d="M10 19a2 2 0 0 0 4 0" />
+      </svg>
       <span v-if="count > 0" class="badge">{{ count }}</span>
     </button>
 
@@ -241,18 +244,18 @@ onUnmounted(() => {
   width: 36px;
   height: 36px;
   border-radius: 9px;
-  border: 1px solid #e2e9e4;
-  background: #f7faf8;
-  color: #2c4a3e;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--text);
   padding: 0;
 }
 .bell:hover {
-  background: #edf5f0;
-  border-color: #cfe3d7;
+  background: var(--holo-tint);
+  border-color: var(--border-strong);
 }
 .bellico {
-  font-size: 15px;
-  line-height: 1;
+  display: block;
+  color: var(--holo-bright);
 }
 .badge {
   position: absolute;
@@ -262,13 +265,13 @@ onUnmounted(() => {
   height: 17px;
   padding: 0 4px;
   border-radius: 9px;
-  background: #b4483c;
-  color: #fff;
+  background: var(--danger);
+  color: var(--ink);
   font-size: 10px;
   font-weight: 700;
   display: inline-grid;
   place-items: center;
-  border: 2px solid #fff;
+  border: 2px solid var(--surface);
 }
 .bpanel {
   position: absolute;
@@ -279,10 +282,10 @@ onUnmounted(() => {
   max-height: 520px;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border: 1px solid #dfe8e2;
-  border-radius: 12px;
-  box-shadow: 0 12px 34px rgba(24, 58, 45, 0.16);
+  background: linear-gradient(180deg, #111d31, #0c1526);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 18px 46px rgba(2, 5, 12, 0.62), 0 0 0 1px rgba(45, 212, 191, 0.08);
   z-index: 60;
 }
 .bhead {
@@ -290,15 +293,15 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   padding: 11px 13px;
-  border-bottom: 1px solid #eef2ef;
+  border-bottom: 1px solid var(--border-faint);
 }
 .bhead b {
-  color: #1d342c;
+  color: var(--text-head);
   font-size: 14px;
 }
 .bhead .op {
   padding: 3px 8px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .bbody {
   overflow-y: auto;
@@ -311,7 +314,7 @@ onUnmounted(() => {
   gap: 4px;
   text-align: center;
   padding: 22px 10px;
-  color: #35433e;
+  color: var(--text);
 }
 .bgroup {
   display: grid;
@@ -327,10 +330,10 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid #eef2ef;
+  border: 1px solid var(--border-faint);
   border-radius: 9px;
   padding: 6px 8px;
-  background: #fbfdfc;
+  background: var(--surface-2);
 }
 .bmain {
   flex: 1;
@@ -344,15 +347,15 @@ onUnmounted(() => {
   border: none;
   background: transparent;
   padding: 2px;
-  color: #2c3d37;
+  color: var(--text);
 }
 .bmain:hover .btitle {
-  color: #1b5c4c;
+  color: var(--holo-bright);
 }
 .bcode {
   font-size: 11px;
   font-weight: 700;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .btitle {
   font-size: 12.5px;
@@ -373,7 +376,7 @@ onUnmounted(() => {
 .bacts .op {
   padding: 3px 6px;
   font-size: 11px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .bacts .op:disabled {
   opacity: 0.5;
@@ -383,11 +386,11 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   padding: 9px 13px;
-  border-top: 1px solid #eef2ef;
+  border-top: 1px solid var(--border-faint);
   font-size: 11px;
 }
 .bfoot .op {
   padding: 3px 8px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 </style>

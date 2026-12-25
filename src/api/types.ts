@@ -145,6 +145,11 @@ export interface CreateTaskInput {
   status?: TaskStatus
 }
 
+/** delete_task 返回（与 delete_session / delete_subtask 等一致）。 */
+export interface DeleteResult {
+  deleted: boolean
+}
+
 export interface UpdateTaskInput {
   id: number
   title?: string

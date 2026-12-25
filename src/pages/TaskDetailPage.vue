@@ -439,6 +439,26 @@ async function openSummaryById(id: number) {
   }
 }
 
+/** S5：删除当前任务（二次确认 → delete_task → 返回任务工作台）。 */
+async function onDeleteTask() {
+  const t = detail.value?.task
+  if (!t) return
+  const yes = await confirm({
+    title: '删除任务',
+    message: `确认删除任务 ${t.code}「${t.title}」？其子任务与关联的文档、版本、成果记录将一并删除（本地磁盘文件保留不删），操作不可恢复。`,
+    confirmText: '确认删除',
+    danger: true,
+  })
+  if (!yes) return
+  try {
+    await tasks.deleteTask(t.id)
+    toast('任务已删除', 'success')
+    router.push({ name: 'board' })
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
 /** 从任务带入引用上下文打开 AI 对话。 */
 function askAi() {
   const t = detail.value?.task
@@ -491,11 +511,12 @@ async function onCancelSummary(summary: AiChangeSummary) {
     <div class="heading">
       <div>
         <h1>{{ detail.task.title }}</h1>
-        <p>{{ detail.task.code }}　/　{{ topicName }}</p>
+        <p><span class="num">{{ detail.task.code }}</span>　/　{{ topicName }}</p>
       </div>
       <div class="heading-actions">
         <button type="button" @click="askAi">AI 对话</button>
         <button type="button" @click="router.push('/board')">返回任务</button>
+        <button type="button" class="danger" @click="onDeleteTask">删除任务</button>
       </div>
     </div>
 
@@ -524,7 +545,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
             <div class="field">
               <label>办理状态</label>
               <div class="inline">
-                <i class="dot" :style="{ background: STATUS_DOT[detail.task.status] }"></i>
+                <i class="dot" :style="{ background:STATUS_DOT[detail.task.status] }"></i>
                 <select v-model="localStatus" @change="onStatusChange(localStatus)">
                   <option v-for="s in statusOptions" :key="s">{{ s }}</option>
                 </select>
@@ -548,7 +569,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
             </div>
           </div>
 
-          <div class="panel info" style="margin-top: 16px">
+          <div class="panel info" style="margin-top:16px">
             <h3>本地工作文件夹</h3>
             <div v-if="detail.workspace" class="path">{{ detail.workspace.rootPath }}</div>
             <div v-else class="notice">未绑定本地目录（可稍后在 S2 文件中心关联）</div>
@@ -558,7 +579,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
             </div>
           </div>
 
-          <div class="panel info" style="margin-top: 16px">
+          <div class="panel info" style="margin-top:16px">
             <h3>子任务</h3>
             <div v-if="detail.subtasks.length" class="subs">
               <div v-for="s in detail.subtasks" :key="s.id" class="sub">
@@ -569,7 +590,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
                 <button class="ghost danger-text" @click="removeSubtask(s.id)">删除</button>
               </div>
             </div>
-            <div v-else class="muted" style="margin-bottom: 8px">暂无子任务</div>
+            <div v-else class="muted" style="margin-bottom:8px">暂无子任务</div>
             <div class="addsub">
               <input v-model="newSubtask" placeholder="新增子任务…" @keyup.enter="addSubtask" />
               <button @click="addSubtask">添加</button>
@@ -597,9 +618,9 @@ async function onCancelSummary(summary: AiChangeSummary) {
             <div class="field"><label>完成时间</label><div>{{ detail.task.completedAt || '—' }}</div></div>
           </div>
 
-          <div class="panel info" style="margin-top: 16px">
+          <div class="panel info" style="margin-top:16px">
             <h3>成果与归档</h3>
-            <div v-if="archive.results.length === 0" class="muted" style="margin-bottom: 10px">尚未登记成果</div>
+            <div v-if="archive.results.length === 0" class="muted" style="margin-bottom:10px">尚未登记成果</div>
             <div v-for="r in archive.results" :key="r.id" class="resrow">
               <div class="restop">
                 <b>{{ r.name }}</b>
@@ -617,7 +638,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
               v-if="archive.validation"
               class="notice"
               :class="{ warn: !archive.validation.pass }"
-              style="margin-top: 12px"
+              style="margin-top:12px"
             >
               <template v-if="archive.validation.pass">归档校验通过，可执行归档。</template>
               <template v-else>
@@ -630,7 +651,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
             <div
               v-if="detail.archive"
               class="notice"
-              style="margin-top: 12px"
+              style="margin-top:12px"
             >
               已归档于 {{ detail.archive.archivedAt }}（{{ detail.archive.status }}）
             </div>
@@ -703,7 +724,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
   <EmptyState v-else-if="detailLoading" title="加载中…" />
 
   <AppModal :open="reason.open" title="填写原因" @close="reason.open = false">
-    <label class="formgrid" style="grid-template-columns: 1fr">
+    <label class="formgrid" style="grid-template-columns:1fr">
       <span>
         原因
         <input v-model="reason.text" placeholder="说明本次{{ reason.status }}的原因" />
@@ -715,10 +736,10 @@ async function onCancelSummary(summary: AiChangeSummary) {
   </AppModal>
 
   <AppModal :open="correctForm.open" title="更正办理记录" @close="correctForm.open = false">
-    <div v-if="correctForm.activity" class="notice" style="margin-bottom: 12px">
+    <div v-if="correctForm.activity" class="notice" style="margin-bottom:12px">
       原文：{{ correctForm.activity.content }}
     </div>
-    <label class="formgrid" style="grid-template-columns: 1fr">
+    <label class="formgrid" style="grid-template-columns:1fr">
       <span>
         更正内容
         <textarea v-model="correctForm.text" rows="3"></textarea>
@@ -781,7 +802,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
         </ul>
       </div>
     </template>
-    <div class="field" style="margin-top: 12px">
+    <div class="field" style="margin-top:12px">
       <label>无成果说明</label>
       <input v-model="archiveForm.noResultReason" placeholder="若无登记成果，请说明原因（有成果可留空）" />
     </div>
@@ -813,10 +834,10 @@ async function onCancelSummary(summary: AiChangeSummary) {
 .info h3 {
   font-size: 16px;
   margin: 0 0 15px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .req {
-  color: #3b4a44;
+  color: var(--text);
   margin: 0 0 6px;
   white-space: pre-wrap;
 }
@@ -846,7 +867,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
   align-items: center;
   justify-content: space-between;
   padding: 5px 0;
-  border-bottom: 1px solid #eef2ef;
+  border-bottom: 1px solid var(--border-faint);
 }
 .subtitle {
   display: flex;
@@ -856,10 +877,10 @@ async function onCancelSummary(summary: AiChangeSummary) {
 }
 .subtitle .done {
   text-decoration: line-through;
-  color: #8aa093;
+  color: var(--text-muted);
 }
 .danger-text {
-  color: #a83d35;
+  color: var(--danger-bright);
   padding: 4px 8px;
 }
 .addsub {
@@ -877,14 +898,14 @@ async function onCancelSummary(summary: AiChangeSummary) {
 }
 .stat2 {
   padding: 12px;
-  background: #f6faf8;
-  border: 1px solid #e0e7e2;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
 }
 .stat2 b {
   display: block;
   font-size: 25px;
-  color: #235e4a;
+  color: var(--holo);
 }
 .filetab .subgrid {
   display: grid;
@@ -909,7 +930,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
   }
 }
 .timeline {
-  border-left: 2px solid #cee2d8;
+  border-left: 2px solid var(--border-strong);
   margin: 15px 0 18px 8px;
   padding-left: 17px;
 }
@@ -926,11 +947,11 @@ async function onCancelSummary(summary: AiChangeSummary) {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #3a8b73;
+  background: var(--holo);
 }
 .event b {
   display: block;
-  color: #2c4a3e;
+  color: var(--text);
 }
 @media (max-width: 1000px) {
   .detailgrid {
@@ -968,10 +989,10 @@ async function onCancelSummary(summary: AiChangeSummary) {
 }
 .resrow {
   padding: 10px 12px;
-  border: 1px solid #e0e7e2;
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
   margin-bottom: 8px;
-  background: #fbfdfc;
+  background: var(--surface-2);
 }
 .restop {
   display: flex;
@@ -981,7 +1002,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
   margin-bottom: 2px;
 }
 .restop b {
-  color: #1c4c3d;
+  color: var(--holo);
 }
 .resnote {
   display: block;
@@ -992,8 +1013,8 @@ async function onCancelSummary(summary: AiChangeSummary) {
   padding-left: 20px;
 }
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 @media (max-width: 650px) {
   .addact {

@@ -96,6 +96,16 @@ export const useTasksStore = defineStore('tasks', () => {
     return updated
   }
 
+  /** S5：删除任务（含子任务与关联记录；本地磁盘文件保留不删）。 */
+  async function deleteTask(id: number) {
+    const res = await client.delete_task(id)
+    tasks.value = tasks.value.filter((t) => t.id !== id)
+    if (detail.value && (detail.value.task.id === id || detail.value.subtasks.some((s) => s.id === id))) {
+      detail.value = null
+    }
+    return res
+  }
+
   async function deleteSubtask(id: number) {
     await client.delete_subtask(id)
     if (detail.value) {
@@ -116,6 +126,7 @@ export const useTasksStore = defineStore('tasks', () => {
     createTask,
     transition,
     updateTask,
+    deleteTask,
     addSubtask,
     setSubtaskDone,
     deleteSubtask,

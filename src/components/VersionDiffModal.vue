@@ -73,7 +73,7 @@ function prefix(t: DiffBlock['type']): string {
 
 <template>
   <AppModal :open="open" :title="`版本对比 · ${fromLabel} → ${toLabel}`" wide hide-cancel @close="emit('close')">
-    <div v-if="busy" class="muted" style="padding: 20px 0">正在解析差异…</div>
+    <div v-if="busy" class="muted" style="padding:20px 0">正在解析差异…</div>
     <div v-else-if="error" class="notice warn">{{ error }}</div>
     <template v-else-if="diff">
       <div class="dhead">
@@ -88,7 +88,7 @@ function prefix(t: DiffBlock['type']): string {
           <span class="count muted">未变 {{ stats.unchanged }}</span>
         </template>
       </div>
-      <div v-if="diff.note" class="notice" style="margin-bottom: 12px">{{ diff.note }}</div>
+      <div v-if="diff.note" class="notice" style="margin-bottom:12px">{{ diff.note }}</div>
 
       <!-- 文本：段落增删改高亮 -->
       <template v-if="!isBinary">
@@ -97,7 +97,7 @@ function prefix(t: DiffBlock['type']): string {
           <span class="lg"><i class="swatch deleted"></i>删除</span>
           <span class="lg"><i class="swatch modified"></i>修改（旧 → 新）</span>
           <span class="lg"><i class="swatch"></i>未变更</span>
-          <span class="muted" style="margin-left: auto">按段落对比；新增/删除/修改均带段落定位</span>
+          <span class="muted" style="margin-left:auto">按段落对比；新增/删除/修改均带段落定位</span>
         </div>
         <div v-if="blocks.length === 0" class="muted empty">两版本内容一致，或均无正文段落。</div>
         <div v-else class="blocks">
@@ -119,7 +119,7 @@ function prefix(t: DiffBlock['type']): string {
 
       <!-- 二进制：元数据差异 + 分别用本地工具打开 -->
       <template v-else>
-        <div class="notice warn" style="margin-bottom: 12px">
+        <div class="notice warn" style="margin-bottom:12px">
           二进制文件（如 PPTX / XLSX / PDF 等）不做段落级文本对比；请核对元数据差异，并使用本地默认应用分别打开两版本查看具体内容。
         </div>
         <div class="tablewrap">
@@ -168,7 +168,7 @@ function prefix(t: DiffBlock['type']): string {
 }
 .ver {
   font-weight: 700;
-  color: #1d342c;
+  color: var(--text-head);
   font-size: 14px;
 }
 .count {
@@ -177,16 +177,16 @@ function prefix(t: DiffBlock['type']): string {
   padding: 2px 7px;
 }
 .count.add {
-  background: #e4f4ea;
-  color: #226b47;
+  background: var(--holo-tint-strong);
+  color: var(--holo);
 }
 .count.del {
-  background: #fbe8e5;
-  color: #a53a30;
+  background: var(--danger-tint);
+  color: var(--danger-bright);
 }
 .count.mod {
-  background: #fdf2df;
-  color: #8a5a16;
+  background: var(--signal-tint);
+  color: var(--signal-bright);
 }
 .legend {
   display: flex;
@@ -194,7 +194,7 @@ function prefix(t: DiffBlock['type']): string {
   gap: 12px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: #5c6f66;
+  color: var(--text-muted);
   margin-bottom: 8px;
 }
 .lg {
@@ -207,43 +207,43 @@ function prefix(t: DiffBlock['type']): string {
   width: 12px;
   height: 12px;
   border-radius: 3px;
-  background: #f4f7f5;
-  border: 1px solid #e3eae5;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
 }
 .swatch.added {
-  background: #e4f4ea;
-  border-color: #b8dfc8;
+  background: var(--holo-tint-strong);
+  border-color: rgba(74,222,128,.4);
 }
 .swatch.deleted {
-  background: #fbe8e5;
-  border-color: #ecc3bd;
+  background: var(--danger-tint);
+  border-color: rgba(244,80,106,.4);
 }
 .swatch.modified {
-  background: #fdf2df;
-  border-color: #eed7b2;
+  background: var(--signal-tint);
+  border-color: rgba(245,165,36,.4);
 }
 .blocks {
   display: grid;
   gap: 7px;
 }
 .dblock {
-  border: 1px solid #e8eeea;
-  border-left: 3px solid #cfd9d4;
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--border-soft);
   border-radius: 8px;
   padding: 7px 10px;
-  background: #fbfdfc;
+  background: var(--surface-2);
 }
 .dblock.added {
-  border-left-color: #4f9c74;
-  background: #f2faf5;
+  border-left-color: #4ade80;
+  background: var(--holo-tint);
 }
 .dblock.deleted {
-  border-left-color: #c16359;
-  background: #fdf4f2;
+  border-left-color: var(--danger);
+  background: var(--danger-tint);
 }
 .dblock.modified {
-  border-left-color: #d6a64b;
-  background: #fffaf1;
+  border-left-color: var(--signal);
+  background: var(--signal-tint);
 }
 .bhead {
   display: flex;
@@ -256,20 +256,20 @@ function prefix(t: DiffBlock['type']): string {
   font-weight: 700;
   border-radius: 4px;
   padding: 1px 5px;
-  background: #edf2ef;
-  color: #4d6059;
+  background: var(--surface-3);
+  color: var(--text-muted);
 }
 .dblock.added .btype {
-  background: #d9efe1;
-  color: #1f6a45;
+  background: var(--holo-tint-strong);
+  color: #4ade80;
 }
 .dblock.deleted .btype {
-  background: #f8dbd6;
-  color: #a53a30;
+  background: var(--danger-tint-strong);
+  color: var(--danger-bright);
 }
 .dblock.modified .btype {
-  background: #fbe9cb;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 .line {
   display: flex;
@@ -277,7 +277,7 @@ function prefix(t: DiffBlock['type']): string {
   margin: 2px 0;
   font-size: 13px;
   line-height: 1.55;
-  color: #2c3d37;
+  color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -285,31 +285,31 @@ function prefix(t: DiffBlock['type']): string {
   flex: none;
   width: 14px;
   font-weight: 700;
-  color: #7a8b83;
+  color: var(--text-muted);
 }
 .line.old {
-  color: #8f3a32;
-  background: #fbe9e6;
+  color: var(--danger-bright);
+  background: var(--danger-tint);
   border-radius: 4px;
   padding: 1px 4px;
 }
 .line.old .mark {
-  color: #b4483c;
+  color: var(--danger);
 }
 .line.new {
-  color: #1f6a45;
-  background: #e4f4ea;
+  color: #4ade80;
+  background: var(--holo-tint-strong);
   border-radius: 4px;
   padding: 1px 4px;
 }
 .line.new .mark {
-  color: #2f8a5d;
+  color: #4ade80;
 }
 .dblock.added .line .mark {
-  color: #2f8a5d;
+  color: #4ade80;
 }
 .dblock.deleted .line .mark {
-  color: #b4483c;
+  color: var(--danger);
 }
 .empty {
   padding: 20px 0;
@@ -320,7 +320,7 @@ function prefix(t: DiffBlock['type']): string {
   vertical-align: top;
 }
 .metatable tr.changed td {
-  background: #fffaf1;
+  background: var(--signal-tint);
 }
 .mval {
   font-size: 12px;

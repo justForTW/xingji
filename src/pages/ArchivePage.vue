@@ -129,7 +129,7 @@ function trace(r: Result) {
     <button @click="router.push({ name: 'files' })">前往文件中心</button>
   </div>
 
-  <div class="panel" style="margin-bottom: 14px">
+  <div class="panel" style="margin-bottom:14px">
     <div class="toolbar">
       <label class="muted">专题</label>
       <select v-model="topicFilter" aria-label="按专题筛选">
@@ -226,10 +226,10 @@ function trace(r: Result) {
 }
 .op {
   padding: 4px 8px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .linkbtn {
-  color: #246c58;
+  color: var(--holo-bright);
   padding: 4px 8px;
   text-align: left;
 }

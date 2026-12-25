@@ -279,7 +279,7 @@ async function runExportLogs() {
           <button class="primary" :disabled="saving" @click="saveRoot">保存路径</button>
         </div>
       </div>
-      <div class="notice" style="margin-top: 12px">
+      <div class="notice" style="margin-top:12px">
         数据与快照目录：{{ configStore.config.dataDir }}
       </div>
     </div>
@@ -305,7 +305,7 @@ async function runExportLogs() {
         <label>忽略规则</label>
         <input v-model="ignoreRules" placeholder="逗号分隔，例如 ~$*, .git, .DS_Store" />
       </div>
-      <div class="bottom" style="justify-content: flex-start; margin-top: 12px">
+      <div class="bottom" style="justify-content:flex-start; margin-top:12px">
         <button class="primary" :disabled="savingVersion" @click="saveVersionConfig">保存版本策略</button>
       </div>
       <div class="notice">达到容量上限或保留期后，普通快照自动清理；关键版本与归档引用不可清理。</div>
@@ -338,12 +338,12 @@ async function runExportLogs() {
         <label>通知权限</label>
         <div class="muted">{{ notifyPermission }}</div>
       </div>
-      <div class="bottom" style="justify-content: flex-start; margin-top: 12px">
+      <div class="bottom" style="justify-content:flex-start; margin-top:12px">
         <button class="primary" :disabled="savingReminder" @click="saveReminderConfig">
           {{ savingReminder ? '保存中…' : '保存提醒设置' }}
         </button>
       </div>
-      <div v-if="reminderMsg" class="notice warn" style="margin-top: 10px">{{ reminderMsg }}</div>
+      <div v-if="reminderMsg" class="notice warn" style="margin-top:10px">{{ reminderMsg }}</div>
       <div class="notice">
         提醒配置持久化到后端 AppConfig（reminderEnabled / dueSoonDays / systemNotifications）；系统通知在桌面端由 Tauri notification 插件发送，需用户开启并授权。
       </div>
@@ -387,7 +387,7 @@ async function runExportLogs() {
           <ul v-if="system.diagnostics.recentErrors.length" class="diaglist">
             <li v-for="(e, i) in system.diagnostics.recentErrors" :key="i">
               <small class="muted">{{ e.at }}</small>
-              <span class="tag high" style="margin: 0 6px">{{ e.code }}</span>{{ e.message }}
+              <span class="tag high" style="margin:0 6px">{{ e.code }}</span>{{ e.message }}
             </li>
           </ul>
           <div v-else class="muted">无</div>
@@ -415,16 +415,16 @@ async function runExportLogs() {
           同时备份工作原文件（originals/）
         </label>
       </div>
-      <div class="bottom" style="justify-content: flex-start; margin-top: 6px">
+      <div class="bottom" style="justify-content:flex-start; margin-top:6px">
         <button class="primary" :disabled="system.running" @click="runExportBackup">
           {{ system.running && job?.kind === 'backup' ? '备份中…' : '导出备份' }}
         </button>
       </div>
       <div v-if="job" class="notice jobbar">
         <span>{{ job.kind === 'backup' ? '备份' : job.kind === 'restore' ? '恢复' : job.kind }} · {{ job.message }}</span>
-        <div class="progress"><div :style="{ width: jobPercent + '%' }"></div></div>
+        <div class="progress"><div :style="{ width:jobPercent + '%' }"></div></div>
       </div>
-      <div v-if="backupMsg" class="notice" style="margin-top: 10px">{{ backupMsg }}</div>
+      <div v-if="backupMsg" class="notice" style="margin-top:10px">{{ backupMsg }}</div>
 
       <div class="sep"></div>
 
@@ -435,7 +435,7 @@ async function runExportLogs() {
           <button :disabled="system.running" @click="runVerifyBackup">校验备份</button>
         </div>
       </div>
-      <div v-if="verifyResult" class="notice" :class="{ warn: !verifyResult.ok }" style="margin-bottom: 10px">
+      <div v-if="verifyResult" class="notice" :class="{ warn: !verifyResult.ok }" style="margin-bottom:10px">
         <template v-if="verifyResult.ok">备份校验通过（版本与快照哈希一致）。</template>
         <template v-else>
           备份校验未通过：
@@ -454,8 +454,8 @@ async function runExportLogs() {
           </button>
         </div>
       </div>
-      <div v-if="restoreMsg" class="notice" style="margin-top: 10px">{{ restoreMsg }}</div>
-      <div class="notice" style="margin-top: 10px">
+      <div v-if="restoreMsg" class="notice" style="margin-top:10px">{{ restoreMsg }}</div>
+      <div class="notice" style="margin-top:10px">
         仅备份数据库无法恢复文档：备份必须包含快照仓库；恢复后自动校验快照哈希，失败不留指向缺失内容的成功记录。
       </div>
     </div>
@@ -488,7 +488,7 @@ async function runExportLogs() {
 .info h3 {
   font-size: 16px;
   margin: 0 0 6px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .pathrow {
   display: flex;
@@ -503,7 +503,7 @@ async function runExportLogs() {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #35433e;
+  color: var(--text);
   cursor: pointer;
 }
 .phead {
@@ -522,13 +522,13 @@ async function runExportLogs() {
   justify-content: space-between;
   gap: 12px;
   padding: 5px 0;
-  border-bottom: 1px dashed #eef2ef;
+  border-bottom: 1px dashed var(--border-faint);
 }
 .ok {
-  color: #2f7a5f;
+  color: var(--holo);
 }
 .bad {
-  color: #a83d35;
+  color: var(--danger-bright);
 }
 .diagblock {
   margin-top: 8px;
@@ -540,7 +540,7 @@ async function runExportLogs() {
   gap: 6px;
 }
 .sep {
-  border-top: 1px solid #e6ebe7;
+  border-top: 1px solid var(--border-soft);
   margin: 16px 0;
 }
 .jobbar {
@@ -550,8 +550,8 @@ async function runExportLogs() {
   margin-top: 12px;
 }
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 .misslist {
   margin: 6px 0 0;

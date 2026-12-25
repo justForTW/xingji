@@ -309,7 +309,7 @@ async function ungroupFile(f: PhysicalFile) {
     </div>
   </div>
 
-  <div class="toolbar panel" style="margin-bottom: 12px">
+  <div class="toolbar panel" style="margin-bottom:12px">
     <label class="muted">任务</label>
     <select v-model.number="taskId">
       <option v-for="t in tasksStore.tasks" :key="t.id" :value="t.id">{{ t.code }} · {{ t.title }}</option>
@@ -324,7 +324,7 @@ async function ungroupFile(f: PhysicalFile) {
 
   <div v-if="filesStore.scan" class="notice scanbar">
     <span>{{ filesStore.scan.message }}</span>
-    <div class="progress"><div :style="{ width: (filesStore.scan.total > 0 ? (filesStore.scan.done / filesStore.scan.total) * 100 : 0) + '%' }"></div></div>
+    <div class="progress"><div :style="{ width:(filesStore.scan.total > 0 ? (filesStore.scan.done / filesStore.scan.total) * 100 : 0) + '%' }"></div></div>
   </div>
 
   <div class="panel subgrid">
@@ -333,7 +333,7 @@ async function ungroupFile(f: PhysicalFile) {
       <div class="toolbar">
         <span class="pathblock">
           <b>{{ folder === '全部' ? '全部文件' : folder }}</b>
-          <span v-if="basePath" class="path" style="margin-left: 8px">{{ basePath }}/</span>
+          <span v-if="basePath" class="path" style="margin-left:8px">{{ basePath }}/</span>
         </span>
         <span class="muted" v-if="selectedIds.length">已选 {{ selectedIds.length }} 个文件</span>
         <div class="spacer"></div>
@@ -389,7 +389,7 @@ async function ungroupFile(f: PhysicalFile) {
         </button>
       </div>
 
-      <div class="notice" style="margin-top: 12px">
+      <div class="notice" style="margin-top:12px">
         <template v-if="previewData.kind === 'pdf' || previewData.kind === 'image'">
           内嵌预览由 preview_file 返回的 URL 提供（桌面端为本地 asset URL，浏览器演示为 data URL）。
         </template>
@@ -442,7 +442,7 @@ async function ungroupFile(f: PhysicalFile) {
   </AppModal>
 
   <AppModal :open="showGroup" title="归组到文档" @close="showGroup = false">
-    <p class="muted" style="margin-top: 0">将已勾选的 {{ selectedIds.length }} 个文件归入逻辑文档，形成版本链。</p>
+    <p class="muted" style="margin-top:0">将已勾选的 {{ selectedIds.length }} 个文件归入逻辑文档，形成版本链。</p>
     <div class="formgrid">
       <label class="wide">
         归组方式
@@ -482,9 +482,9 @@ async function ungroupFile(f: PhysicalFile) {
   font-size: 12px;
 }
 .previewbox {
-  border: 1px solid #e3eae5;
+  border: 1px solid var(--border-soft);
   border-radius: 10px;
-  background: #fbfdfc;
+  background: var(--surface-2);
   overflow: hidden;
 }
 .previewframe {
@@ -492,19 +492,19 @@ async function ungroupFile(f: PhysicalFile) {
   width: 100%;
   height: 520px;
   border: none;
-  background: #fff;
+  background: var(--surface);
 }
 .imgbox {
   display: grid;
   place-items: center;
   padding: 12px;
-  background: #f7faf8;
+  background: var(--surface-2);
 }
 .previewimg {
   max-width: 100%;
   max-height: 500px;
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 .previewtext {
   margin: 0;
@@ -516,16 +516,16 @@ async function ungroupFile(f: PhysicalFile) {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12.5px;
   line-height: 1.65;
-  color: #2c3d37;
+  color: var(--text);
 }
 .officebox {
-  border: 1px solid #e3eae5;
+  border: 1px solid var(--border-soft);
   border-radius: 10px;
   padding: 18px;
   display: grid;
   gap: 12px;
   justify-items: start;
-  background: #fbfdfc;
+  background: var(--surface-2);
 }
 .heading-actions {
   display: flex;
@@ -569,7 +569,7 @@ async function ungroupFile(f: PhysicalFile) {
   gap: 10px;
 }
 .sugg {
-  border: 1px solid #e0e7e2;
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
   padding: 12px;
 }

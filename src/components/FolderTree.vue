@@ -23,7 +23,7 @@ const emit = defineEmits<{ (e: 'select', key: string): void }>()
 
 <style scoped>
 .tree {
-  border-right: 1px solid #e6ebe8;
+  border-right: 1px solid var(--border-soft);
   padding: 15px 8px;
 }
 .tree button {
@@ -32,10 +32,10 @@ const emit = defineEmits<{ (e: 'select', key: string): void }>()
   text-align: left;
   border: 0;
   margin: 3px 0;
-  color: #35433e;
+  color: var(--text);
 }
 .tree button.active {
-  background: #dceee7;
-  color: #195c50;
+  background: var(--holo-tint-strong);
+  color: var(--holo-bright);
 }
 </style>

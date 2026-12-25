@@ -422,7 +422,7 @@ function roleLabel(m: ChatMessage): string {
   <div class="panel chatgrid">
     <!-- 会话列表 -->
     <aside class="sessions">
-      <button class="primary" style="width: 100%; margin-bottom: 14px" type="button" @click="newSession">＋ 新建会话</button>
+      <button class="primary" style="width:100%; margin-bottom:14px" type="button" @click="newSession">＋ 新建会话</button>
       <small>最近会话</small>
       <div v-if="chat.sessions.length === 0" class="muted sessempty">暂无会话</div>
       <div
@@ -437,7 +437,7 @@ function roleLabel(m: ChatMessage): string {
           <button type="button" class="ghost op danger-text" title="删除" aria-label="删除会话" @click.stop="removeSession(s)">✕</button>
         </span>
       </div>
-      <div class="notice" style="margin-top: 20px">
+      <div class="notice" style="margin-top:20px">
         只读访问 {{ chat.grants.length }} 个授权目录<br />禁止访问未授权路径
       </div>
     </aside>
@@ -592,10 +592,10 @@ function roleLabel(m: ChatMessage): string {
           <button type="button" class="ghost" @click="addCustomPath">加入范围</button>
         </div>
 
-        <div v-if="!modelReady" class="notice warn" style="margin-top: 10px">
+        <div v-if="!modelReady" class="notice warn" style="margin-top:10px">
           对话场景尚未配置可用模型，请先到「模型管理」启用模型并配置「AI 对话」场景路由。
         </div>
-        <div v-if="scopeKind !== 'all' && currentScope() === null" class="muted" style="margin-top: 6px">
+        <div v-if="scopeKind !== 'all' && currentScope() === null" class="muted" style="margin-top:6px">
           未选择具体{{ scopeKind === 'topics' ? '专题' : scopeKind === 'tasks' ? '任务' : '目录' }}时按「全部授权目录」处理。
         </div>
         <small class="muted compnote">
@@ -618,7 +618,7 @@ function roleLabel(m: ChatMessage): string {
       </div>
       <div v-if="chat.grants.length === 0" class="muted">暂无授权目录，AI 将无法访问任何本地文件。</div>
     </div>
-    <label class="fld" style="margin-top: 12px">
+    <label class="fld" style="margin-top:12px">
       新增授权目录（只读）
       <input v-model="newGrantPath" placeholder="例如：~/Work/其他专题" @keyup.enter="addGrant" />
     </label>
@@ -634,7 +634,7 @@ function roleLabel(m: ChatMessage): string {
       会话标题
       <input v-model="renameTitle" placeholder="输入会话标题" @keyup.enter="submitRename" />
     </label>
-    <div v-if="renameError" class="notice warn" style="margin-top: 10px">{{ renameError }}</div>
+    <div v-if="renameError" class="notice warn" style="margin-top:10px">{{ renameError }}</div>
     <template #actions>
       <button type="button" class="primary" @click="submitRename">保存</button>
     </template>
@@ -648,7 +648,7 @@ function roleLabel(m: ChatMessage): string {
   min-height: 640px;
 }
 .sessions {
-  border-right: 1px solid #e6ebe8;
+  border-right: 1px solid var(--border-soft);
   padding: 15px;
 }
 .sessionrow {
@@ -659,10 +659,10 @@ function roleLabel(m: ChatMessage): string {
   border-radius: 7px;
 }
 .sessionrow:hover {
-  background: #f6f9f7;
+  background: var(--surface-2);
 }
 .sessionrow.active {
-  background: #e6f4ee;
+  background: var(--holo-tint-strong);
 }
 .session {
   flex: 1;
@@ -671,7 +671,7 @@ function roleLabel(m: ChatMessage): string {
   border: none;
   background: transparent;
   padding: 8px 8px;
-  color: #2c4a3e;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -681,7 +681,7 @@ function roleLabel(m: ChatMessage): string {
 }
 .sessionrow.active .session {
   font-weight: 700;
-  color: #1b5c4c;
+  color: var(--holo-bright);
 }
 .sessacts {
   display: inline-flex;
@@ -690,11 +690,11 @@ function roleLabel(m: ChatMessage): string {
 }
 .sessacts .op {
   padding: 4px 5px;
-  color: #4d6a5e;
+  color: var(--text-muted);
   font-size: 12px;
 }
 .danger-text {
-  color: #a83d35;
+  color: var(--danger-bright);
 }
 .sessempty {
   padding: 8px 4px;
@@ -705,7 +705,7 @@ function roleLabel(m: ChatMessage): string {
   min-width: 0;
 }
 .chattop {
-  border-bottom: 1px solid #e7ece8;
+  border-bottom: 1px solid var(--border-soft);
 }
 .sessname {
   overflow: hidden;
@@ -715,8 +715,8 @@ function roleLabel(m: ChatMessage): string {
 }
 .livepill {
   font-size: 12px;
-  color: #1f6a58;
-  background: #e1f1e8;
+  color: var(--holo);
+  background: var(--holo-tint-strong);
   border-radius: 20px;
   padding: 4px 10px;
 }
@@ -731,21 +731,21 @@ function roleLabel(m: ChatMessage): string {
   margin: 0 0 18px;
   max-width: 90%;
   padding: 14px 16px;
-  border: 1px solid #e2eae4;
-  border-radius: 12px;
-  background: #fff;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
 }
 .message.user {
   margin-left: auto;
-  background: #e6f4ee;
+  background: var(--holo-tint-strong);
   border: 0;
 }
 .message.failed {
-  border-color: #ecc9c4;
+  border-color: rgba(244,80,106,.4);
 }
 .message h4 {
   margin: 0 0 8px;
-  color: #245c4b;
+  color: var(--holo-bright);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -753,7 +753,7 @@ function roleLabel(m: ChatMessage): string {
 .message .content {
   margin: 7px 0;
   white-space: pre-wrap;
-  color: #2c3c36;
+  color: var(--text);
 }
 .generating {
   margin: 7px 0;
@@ -767,20 +767,20 @@ function roleLabel(m: ChatMessage): string {
 }
 .tools-label {
   font-size: 11px;
-  color: #71827b;
+  color: var(--text-muted);
 }
 .toolchip {
   font-size: 11px;
-  background: #f2f5f3;
-  border: 1px solid #e4ebe6;
+  background: var(--surface-3);
+  border: 1px solid var(--border-soft);
   border-radius: 5px;
   padding: 3px 8px;
-  color: #3f5b50;
+  color: var(--text);
 }
 .toolchip.denied {
-  background: #fbe7e4;
-  border-color: #f0cfc9;
-  color: #a83d35;
+  background: var(--danger-tint);
+  border-color: rgba(244,80,106,.4);
+  color: var(--danger-bright);
 }
 .cites {
   display: grid;
@@ -791,8 +791,8 @@ function roleLabel(m: ChatMessage): string {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #206751;
-  background: #edf5f0;
+  color: var(--holo);
+  background: var(--holo-tint);
   padding: 8px 10px;
   border-radius: 7px;
   border: 0;
@@ -802,19 +802,19 @@ function roleLabel(m: ChatMessage): string {
   overflow-wrap: anywhere;
 }
 .ref:hover {
-  background: #e0efe7;
+  background: var(--holo-tint-strong);
 }
 .reftype {
   flex: none;
   font-size: 10px;
-  background: #236d60;
-  color: #fff;
+  background: var(--holo);
+  color: var(--ink);
   border-radius: 3px;
   padding: 0 4px;
 }
 .liverow {
   font-size: 12px;
-  color: #1f6a58;
+  color: var(--holo);
   padding: 2px 4px 10px;
 }
 .liveerror {
@@ -830,18 +830,18 @@ function roleLabel(m: ChatMessage): string {
 .chip {
   padding: 4px 10px;
   font-size: 12px;
-  border-radius: 20px;
-  background: #f2f5f3;
-  border: 1px solid #e0e7e2;
-  color: #35433e;
+  border-radius: var(--radius-chip);
+  background: var(--surface-3);
+  border: 1px solid var(--border-soft);
+  color: var(--text);
 }
 .chip.active {
-  background: #dceee7;
-  color: #195c50;
-  border-color: #cfe6dd;
+  background: var(--holo-tint-strong);
+  color: var(--holo-bright);
+  border-color: var(--border-strong);
 }
 .composer {
-  border-top: 1px solid #e2eae4;
+  border-top: 1px solid var(--border-soft);
   padding: 15px 20px;
 }
 .composer textarea {
@@ -873,14 +873,14 @@ function roleLabel(m: ChatMessage): string {
 }
 .ctxchip {
   font-size: 12px;
-  background: #eaf4ee;
-  color: #2c6152;
-  border-radius: 20px;
+  background: var(--holo-tint);
+  color: var(--holo);
+  border-radius: var(--radius-chip);
   padding: 4px 10px;
 }
 .ctxrow .op {
   padding: 3px 8px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .compnote {
   display: block;
@@ -898,7 +898,7 @@ function roleLabel(m: ChatMessage): string {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid #e0e7e2;
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
 }
 .grantinfo {
@@ -917,11 +917,11 @@ function roleLabel(m: ChatMessage): string {
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: #35433e;
+  color: var(--text);
 }
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 @media (max-width: 850px) {
   .chatgrid {
@@ -929,7 +929,7 @@ function roleLabel(m: ChatMessage): string {
   }
   .sessions {
     border-right: none;
-    border-bottom: 1px solid #e6ebe8;
+    border-bottom: 1px solid var(--border-soft);
   }
 }
 </style>

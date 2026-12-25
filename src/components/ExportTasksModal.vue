@@ -113,7 +113,7 @@ async function submit() {
       导出字段：任务编号 / 名称 / 专题 / 状态 / 优先级 / 开始日期 / 截止日期 / 进度 / 实际完成时间。CSV 带 UTF-8 BOM（Excel 可直接打开）；
       XLSX 由后端生成表格文件。日期筛选按任务截止日期；未选择状态时默认排除「已取消」任务。
     </div>
-    <div class="formgrid" style="margin-top: 12px">
+    <div class="formgrid" style="margin-top:12px">
       <label>
         专题
         <select v-model="form.topicId" aria-label="导出专题">
@@ -151,10 +151,10 @@ async function submit() {
         </div>
       </label>
     </div>
-    <div v-if="error" class="notice warn" style="margin-top: 10px">{{ error }}</div>
-    <div v-if="resultPath" class="notice ok" style="margin-top: 10px">
+    <div v-if="error" class="notice warn" style="margin-top:10px">{{ error }}</div>
+    <div v-if="resultPath" class="notice ok" style="margin-top:10px">
       已导出到：<span class="path">{{ resultPath }}</span>
-      <small v-if="!tauri" class="muted" style="display: block; margin-top: 4px">
+      <small v-if="!tauri" class="muted" style="display:block; margin-top:4px">
         浏览器演示：mock 已生成导出内容并返回目标路径，但不会写入真实磁盘；桌面端将写入所选目录。
       </small>
     </div>
@@ -168,11 +168,11 @@ async function submit() {
 
 <style scoped>
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 .notice.ok {
-  background: #e9f5ef;
-  color: #1f5c4a;
+  background: var(--holo-tint);
+  color: var(--holo-bright);
 }
 </style>

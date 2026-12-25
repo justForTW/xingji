@@ -423,7 +423,7 @@ function scenarioLabel(s: ModelScenario): string {
       <div class="notice">
         自动版本总结 / 周期总结仅在模型及数据范围获准后启用。禁止自动切换未授权端点；备选模型默认禁用，须显式授权同等数据范围。
       </div>
-      <div class="bottom" style="justify-content: flex-start">
+      <div class="bottom" style="justify-content:flex-start">
         <button class="primary" :disabled="savingRoutes" @click="saveRoutes">
           {{ savingRoutes ? '保存中…' : '保存场景配置' }}
         </button>
@@ -432,7 +432,7 @@ function scenarioLabel(s: ModelScenario): string {
 
     <!-- 用量监测 -->
     <div v-else class="info">
-      <div class="toolbar" style="padding: 0 0 14px">
+      <div class="toolbar" style="padding:0 0 14px">
         <label class="muted">模型</label>
         <select v-model="metricModelId">
           <option value="">全部模型</option>
@@ -485,7 +485,7 @@ function scenarioLabel(s: ModelScenario): string {
           </tbody>
         </table>
       </div>
-      <div class="notice" style="margin-top: 12px">
+      <div class="notice" style="margin-top:12px">
         实测优先，缺失标「未知」；可按模型 / 场景 / 时间范围聚合，数据仅用于本地统计。
       </div>
     </div>
@@ -555,7 +555,7 @@ function scenarioLabel(s: ModelScenario): string {
 <style scoped>
 .model-tabs {
   padding: 10px 15px;
-  border-bottom: 1px solid #e6ebe8;
+  border-bottom: 1px solid var(--border-soft);
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
@@ -574,22 +574,22 @@ function scenarioLabel(s: ModelScenario): string {
 }
 .op {
   padding: 4px 8px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .danger-text {
-  color: #a83d35;
+  color: var(--danger-bright);
 }
 .info h3 {
   font-size: 16px;
   margin: 0 0 12px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .routeblock {
-  border: 1px solid #e0e7e2;
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
   padding: 14px 16px;
   margin-bottom: 12px;
-  background: #fbfdfc;
+  background: var(--surface-2);
 }
 .routehead {
   display: flex;
@@ -598,13 +598,13 @@ function scenarioLabel(s: ModelScenario): string {
   margin-bottom: 10px;
 }
 .routehead b {
-  color: #1c4c3d;
+  color: var(--holo);
 }
 .inline-check {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #35433e;
+  color: var(--text);
   cursor: pointer;
   font-weight: 500;
 }
@@ -616,18 +616,18 @@ function scenarioLabel(s: ModelScenario): string {
 }
 .stat {
   padding: 15px;
-  background: #fff;
-  border: 1px solid #e0e7e2;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
 }
 .stat b {
   display: block;
   font-size: 25px;
-  color: #235e4a;
+  color: var(--holo);
 }
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 @media (max-width: 650px) {
   .stats {

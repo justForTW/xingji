@@ -87,11 +87,11 @@ function go(delta: number) {
             type="button"
             class="calchip"
             :class="{ done: t.status === '已完成', overdue: isOverdue(t) }"
-            :style="{ borderLeftColor: STATUS_DOT[t.status] }"
+            :style="{ borderLeftColor:STATUS_DOT[t.status] }"
             :title="`${t.code} ${t.title} · ${t.status} · 截止 ${t.dueAt}${topicName(t.topicId) ? ` · ${topicName(t.topicId)}` : ''}`"
             @click="emit('open', t)"
           >
-            <i class="dot" :style="{ background: STATUS_DOT[t.status] }"></i>
+            <i class="dot" :style="{ background:STATUS_DOT[t.status] }"></i>
             <b>{{ t.code }}</b>
             <span class="ctitle">{{ t.title }}</span>
           </button>
@@ -101,10 +101,10 @@ function go(delta: number) {
 
     <div class="callegend">
       <span v-for="(name, st) in STATUS_DOT" :key="st" class="lg">
-        <i class="dot" :style="{ background: name }"></i>{{ st }}
+        <i class="dot" :style="{ background:name }"></i>{{ st }}
       </span>
-      <span class="lg"><i class="dot" style="background: #a83d35"></i>逾期未完成（红色边框）</span>
-      <span class="muted" style="margin-left: auto">点击任务条查看任务详情</span>
+      <span class="lg"><i class="dot" style="background:var(--danger)"></i>逾期未完成（红色边框）</span>
+      <span class="muted" style="margin-left:auto">点击任务条查看任务详情</span>
     </div>
   </div>
 </template>
@@ -122,41 +122,41 @@ function go(delta: number) {
 }
 .calhead .month {
   font-size: 16px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .calgrid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  border: 1px solid #e3eae5;
+  border: 1px solid var(--border-soft);
   border-radius: 10px;
   overflow: hidden;
-  background: #fff;
+  background: var(--surface);
 }
 .calwk {
   padding: 8px 6px;
   font-size: 11px;
-  color: #6d8078;
-  background: #f5f8f6;
-  border-bottom: 1px solid #e3eae5;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-soft);
   text-align: center;
 }
 .calcell {
   min-height: 92px;
   padding: 5px 5px 7px;
-  border-right: 1px solid #eef2ef;
-  border-bottom: 1px solid #eef2ef;
+  border-right: 1px solid var(--border-faint);
+  border-bottom: 1px solid var(--border-faint);
   min-width: 0;
 }
 .calcell:nth-child(7n) {
   border-right: none;
 }
 .calcell.out {
-  background: #fafcfb;
-  color: #a9b7b0;
+  background: var(--surface-2);
+  color: var(--text-faint);
 }
 .calcell.today {
-  background: #eef8f3;
-  box-shadow: inset 0 0 0 1px #9fcfbb;
+  background: var(--holo-tint);
+  box-shadow: inset 0 0 0 1px rgba(45,212,191,.35);
 }
 .calday {
   display: flex;
@@ -164,17 +164,17 @@ function go(delta: number) {
   gap: 4px;
   font-size: 12px;
   font-weight: 700;
-  color: #35433e;
+  color: var(--text);
   margin-bottom: 4px;
 }
 .calcell.out .calday {
-  color: #a9b7b0;
+  color: var(--text-faint);
 }
 .calday small {
   font-weight: 500;
   font-size: 10px;
-  color: #1f6a58;
-  background: #d8eee3;
+  color: var(--holo);
+  background: var(--holo-tint-strong);
   border-radius: 4px;
   padding: 0 4px;
 }
@@ -190,29 +190,29 @@ function go(delta: number) {
   padding: 3px 5px;
   font-size: 10.5px;
   line-height: 1.25;
-  background: #f4f8f6;
-  border: 1px solid #e3eae5;
-  border-left: 3px solid #99aaa1;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--status-todo);
   border-radius: 4px;
-  color: #2c3d37;
+  color: var(--text);
   text-align: left;
   overflow: hidden;
 }
 .calchip:hover {
-  background: #e9f3ee;
+  background: var(--holo-tint);
 }
 .calchip.done {
   opacity: 0.72;
 }
 .calchip.overdue {
-  border-color: #ecc9c4;
-  border-left-color: #a83d35;
-  background: #fdf3f1;
+  border-color: rgba(244,80,106,.4);
+  border-left-color: var(--danger);
+  background: var(--danger-tint);
 }
 .calchip b {
   flex: none;
   font-size: 10px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .ctitle {
   overflow: hidden;
@@ -233,7 +233,7 @@ function go(delta: number) {
   flex-wrap: wrap;
   margin-top: 10px;
   font-size: 11px;
-  color: #5c6f66;
+  color: var(--text-muted);
 }
 .lg {
   display: inline-flex;

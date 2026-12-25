@@ -466,7 +466,7 @@ async function refreshAfterDocChange(keepDocId: number) {
     </div>
   </div>
 
-  <div class="toolbar panel" style="margin-bottom: 12px">
+  <div class="toolbar panel" style="margin-bottom:12px">
     <label class="muted">任务</label>
     <select v-model.number="taskId">
       <option v-for="t in tasksStore.tasks" :key="t.id" :value="t.id">{{ t.code }} · {{ t.title }}</option>
@@ -529,7 +529,7 @@ async function refreshAfterDocChange(keepDocId: number) {
       title="当前任务暂无逻辑文档"
       hint="前往文件中心将材料归组为逻辑文档"
     >
-      <button class="ghost" style="margin-top: 12px" @click="gotoFiles">前往文件中心</button>
+      <button class="ghost" style="margin-top:12px" @click="gotoFiles">前往文件中心</button>
     </EmptyState>
   </div>
 
@@ -549,7 +549,7 @@ async function refreshAfterDocChange(keepDocId: number) {
         版本说明
         <textarea v-model="markForm.note" rows="3" placeholder="描述本次版本的关键变化"></textarea>
       </label>
-      <div v-if="markError" class="wide notice" style="background: #fbe7e4; color: #a83d35">{{ markError }}</div>
+      <div v-if="markError" class="wide notice" style="background:var(--danger-tint); color:var(--danger-bright)">{{ markError }}</div>
     </div>
     <template #actions>
       <button type="button" class="primary" @click="submitMark">保存版本</button>
@@ -569,7 +569,7 @@ async function refreshAfterDocChange(keepDocId: number) {
 
   <AppModal :open="restoreOpen" title="恢复历史版本" @close="restoreOpen = false">
     <template v-if="restoreVersion">
-      <p style="color: #35433e">将版本 <b>{{ restoreVersion.label ?? `#${restoreVersion.id}` }}</b> 作为新的当前版本，保留现有版本及历史快照。</p>
+      <p style="color:var(--text)">将版本 <b>{{ restoreVersion.label ?? `#${restoreVersion.id}` }}</b> 作为新的当前版本，保留现有版本及历史快照。</p>
       <div class="field">
         <label>恢复方式</label>
         <select v-model="restoreMode">
@@ -586,7 +586,7 @@ async function refreshAfterDocChange(keepDocId: number) {
   </AppModal>
 
   <AppModal :open="mergeOpen" title="合并文档" @close="mergeOpen = false">
-    <p class="muted" style="margin-top: 0">将源文档的文件与版本整体并入目标文档，形成一条版本链；旧关联与历史保留。</p>
+    <p class="muted" style="margin-top:0">将源文档的文件与版本整体并入目标文档，形成一条版本链；旧关联与历史保留。</p>
     <div class="formgrid">
       <label>
         源文档（合并入目标后删除）
@@ -611,7 +611,7 @@ async function refreshAfterDocChange(keepDocId: number) {
   </AppModal>
 
   <AppModal :open="splitOpen" title="拆分文档" @close="splitOpen = false">
-    <p class="muted" style="margin-top: 0">勾选要拆出的文件，其余文件与历史保留在原文档。</p>
+    <p class="muted" style="margin-top:0">勾选要拆出的文件，其余文件与历史保留在原文档。</p>
     <div class="splitlist">
       <label v-for="f in docFiles" :key="f.id" class="splititem">
         <input type="checkbox" :checked="splitForm.fileIds.includes(f.id)" @change="toggleSplitFile(f.id, ($event.target as HTMLInputElement).checked)" />
@@ -619,7 +619,7 @@ async function refreshAfterDocChange(keepDocId: number) {
       </label>
       <div v-if="docFiles.length === 0" class="muted">该文档暂无文件</div>
     </div>
-    <div class="formgrid" style="margin-top: 12px">
+    <div class="formgrid" style="margin-top:12px">
       <label class="wide">
         新文档名称
         <input v-model="splitForm.title" placeholder="例如：评审意见汇编" />
@@ -662,12 +662,12 @@ async function refreshAfterDocChange(keepDocId: number) {
   gap: 8px;
   flex-wrap: wrap;
   padding: 10px 16px;
-  border-bottom: 1px solid #e6ebe7;
-  background: #f8fbf9;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--surface-2);
 }
 .comparebar b {
   font-size: 13px;
-  color: #1d342c;
+  color: var(--text-head);
 }
 .comparebar select {
   padding: 5px 8px;
@@ -678,11 +678,11 @@ async function refreshAfterDocChange(keepDocId: number) {
 }
 .docheader {
   padding: 15px 16px;
-  border-bottom: 1px solid #e6ebe7;
+  border-bottom: 1px solid var(--border-soft);
 }
 .docheader b {
   display: block;
-  color: #142d25;
+  color: var(--text-head);
 }
 .splitlist {
   display: grid;

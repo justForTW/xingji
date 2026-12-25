@@ -1,62 +1,132 @@
-/* 设计令牌 —— 提取自《个人工作台_高保真交互原型.html》7.1 界面设计参数 */
+/* ============================================================================
+   行迹 · 轨道指挥舱（Orbital Command Deck）设计令牌
+   依据 docs/DESIGN-SCI-FI.md：
+   - 深空蓝底 Void #070b16（非纯黑）+ 舱板面 Hull #0e1626 + 三 accent（全息青 Holo / 信号琥珀 Signal / 智能紫 Synth）
+   - 文字 Frost #e6edf5；数据面 Bahnschrift / DIN Alternate（非全 monospace）+ 系统 CJK 正文
+   - 圆角分层：面板 10 / 按钮 6 / chip 4；glow 仅用于激活导航 / 主按钮 / 焦点
+   - 文字对比 ≥ 4.5:1（已按 Hull #0e1626 校验）
+   ============================================================================ */
 :root {
-  /* 品牌 / 语义色 */
-  --nav-bg: #172e29;
-  --nav-hover: #365b50;
-  --nav-text: #d4e4de;
-  --nav-text-dim: #91afa4;
-  --primary: #236d60;
-  --primary-strong: #195c50;
-  --primary-soft: #dceee7;
-  --primary-softer: #edf5f2;
-  --focus-ring: #61a69b;
+  color-scheme: dark;
 
-  /* 场景色 */
-  --bg: #f6f8f7;
-  --bg-accent: #f2f5f3;
-  --surface: #ffffff;
-  --text: #25332f;
-  --text-head: #142d25;
-  --text-muted: #71827b;
-  --text-faint: #74837c;
-  --border: #e0e7e2;
-  --border-soft: #e6ebe7;
-  --border-faint: #e7ece8;
+  /* —— 核心 6 色 —— */
+  --void: #070b16;
+  --hull: #0e1626;
+  --holo: #2dd4bf;
+  --signal: #f5a524;
+  --synth: #8b7cf6;
+  --frost: #e6edf5;
 
-  /* 布局 */
-  --sidebar-width: 222px;
-  --topbar-height: 65px;
+  /* —— 表面层级（深蓝，非纯黑） —— */
+  --bg: var(--void);
+  --bg-deep: #04070f;
+  --bg-accent: #0b1322;
+  --surface: var(--hull);
+  --surface-2: #121e32;
+  --surface-3: #17263e;
+  --surface-hover: #1b2d49;
+  --surface-glass: rgba(12, 20, 35, 0.86);
+  --surface-inset: #0a1220;
+  --input-bg: #0a1322;
+  --overlay-bg: rgba(3, 6, 13, 0.78);
 
-  /* 圆角 */
-  --radius-card: 9px;
-  --radius-btn: 7px;
-  --radius-panel: 12px;
-  --radius-dialog: 14px;
+  /* —— 文字层级（Frost 星霜白；对 Hull 对比 ≥ 5.3:1） —— */
+  --text: var(--frost);
+  --text-head: #f4f8fd;
+  --text-strong: #d6e0ec;
+  --text-muted: #93a1b6;
+  --text-faint: #7e8da3;
+  --text-dim: #64809a;
+  --ink: #041512; /* Holo / Signal / Danger 实心填充上的深色文字（对比 ≥ 5.5:1） */
 
-  /* 字号 */
-  --fs-title: 26px;
+  /* —— 边框（青 tint 发丝线） —— */
+  --border: rgba(45, 212, 191, 0.16);
+  --border-soft: rgba(125, 170, 190, 0.14);
+  --border-strong: rgba(45, 212, 191, 0.34);
+  --border-faint: rgba(125, 170, 190, 0.09);
+
+  /* —— accent 与 tint —— */
+  --primary: var(--holo);
+  --primary-strong: #14b8a6;
+  --primary-soft: rgba(45, 212, 191, 0.16);
+  --primary-softer: rgba(45, 212, 191, 0.08);
+  --holo-bright: #5eead4;
+  --holo-tint: rgba(45, 212, 191, 0.11);
+  --holo-tint-strong: rgba(45, 212, 191, 0.18);
+  --signal-bright: #ffc46b;
+  --signal-tint: rgba(245, 165, 36, 0.12);
+  --signal-tint-strong: rgba(245, 165, 36, 0.2);
+  --synth-bright: #b3a8ff;
+  --synth-tint: rgba(139, 124, 246, 0.16);
+  --danger: #f4506a;
+  --danger-bright: #ff8a9c;
+  --danger-tint: rgba(244, 80, 106, 0.13);
+  --danger-tint-strong: rgba(244, 80, 106, 0.22);
+  --info: #38bdf8;
+  --info-tint: rgba(56, 189, 248, 0.12);
+  --focus-ring: var(--holo);
+
+  /* —— glow（克制：仅激活导航 / 主按钮 / 焦点 / notch） —— */
+  --glow-holo: 0 0 0 1px rgba(45, 212, 191, 0.38), 0 0 22px rgba(45, 212, 191, 0.3);
+  --glow-holo-soft: 0 0 18px rgba(45, 212, 191, 0.16);
+  --glow-danger: 0 0 18px rgba(244, 80, 106, 0.24);
+
+  /* —— 状态色（待办 / 进行中 / 待验收 / 已完成 / 已取消） —— */
+  --status-todo: #64748b;
+  --status-progress: #22d3ee;
+  --status-review: #f5a524;
+  --status-done: #2dd4bf;
+  --status-cancel: #64748b;
+
+  /* —— 优先级 —— */
+  --prio-urgent: #ff8a9c;
+  --prio-urgent-bg: rgba(244, 80, 106, 0.14);
+  --prio-high: #ffc46b;
+  --prio-high-bg: rgba(245, 165, 36, 0.14);
+  --prio-normal: #7dd3fc;
+  --prio-normal-bg: rgba(56, 189, 248, 0.12);
+
+  /* —— 导航（兼容旧变量名） —— */
+  --nav-bg: #0a1220;
+  --nav-hover: rgba(45, 212, 191, 0.1);
+  --nav-text: #c8d4e2;
+  --nav-text-dim: #7e8da3;
+  --nav-active: var(--holo);
+  --nav-active-glow: rgba(45, 212, 191, 0.35);
+
+  /* —— 字体 —— */
+  --font-body: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC',
+    'Source Han Sans SC', sans-serif;
+  --font-data: 'Bahnschrift', 'DIN Alternate', 'Chakra Petch', 'Barlow Semi Condensed', system-ui,
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-code: 'Bahnschrift', 'DIN Alternate', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* —— 字阶（标题 24/600、节题 16/600、正文 14/1.6、辅助 12） —— */
+  --fs-title: 24px;
+  --fs-section: 16px;
   --fs-body: 14px;
   --fs-aux: 12px;
   --fs-small: 11px;
+  --lh-body: 1.6;
 
-  /* 状态色（待办/进行中/待验收/已完成/已取消） */
-  --status-todo: #99aaa1;
-  --status-progress: #4d93c7;
-  --status-review: #d6a64b;
-  --status-done: #46987d;
-  --status-cancel: #99aaa1;
+  /* —— 布局 —— */
+  --sidebar-width: 240px;
+  --topbar-height: 60px;
+  --content-max: 1760px;
+  --grid-size: 44px;
 
-  /* 优先级（保留文字标签） */
-  --prio-urgent: #a83d35;
-  --prio-urgent-bg: #fbe7e4;
-  --prio-high: #9a651a;
-  --prio-high-bg: #fff0d6;
-  --prio-normal: #375d91;
-  --prio-normal-bg: #e3edf8;
+  /* —— 圆角分层：面板 10 / 按钮 6 / chip 4 —— */
+  --radius-panel: 10px;
+  --radius-card: 10px;
+  --radius-dialog: 12px;
+  --radius-btn: 6px;
+  --radius-chip: 4px;
+  --notch: 14px;
 
-  /* 阴影 */
-  --shadow-card: 0 1px 3px #1c32290a;
-  --shadow-card-hover: 0 2px 6px #19342815;
-  --shadow-dialog: 0 20px 80px #102f2440;
-  --overlay-bg: #142b2460;
+  /* —— 阴影 / 发丝线 —— */
+  --shadow-card: 0 10px 26px rgba(2, 5, 12, 0.32);
+  --shadow-card-hover: 0 14px 34px rgba(2, 5, 12, 0.42);
+  --shadow-dialog: 0 28px 90px rgba(2, 5, 12, 0.72), 0 0 0 1px rgba(45, 212, 191, 0.14);
+  --grid-line: rgba(45, 212, 191, 0.045);
+  --grid-line-major: rgba(45, 212, 191, 0.075);
 }

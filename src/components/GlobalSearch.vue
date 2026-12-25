@@ -114,7 +114,7 @@ watch(
 </script>
 
 <template>
-  <div ref="rootEl" class="topsearch">
+  <div ref="rootEl" class="topsearch" @keydown.esc="open = false">
     <span class="sicon" aria-hidden="true">⌕</span>
     <input
       ref="inputEl"
@@ -153,7 +153,7 @@ watch(
                 <mark v-if="p.hit">{{ p.text }}</mark>
                 <template v-else>{{ p.text }}</template>
               </template>
-              <span v-if="h.accessState !== '可访问'" class="tag urgent" style="margin-left: 6px">{{ h.accessState }}</span>
+              <span v-if="h.accessState !== '可访问'" class="tag urgent" style="margin-left:6px">{{ h.accessState }}</span>
             </span>
             <span class="ssnip">
               <template v-for="(p, i) in highlightParts(h.snippet, query)" :key="i">
@@ -179,18 +179,18 @@ watch(
   gap: 4px;
   width: 340px;
   max-width: 42vw;
-  background: #f4f7f5;
-  border: 1px solid #e2e9e4;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
   padding: 2px 4px 2px 8px;
 }
 .topsearch:focus-within {
-  background: #fff;
-  border-color: #b9d6c8;
-  box-shadow: 0 0 0 2px #e3f1ea;
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px rgba(45,212,191,.18);
 }
 .sicon {
-  color: #6d8078;
+  color: var(--text-muted);
   font-size: 16px;
   line-height: 1;
 }
@@ -202,30 +202,30 @@ watch(
   padding: 6px 2px;
   font-size: 13px;
   outline: none;
-  color: #23342e;
+  color: var(--text-head);
 }
 .sclear {
   border: none;
   background: transparent;
-  color: #7a8b83;
+  color: var(--text-muted);
   font-size: 15px;
   padding: 2px 5px;
   border-radius: 5px;
 }
 .sclear:hover {
-  background: #edf2ef;
+  background: var(--surface-3);
 }
 .sgo {
   border: none;
-  background: #e3f1ea;
-  color: #1f5c4a;
+  background: var(--holo-tint);
+  color: var(--holo-bright);
   font-size: 12px;
   padding: 5px 9px;
   border-radius: 7px;
   flex: none;
 }
 .sgo:hover {
-  background: #d6ebe0;
+  background: var(--holo-tint-strong);
 }
 .sdrop {
   position: absolute;
@@ -235,10 +235,10 @@ watch(
   max-width: 92vw;
   max-height: 440px;
   overflow-y: auto;
-  background: #fff;
-  border: 1px solid #dfe8e2;
-  border-radius: 12px;
-  box-shadow: 0 12px 34px rgba(24, 58, 45, 0.16);
+  background: linear-gradient(180deg, #111d31, #0c1526);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 18px 46px rgba(2, 5, 12, 0.62), 0 0 0 1px rgba(45, 212, 191, 0.08);
   padding: 6px;
   z-index: 60;
 }
@@ -248,7 +248,7 @@ watch(
   text-align: center;
 }
 .sstate.err {
-  color: #a83d35;
+  color: var(--danger-bright);
 }
 .shit {
   display: flex;
@@ -260,32 +260,32 @@ watch(
   background: transparent;
   padding: 8px 8px;
   border-radius: 8px;
-  color: #2c3d37;
+  color: var(--text);
 }
 .shit:hover {
-  background: #f3f8f5;
+  background: var(--surface-2);
 }
 .skind {
   flex: none;
   font-size: 10px;
   font-weight: 700;
-  background: #e7f1ec;
-  color: #236d60;
+  background: var(--holo-tint);
+  color: var(--holo);
   border-radius: 4px;
   padding: 2px 5px;
   margin-top: 1px;
 }
 .skind.topic {
-  background: #f0ecf9;
-  color: #64509a;
+  background: var(--synth-tint);
+  color: var(--synth-bright);
 }
 .skind.version {
-  background: #e9f0fb;
-  color: #3563a8;
+  background: var(--info-tint);
+  color: var(--info);
 }
 .skind.fulltext {
-  background: #fdf0e2;
-  color: #9a641c;
+  background: var(--signal-tint);
+  color: var(--signal-bright);
 }
 .sbody {
   display: grid;
@@ -296,14 +296,14 @@ watch(
 .stitle {
   font-size: 13px;
   font-weight: 600;
-  color: #1d342c;
+  color: var(--text-head);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ssnip {
   font-size: 11.5px;
-  color: #4d6059;
+  color: var(--text-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -312,13 +312,13 @@ watch(
 }
 .sloc {
   font-size: 10.5px;
-  color: #7b8d85;
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 mark {
-  background: #ffefb8;
+  background: rgba(245,165,36,.32);
   color: inherit;
   padding: 0 1px;
   border-radius: 2px;
@@ -326,16 +326,16 @@ mark {
 .sall {
   width: 100%;
   border: none;
-  border-top: 1px solid #eef2ef;
+  border-top: 1px solid var(--border-faint);
   background: transparent;
   margin-top: 4px;
   padding: 9px;
   font-size: 12px;
-  color: #236d60;
+  color: var(--holo);
   font-weight: 600;
   border-radius: 0 0 8px 8px;
 }
 .sall:hover {
-  background: #f3f8f5;
+  background: var(--surface-2);
 }
 </style>

@@ -8,6 +8,7 @@ import { useTopicsStore } from '@/stores/topics'
 import { STATUS_DOT } from '@/lib/meta'
 import { currentMonth, monthRange, shiftMonth, todayStr } from '@/lib/dates'
 import { toast } from '@/components/toast'
+import { confirm } from '@/components/confirm'
 import KanbanBoard from '@/components/KanbanBoard.vue'
 import TaskFormModal from '@/components/TaskFormModal.vue'
 import type { TaskFormPayload } from '@/components/forms'
@@ -17,13 +18,15 @@ import ExportTasksModal from '@/components/ExportTasksModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 type ViewMode = '看板' | '列表' | '日历' | '时间线'
+const VIEW_MODES: ViewMode[] = ['看板', '列表', '日历', '时间线']
 
 const router = useRouter()
 const route = useRoute()
 const tasks = useTasksStore()
 const topics = useTopicsStore()
 
-const view = ref<ViewMode>('看板')
+const initialView = VIEW_MODES.includes(route.query.view as ViewMode) ? (route.query.view as ViewMode) : '看板'
+const view = ref<ViewMode>(initialView)
 const query = ref<string>((route.query.query as string) ?? '')
 const priority = ref<Priority | ''>('')
 const showNew = ref(false)
@@ -108,6 +111,24 @@ function openTask(task: { id: number }) {
   router.push({ name: 'task', params: { id: String(task.id) } })
 }
 
+/** S5：删除任务（二次确认 → delete_task → 刷新看板/列表/日历/时间线）。 */
+async function onDeleteTask(task: Pick<Task, 'id' | 'code' | 'title'>) {
+  const yes = await confirm({
+    title: '删除任务',
+    message: `确认删除任务 ${task.code}「${task.title}」？其子任务与关联的文档、版本、成果记录将一并删除（本地磁盘文件保留不删），操作不可恢复。`,
+    confirmText: '确认删除',
+    danger: true,
+  })
+  if (!yes) return
+  try {
+    await tasks.deleteTask(task.id)
+    toast('任务已删除', 'success')
+    await refresh()
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
 async function onMove(taskId: number, status: TaskStatus) {
   try {
     const t = await tasks.transition({ id: taskId, status })
@@ -116,6 +137,15 @@ async function onMove(taskId: number, status: TaskStatus) {
     toast(errorMessage(e), 'error')
     await refresh()
   }
+}
+
+/** 切换视图并同步地址栏（支持 /board?view=日历 深链与刷新保持） */
+function setView(next: ViewMode) {
+  view.value = next
+  const q = { ...route.query }
+  if (next === '看板') delete q.view
+  else q.view = next
+  void router.replace({ name: 'board', query: q })
 }
 
 function openNew(status: TaskStatus = '待办') {
@@ -179,10 +209,10 @@ function clearFilters() {
       <button @click="clearFilters">清空</button>
       <div class="spacer"></div>
       <div class="seg">
-        <button :class="{ active: view === '看板' }" @click="view = '看板'">看板</button>
-        <button :class="{ active: view === '列表' }" @click="view = '列表'">列表</button>
-        <button :class="{ active: view === '日历' }" @click="view = '日历'">日历</button>
-        <button :class="{ active: view === '时间线' }" @click="view = '时间线'">时间线</button>
+        <button :class="{ active: view === '看板' }" @click="setView('看板')">看板</button>
+        <button :class="{ active: view === '列表' }" @click="setView('列表')">列表</button>
+        <button :class="{ active: view === '日历' }" @click="setView('日历')">日历</button>
+        <button :class="{ active: view === '时间线' }" @click="setView('时间线')">时间线</button>
       </div>
     </div>
 
@@ -193,6 +223,7 @@ function clearFilters() {
       @move="onMove"
       @open="openTask"
       @create="openNew"
+      @delete="onDeleteTask"
     />
 
     <div v-else-if="view === '列表'" class="tablewrap listview">
@@ -206,6 +237,7 @@ function clearFilters() {
             <th>优先级</th>
             <th>截止日期</th>
             <th>文件 / 版本</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
@@ -215,12 +247,16 @@ function clearFilters() {
             <td>{{ topicNameOf(t.topicId) }}</td>
             <td>
               <span class="statuscell">
-                <i class="dot" :style="{ background: STATUS_DOT[t.status] }"></i>{{ t.status }}
+                <i class="dot" :style="{ background:STATUS_DOT[t.status] }"></i>{{ t.status }}
               </span>
             </td>
             <td>{{ t.priority }}</td>
             <td>{{ t.dueAt ?? '—' }}</td>
             <td>{{ t.fileCount ?? '—' }} / {{ t.versionCount ?? '—' }}</td>
+            <td class="listops">
+              <button type="button" class="ghost op" @click.stop="openTask(t)">查看</button>
+              <button type="button" class="ghost op danger-text" @click.stop="onDeleteTask(t)">删除</button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -285,5 +321,16 @@ function clearFilters() {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+}
+.listops {
+  white-space: nowrap;
+}
+.listops .op {
+  padding: 4px 8px;
+  color: var(--holo-bright);
+}
+.listops .op.danger-text,
+.danger-text {
+  color: var(--danger-bright);
 }
 </style>

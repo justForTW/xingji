@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import AppModal from './AppModal.vue'
 import { resolveConfirm, useConfirmState } from './confirm'
-const { open, options } = useConfirmState()
+
+// 保持 reactive 状态引用（不可解构 open，否则布尔值失去响应式导致确认框不弹出）
+const state = useConfirmState()
 </script>
 
 <template>
-  <AppModal :open="open" :title="options.title" @close="resolveConfirm(false)">
-    <p style="color: #35433e; margin: 0">{{ options.message }}</p>
+  <AppModal :open="state.open" :title="state.options.title" @close="resolveConfirm(false)">
+    <p style="color: var(--text); margin: 0">{{ state.options.message }}</p>
     <template #actions>
       <button
         type="button"
-        :class="options.danger ? 'danger' : 'primary'"
+        :class="state.options.danger ? 'danger' : 'primary'"
         @click="resolveConfirm(true)"
       >
-        {{ options.confirmText ?? '确认' }}
+        {{ state.options.confirmText ?? '确认' }}
       </button>
     </template>
   </AppModal>

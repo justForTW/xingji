@@ -356,7 +356,7 @@ async function saveEdit() {
       <span class="muted">默认上一个完整周期，可自定义起止</span>
     </div>
 
-    <div class="toolbar" style="padding-top: 0">
+    <div class="toolbar" style="padding-top:0">
       <label class="muted">专题范围</label>
       <div class="chips">
         <button
@@ -386,7 +386,7 @@ async function saveEdit() {
       <button type="button" class="ghost" @click="clearScope">清空范围</button>
     </div>
 
-    <div class="toolbar" style="padding-top: 0">
+    <div class="toolbar" style="padding-top:0">
       <span class="muted">不选范围 = 全部授权范围；专题与任务多选按并集聚合；未配置可用模型前不可生成。</span>
       <div class="spacer"></div>
       <span v-if="modelRouteName" class="pill">路由模型 · {{ modelRouteName }}</span>
@@ -395,13 +395,13 @@ async function saveEdit() {
       </button>
     </div>
 
-    <div v-if="!modelReady" class="notice warn" style="margin: 0 16px 14px">
+    <div v-if="!modelReady" class="notice warn" style="margin:0 16px 14px">
       周期总结场景尚未配置可用模型，请先在「模型管理」启用模型并配置「周期总结」场景路由。
     </div>
 
-    <div v-if="store.job" class="notice jobbar" style="margin: 0 16px 14px">
+    <div v-if="store.job" class="notice jobbar" style="margin:0 16px 14px">
       <span>周期总结生成 · {{ store.job.message }}</span>
-      <div class="progress"><div :style="{ width: jobPercent + '%' }"></div></div>
+      <div class="progress"><div :style="{ width:jobPercent + '%' }"></div></div>
     </div>
   </div>
 
@@ -494,11 +494,11 @@ async function saveEdit() {
         <div
           v-if="selected.status === '分析中' || selected.status === '待处理'"
           class="notice"
-          style="margin: 0 18px 14px"
+          style="margin:0 18px 14px"
         >
           {{ selected.status === '分析中' ? '模型正在聚合生成周期总结，完成后自动刷新草稿…' : '尚未开始分析。' }}
         </div>
-        <div v-else-if="selected.status === '失败'" class="notice warn" style="margin: 0 18px 14px">
+        <div v-else-if="selected.status === '失败'" class="notice warn" style="margin:0 18px 14px">
           {{ selected.error || '生成失败，可重试。' }}
         </div>
         <div v-else-if="selected.contentJson" class="draftbody">
@@ -519,7 +519,7 @@ async function saveEdit() {
               <li v-for="(it, i) in sec.items" :key="i">
                 <span class="itemtext">
                   {{ it.text }}
-                  <span v-if="it.inferred" class="tag high" style="margin-left: 6px">推断</span>
+                  <span v-if="it.inferred" class="tag high" style="margin-left:6px">推断</span>
                 </span>
                 <button
                   v-if="it.locator"
@@ -538,10 +538,10 @@ async function saveEdit() {
             <h4>人工备注</h4>
             <p>{{ detailNotes }}</p>
           </div>
-          <div class="notice" style="margin-top: 12px">
+          <div class="notice" style="margin-top:12px">
             事实清单（重点进展 / 成果清单 / 修改要点）由本地数据生成并附来源定位；概览、风险与下期计划为模型推断（标记「推断」），无证据不编造。点击来源标签可跳转到对应任务、工作文件或文档版本。
           </div>
-          <div class="notice" style="margin-top: 10px">草稿不自动发布 / 归档；可人工编辑并保留 AI 原文对照。</div>
+          <div class="notice" style="margin-top:10px">草稿不自动发布 / 归档；可人工编辑并保留 AI 原文对照。</div>
         </div>
       </template>
       <EmptyState
@@ -612,7 +612,7 @@ async function saveEdit() {
           <li v-for="(it, i) in sec.items" :key="i">
             <span class="itemtext">
               {{ it.text }}
-              <span v-if="it.inferred" class="tag high" style="margin-left: 6px">推断</span>
+              <span v-if="it.inferred" class="tag high" style="margin-left:6px">推断</span>
             </span>
             <span v-if="it.locator" class="srcchip static">
               <span class="srctype">来源</span>
@@ -642,15 +642,15 @@ async function saveEdit() {
 .chip {
   padding: 4px 10px;
   font-size: 12px;
-  border-radius: 20px;
-  background: #f2f5f3;
-  border: 1px solid #e0e7e2;
-  color: #35433e;
+  border-radius: var(--radius-chip);
+  background: var(--surface-3);
+  border: 1px solid var(--border-soft);
+  color: var(--text);
 }
 .chip.active {
-  background: #dceee7;
-  color: #195c50;
-  border-color: #cfe6dd;
+  background: var(--holo-tint-strong);
+  color: var(--holo-bright);
+  border-color: var(--border-strong);
 }
 .jobbar {
   display: flex;
@@ -672,7 +672,7 @@ async function saveEdit() {
   justify-content: space-between;
   gap: 8px;
   padding: 14px 16px;
-  border-bottom: 1px solid #e6ebe7;
+  border-bottom: 1px solid var(--border-soft);
 }
 .histhead select {
   padding: 5px 8px;
@@ -683,15 +683,15 @@ async function saveEdit() {
 }
 .histitem {
   padding: 12px 16px;
-  border-bottom: 1px solid #eef2ef;
+  border-bottom: 1px solid var(--border-faint);
   cursor: pointer;
 }
 .histitem:hover {
-  background: #f7faf8;
+  background: var(--surface-2);
 }
 .histitem.active {
-  background: #eef7f3;
-  border-left: 3px solid #236d60;
+  background: var(--surface-2);
+  border-left: 3px solid var(--holo);
   padding-left: 13px;
 }
 .histtop {
@@ -712,7 +712,7 @@ async function saveEdit() {
 }
 .histactions .op {
   padding: 3px 8px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .detailpanel {
   min-height: 420px;
@@ -723,7 +723,7 @@ async function saveEdit() {
   gap: 12px;
   flex-wrap: wrap;
   padding: 16px 18px;
-  border-bottom: 1px solid #e6ebe7;
+  border-bottom: 1px solid var(--border-soft);
 }
 .dtitle {
   display: flex;
@@ -734,7 +734,7 @@ async function saveEdit() {
 }
 .dtitle b {
   font-size: 16px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .dactions {
   display: flex;
@@ -752,14 +752,14 @@ async function saveEdit() {
 .secblock h4 {
   margin: 0 0 8px;
   font-size: 14px;
-  color: #142d25;
+  color: var(--text-head);
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .ov p {
   margin: 0;
-  color: #3b4a44;
+  color: var(--text);
   white-space: pre-wrap;
 }
 .secblock {
@@ -772,7 +772,7 @@ async function saveEdit() {
   gap: 10px;
 }
 .itemlist li {
-  color: #33423c;
+  color: var(--text);
 }
 .itemtext {
   display: block;
@@ -784,31 +784,31 @@ async function saveEdit() {
   padding: 2px 7px;
   font-size: 11px;
   border-radius: 5px;
-  background: #e8f1ed;
+  background: var(--holo-tint);
   border: 1px solid transparent;
-  color: #2f6152;
+  color: var(--holo);
   max-width: 100%;
   margin-top: 4px;
   text-align: left;
 }
 .srcchip:hover {
-  background: #dceee7;
+  background: var(--holo-tint-strong);
 }
 .srcchip.static {
   cursor: default;
-  background: #f2f5f3;
-  color: #5c6f66;
+  background: var(--surface-3);
+  color: var(--text-muted);
 }
 .srctype {
   font-size: 10px;
   padding: 0 4px;
   border-radius: 3px;
-  background: #236d60;
-  color: #fff;
+  background: var(--holo);
+  color: var(--ink);
   flex: none;
 }
 .srcchip.static .srctype {
-  background: #82948a;
+  background: var(--text-muted);
 }
 .loc-text {
   display: inline-block;
@@ -819,8 +819,8 @@ async function saveEdit() {
   vertical-align: bottom;
 }
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 /* 编辑草稿 */
 .editform {
@@ -832,13 +832,13 @@ async function saveEdit() {
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: #35433e;
+  color: var(--text);
 }
 .editsec {
-  border: 1px solid #e0e7e2;
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
   padding: 10px 12px;
-  background: #fbfdfc;
+  background: var(--surface-2);
 }
 .editsechead {
   display: flex;
@@ -875,7 +875,7 @@ async function saveEdit() {
   display: inline-block;
 }
 .danger-text {
-  color: #a83d35;
+  color: var(--danger-bright);
 }
 @media (max-width: 1000px) {
   .summarygrid {

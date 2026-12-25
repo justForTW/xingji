@@ -17,6 +17,6 @@ withDefaults(defineProps<{ title?: string; hint?: string }>(), { title: '暂无�
   margin-bottom: 8px;
 }
 .text {
-  color: #71827b;
+  color: var(--text-muted);
 }
 </style>

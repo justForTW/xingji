@@ -136,7 +136,7 @@ function viewTasks(topic: Topic) {
         说明（可选）
         <textarea v-model="form.description" rows="3" placeholder="该专题的长期建设方向"></textarea>
       </label>
-      <div v-if="formError" class="wide notice" style="background: #fbe7e4; color: #a83d35">
+      <div v-if="formError" class="wide notice" style="background:var(--danger-tint); color:var(--danger-bright)">
         {{ formError }}
       </div>
     </form>
@@ -149,19 +149,19 @@ function viewTasks(topic: Topic) {
 <style scoped>
 .desc {
   display: block;
-  color: #71827b;
+  color: var(--text-muted);
   margin-top: 2px;
 }
 .linkbtn {
-  color: #246c58;
+  color: var(--holo-bright);
   padding: 4px 8px;
 }
 .danger-text {
-  color: #a83d35;
+  color: var(--danger-bright);
   padding: 4px 8px;
 }
 .archived {
-  border-top: 1px solid #e6ebe7;
+  border-top: 1px solid var(--border-soft);
   padding-top: 6px;
 }
 .archived-title {

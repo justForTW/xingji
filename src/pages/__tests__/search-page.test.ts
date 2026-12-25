@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { resetMockDb } from '@/api/mock'
+import { client } from '@/api/client'
 import SearchPage from '@/pages/SearchPage.vue'
+import type { SearchHit } from '@/api/types'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -136,6 +138,42 @@ describe('SearchPage 搜索结果页', () => {
     await flushPromises()
     // 缺失来源不可定位：停留在搜索结果页
     expect(router.currentRoute.value.path).toBe('/search')
+    wrapper.unmount()
+  })
+
+  it('大结果集（200 条）窗口化渲染：仅渲染窗口内结果，滚动后渲染末尾命中', async () => {
+    const bigHits: SearchHit[] = Array.from({ length: 200 }, (_, i) => ({
+      kind: 'task' as const,
+      id: i + 1,
+      title: `批量任务 ${i + 1}`,
+      snippet: `匹配片段：批量任务 ${i + 1} 的摘要内容`,
+      taskId: i + 1,
+      locator: `任务 W-${i + 1}`,
+      accessState: '可访问' as const,
+    }))
+    const spy = vi.spyOn(client, 'search').mockResolvedValue(bigHits)
+    const { wrapper } = await mountPage('/search?q=批量任务')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('共')
+    expect(wrapper.text()).toContain('200')
+    const list = wrapper.find('.hitlist')
+    expect(list.attributes('data-virtual')).toBe('on')
+    const rendered = wrapper.findAll('.hit')
+    expect(rendered.length).toBeGreaterThan(4)
+    expect(rendered.length).toBeLessThan(40)
+    expect(wrapper.text()).toContain('批量任务 1')
+    expect(wrapper.text()).not.toContain('批量任务 200')
+
+    const el = list.element as HTMLElement
+    el.scrollTop = 200 * 112
+    el.dispatchEvent(new Event('scroll'))
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).toContain('批量任务 200')
+    expect(wrapper.findAll('.hit').length).toBeLessThan(40)
+    spy.mockRestore()
     wrapper.unmount()
   })
 

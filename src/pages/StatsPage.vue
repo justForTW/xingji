@@ -170,7 +170,7 @@ const exportPreset = computed(() => ({
     </div>
   </div>
 
-  <div v-if="error" class="notice warn" style="margin-bottom: 12px">{{ error }}</div>
+  <div v-if="error" class="notice warn" style="margin-bottom:12px">{{ error }}</div>
 
   <div class="muted statscope">
     统计范围：{{ periodLabel }} · 基准日 {{ today }}
@@ -213,10 +213,10 @@ const exportPreset = computed(() => ({
       <div class="statuscards">
         <div v-for="r in statusRows" :key="r.status" class="statuscard">
           <div class="sc-head">
-            <span class="sc-name"><i class="dot" :style="{ background: r.color }"></i>{{ r.status }}</span>
+            <span class="sc-name"><i class="dot" :style="{ background:r.color }"></i>{{ r.status }}</span>
             <b>{{ r.count }}</b>
           </div>
-          <div class="sc-track"><div class="sc-fill" :style="{ width: r.percent + '%', background: r.color }"></div></div>
+          <div class="sc-track"><div class="sc-fill" :style="{ width:r.percent + '%', background: r.color }"></div></div>
         </div>
       </div>
       <small class="muted">已取消任务不计入统计（始终排除）；进行中 / 待验收等为当前状态。</small>
@@ -225,7 +225,7 @@ const exportPreset = computed(() => ({
     <!-- 专题分布 -->
     <div class="panel info">
       <h3>专题任务分布</h3>
-      <div v-if="topicRows.length === 0" class="muted" style="padding: 10px 0">当前统计范围内暂无任务。</div>
+      <div v-if="topicRows.length === 0" class="muted" style="padding:10px 0">当前统计范围内暂无任务。</div>
       <div v-else class="topiclist">
         <button
           v-for="t in topicRows"
@@ -238,12 +238,12 @@ const exportPreset = computed(() => ({
           @click="filterByTopic(t.topicId)"
         >
           <span class="tname">{{ t.topicName }}</span>
-          <span class="tbar"><i :style="{ width: t.percent + '%' }"></i></span>
+          <span class="tbar"><i :style="{ width:t.percent + '%' }"></i></span>
           <span class="tcount">{{ t.count }} 项</span>
           <small class="muted">{{ t.share }}%</small>
         </button>
       </div>
-      <small class="muted" style="display: block; margin-top: 8px">点击专题可快速筛选（再次点击「重置」恢复全部）。占比按当前统计范围内任务数计算。</small>
+      <small class="muted" style="display:block; margin-top:8px">点击专题可快速筛选（再次点击「重置」恢复全部）。占比按当前统计范围内任务数计算。</small>
     </div>
   </div>
 
@@ -267,6 +267,10 @@ const exportPreset = computed(() => ({
 </template>
 
 <style scoped>
+.panel.info,
+.info {
+  padding: 16px 18px 18px;
+}
 .statfilter {
   margin-bottom: 10px;
 }
@@ -281,38 +285,38 @@ const exportPreset = computed(() => ({
   margin-bottom: 14px;
 }
 .kpi {
-  background: #fff;
-  border: 1px solid #e3eae5;
-  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(18, 30, 50, 0.94), rgba(12, 20, 35, 0.96));
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-panel);
   padding: 14px 16px;
   display: grid;
   gap: 4px;
 }
 .kpi.accent {
-  background: #f2faf6;
-  border-color: #bfe0d0;
+  background: var(--holo-tint);
+  border-color: var(--border-strong);
 }
 .kpi small {
   font-size: 11.5px;
-  color: #5c6f66;
+  color: var(--text-muted);
 }
 .kpi b {
   font-size: 28px;
   line-height: 1.1;
-  color: #142d25;
+  color: var(--text-head);
   font-weight: 800;
 }
 .kpi b .unit {
   font-size: 14px;
   font-weight: 600;
   margin-left: 2px;
-  color: #4d6059;
+  color: var(--text-muted);
 }
 .kpi b.ok {
-  color: #1f7a56;
+  color: var(--holo);
 }
 .kpi b.danger {
-  color: #b4483c;
+  color: var(--danger);
 }
 .statgrid {
   display: grid;
@@ -339,11 +343,11 @@ const exportPreset = computed(() => ({
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #2c3d37;
+  color: var(--text);
 }
 .sc-head b {
   font-size: 18px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .dot {
   display: inline-block;
@@ -353,7 +357,7 @@ const exportPreset = computed(() => ({
 }
 .sc-track {
   height: 8px;
-  background: #eef3f0;
+  background: var(--surface-3);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -376,14 +380,14 @@ const exportPreset = computed(() => ({
   padding: 6px 6px;
   border-radius: 8px;
   text-align: left;
-  color: #2c3d37;
+  color: var(--text);
 }
 .topicrow:hover:not(:disabled) {
-  background: #f5faf7;
+  background: var(--surface-2);
 }
 .topicrow.active {
-  background: #eaf5ef;
-  border-color: #cfe6db;
+  background: var(--holo-tint);
+  border-color: var(--border-strong);
 }
 .topicrow:disabled {
   cursor: default;
@@ -397,20 +401,20 @@ const exportPreset = computed(() => ({
 }
 .tbar {
   height: 9px;
-  background: #eef3f0;
+  background: var(--surface-3);
   border-radius: 6px;
   overflow: hidden;
 }
 .tbar i {
   display: block;
   height: 100%;
-  background: #6bb39a;
+  background: var(--holo);
   border-radius: 6px;
 }
 .tcount {
   font-size: 12px;
   font-weight: 700;
-  color: #1f5c4a;
+  color: var(--holo-bright);
   text-align: right;
 }
 .rules {
@@ -418,7 +422,7 @@ const exportPreset = computed(() => ({
   padding-left: 18px;
   display: grid;
   gap: 6px;
-  color: #40524b;
+  color: var(--text);
   font-size: 12.5px;
   line-height: 1.6;
 }

@@ -145,7 +145,7 @@ function onRetry() {
           </div>
         </div>
 
-        <div v-if="summary.summaryJson.limitations.length" class="notice" style="margin-top: 10px">
+        <div v-if="summary.summaryJson.limitations.length" class="notice" style="margin-top:10px">
           {{ summary.summaryJson.limitations.join('；') }}
         </div>
         <small class="muted note">标注「推断」的条目为模型推断，非直接证据；无证据不编造。</small>
@@ -175,13 +175,13 @@ function onRetry() {
   gap: 10px;
   flex-wrap: wrap;
   padding: 4px 0;
-  border-bottom: 1px dashed #eef2ef;
+  border-bottom: 1px dashed var(--border-faint);
 }
 .metarow > .muted:first-child {
   width: 64px;
 }
 .arrow {
-  color: #71827b;
+  color: var(--text-muted);
   margin: 0 6px;
 }
 .section {
@@ -190,19 +190,19 @@ function onRetry() {
 .section h4 {
   margin: 0 0 8px;
   font-size: 14px;
-  color: #142d25;
+  color: var(--text-head);
 }
 .overview {
   margin: 0;
-  color: #3b4a44;
+  color: var(--text);
   white-space: pre-wrap;
 }
 .cat {
-  border: 1px solid #e0e7e2;
+  border: 1px solid var(--border-soft);
   border-radius: 9px;
   padding: 10px 12px;
   margin-bottom: 8px;
-  background: #fbfdfc;
+  background: var(--surface-2);
 }
 .cathead {
   display: flex;
@@ -236,11 +236,11 @@ function onRetry() {
   margin-top: 8px;
 }
 .notice.warn {
-  background: #fdf1e3;
-  color: #8a5a16;
+  background: var(--signal-tint-strong);
+  color: var(--signal-bright);
 }
 .tag.add {
-  background: #e1f1e8;
-  color: #286f55;
+  background: var(--holo-tint-strong);
+  color: var(--holo);
 }
 </style>

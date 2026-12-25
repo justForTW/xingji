@@ -52,7 +52,7 @@ function kindLabel(kind: string): string {
 
 <style scoped>
 .timeline {
-  border-left: 2px solid #cee2d8;
+  border-left: 2px solid var(--border-strong);
   margin: 15px 0 0 8px;
   padding-left: 17px;
 }
@@ -72,10 +72,10 @@ function kindLabel(kind: string): string {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #3a8b73;
+  background: var(--holo);
 }
 .event.system:before {
-  background: #8aa5b8;
+  background: var(--surface-3);
 }
 .ehead {
   display: flex;
@@ -84,11 +84,11 @@ function kindLabel(kind: string): string {
   flex-wrap: wrap;
 }
 .ehead b {
-  color: #2c4a3e;
+  color: var(--text);
 }
 .ehead .op {
   padding: 2px 8px;
-  color: #246c58;
+  color: var(--holo-bright);
 }
 .eops {
   margin-left: auto;
@@ -97,12 +97,12 @@ function kindLabel(kind: string): string {
   gap: 4px;
 }
 .tag.sys {
-  background: #e8eef3;
-  color: #4a6478;
+  background: var(--info-tint);
+  color: var(--text-muted);
 }
 .content {
   margin: 6px 0 0;
-  color: #3b4a44;
+  color: var(--text);
   white-space: pre-wrap;
 }
 .summary {
@@ -112,12 +112,12 @@ function kindLabel(kind: string): string {
 .corrected {
   margin-top: 6px;
   padding: 8px 10px;
-  background: #f4f8f6;
+  background: var(--surface-2);
   border-radius: 7px;
 }
 .orig {
   margin-top: 4px;
-  color: #7d8f84;
+  color: var(--text-muted);
   font-size: 12px;
   text-decoration: line-through;
 }

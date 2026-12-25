@@ -124,7 +124,7 @@ function onSubmit() {
         <button type="button" @click="pickDirectory">选择目录…</button>
       </div>
 
-      <div v-if="error.message" class="wide notice" style="background: #fbe7e4; color: #a83d35">
+      <div v-if="error.message" class="wide notice" style="background:var(--danger-tint); color:var(--danger-bright)">
         {{ error.message }}
       </div>
     </form>

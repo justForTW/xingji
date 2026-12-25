@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { PhysicalFile } from '@/api/types'
 import { fileIconClass, formatSize, shortDate } from '@/lib/format'
+import { useVirtualList } from '@/composables/useVirtualList'
 import EmptyState from './EmptyState.vue'
 
 const props = withDefaults(
@@ -23,6 +24,18 @@ const emit = defineEmits<{
   (e: 'selectAll', checked: boolean): void
 }>()
 
+// S5 性能：文件表窗口化（>40 行时仅渲染视口内行 + 上下占位行，固定行高 52px）
+const ROW_H = 52
+const VIEWPORT_H = 460
+const VIRTUAL_THRESHOLD = 40
+const scrollEl = ref<HTMLElement | null>(null)
+const { visible, padTop, padBottom, enabled: virtualEnabled } = useVirtualList(
+  () => props.files,
+  scrollEl,
+  { itemHeight: ROW_H, maxHeight: VIEWPORT_H, threshold: VIRTUAL_THRESHOLD, overscan: 6 },
+)
+const colCount = computed(() => (props.selectable ? 6 : 5))
+
 const selectedSet = computed(() => new Set(props.selectedIds ?? []))
 const selectableFiles = computed(() => props.files.filter((f) => f.state === 'active'))
 const allSelected = computed(
@@ -36,8 +49,21 @@ function fullPath(f: PhysicalFile): string {
 </script>
 
 <template>
-  <div class="tablewrap">
+  <div
+    ref="scrollEl"
+    class="tablewrap vtable"
+    :style="virtualEnabled ? { maxHeight: VIEWPORT_H + 'px' } : undefined"
+    :data-virtual="virtualEnabled ? 'on' : 'off'"
+  >
     <table>
+      <colgroup>
+        <col v-if="selectable" style="width: 42px" />
+        <col />
+        <col style="width: 106px" />
+        <col style="width: 80px" />
+        <col style="width: 78px" />
+        <col style="width: 238px" />
+      </colgroup>
       <thead>
         <tr>
           <th v-if="selectable" class="checkcol">
@@ -56,7 +82,10 @@ function fullPath(f: PhysicalFile): string {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="f in files" :key="f.id" :class="{ missing: f.state === 'missing' }">
+        <tr v-if="virtualEnabled && padTop > 0" class="vspacer" :style="{ height: padTop + 'px' }">
+          <td :colspan="colCount"></td>
+        </tr>
+        <tr v-for="f in visible" :key="f.id" :class="{ missing: f.state === 'missing' }">
           <td v-if="selectable" class="checkcol">
             <input
               type="checkbox"
@@ -65,15 +94,17 @@ function fullPath(f: PhysicalFile): string {
               @change="emit('toggle', f.id, ($event.target as HTMLInputElement).checked)"
             />
           </td>
-          <td>
-            <span class="fileicon" :class="fileIconClass(f.ext)">{{ f.ext.toUpperCase() }}</span>
-            <span class="fname">{{ f.name }}</span>
-            <span v-if="f.state === 'missing'" class="tag cancel">缺失</span>
-            <span v-else-if="f.documentId != null" class="tag">已归组</span>
+          <td class="namecell">
+            <span class="namewrap">
+              <span class="fileicon" :class="fileIconClass(f.ext)">{{ f.ext.toUpperCase() }}</span>
+              <span class="fname" :title="fullPath(f)">{{ f.name }}</span>
+              <span v-if="f.state === 'missing'" class="tag cancel">缺失</span>
+              <span v-else-if="f.documentId != null" class="tag">已归组</span>
+            </span>
           </td>
           <td><small>{{ shortDate(f.mtime) }}</small></td>
-          <td><small>{{ formatSize(f.size) }}</small></td>
-          <td><small>{{ f.currentVersionLabel ?? '—' }}</small></td>
+          <td class="numcol"><small>{{ formatSize(f.size) }}</small></td>
+          <td class="numcol"><small>{{ f.currentVersionLabel ?? '—' }}</small></td>
           <td class="ops">
             <button class="ghost op" @click="emit('open', f)">打开</button>
             <button class="ghost op" @click="emit('locate', f)">定位</button>
@@ -85,6 +116,9 @@ function fullPath(f: PhysicalFile): string {
               移出
             </button>
           </td>
+        </tr>
+        <tr v-if="virtualEnabled && padBottom > 0" class="vspacer" :style="{ height: padBottom + 'px' }">
+          <td :colspan="colCount"></td>
         </tr>
       </tbody>
     </table>
@@ -100,54 +134,87 @@ function fullPath(f: PhysicalFile): string {
 .fileicon {
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 38px;
-  background: #e6effc;
-  border-radius: 6px;
-  color: #3471bb;
-  font-size: 10px;
+  width: 32px;
+  height: 34px;
+  flex: none;
+  background: var(--info-tint);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 5px;
+  color: #9bd9ff;
+  font-family: var(--font-data);
+  font-size: 9.5px;
   font-weight: 800;
+  letter-spacing: 0.02em;
   margin-right: 8px;
 }
 .fileicon.pdf {
-  background: #f9e8e4;
-  color: #a84d44;
+  background: var(--danger-tint);
+  border-color: rgba(244, 80, 106, 0.32);
+  color: var(--danger-bright);
 }
 .fileicon.xls {
-  background: #e0f0e2;
-  color: #398050;
+  background: var(--holo-tint);
+  border-color: rgba(45, 212, 191, 0.3);
+  color: var(--holo-bright);
 }
 .fileicon.ppt {
-  background: #fdeede;
-  color: #c0762a;
+  background: var(--signal-tint);
+  border-color: rgba(245, 165, 36, 0.32);
+  color: var(--signal-bright);
 }
 .fileicon.doc {
-  background: #e6effc;
-  color: #3471bb;
+  background: var(--info-tint);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #9bd9ff;
+}
+.tablewrap.vtable {
+  --vrow-h: 52px;
+}
+.namewrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
 }
 .fname {
-  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 500;
+  min-width: 0;
 }
-tr.missing {
-  opacity: 0.55;
+.namewrap .tag {
+  flex: none;
+  margin-left: 6px;
 }
-tr.missing .fname {
-  text-decoration: line-through;
+.checkcol {
+  text-align: center;
+}
+.numcol {
+  text-align: right;
 }
 .ops {
   white-space: nowrap;
+  text-align: right;
 }
 .op {
-  padding: 4px 8px;
-  color: #246c58;
+  padding: 4px 7px;
+  font-size: 12px;
+  color: var(--holo-bright);
 }
-.danger-text {
-  color: #a83d35;
+.op.danger-text {
+  color: var(--danger-bright);
 }
-.checkcol {
-  width: 34px;
+tr.missing .fname {
+  color: var(--text-faint);
+  text-decoration: line-through;
+  text-decoration-color: rgba(140, 154, 176, 0.5);
 }
-.checkcol input {
-  cursor: pointer;
+tr.missing .fileicon {
+  opacity: 0.45;
+}
+.vtable :deep(.vspacer td) {
+  background: transparent !important;
 }
 </style>

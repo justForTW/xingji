@@ -1729,6 +1729,21 @@ function runChatTurn(session: ChatSession, message: ChatMessage, draft: ChatRepl
   return jobId
 }
 
+// —— S5：任务删除辅助（删除任务 + 其子任务与关联数据库记录；真实磁盘文件保留在原地） ——
+function taskTreeIds(rootId: number): number[] {
+  const ids = [rootId]
+  let frontier = [rootId]
+  while (frontier.length > 0) {
+    const next = db.tasks
+      .filter((t) => t.parentId != null && frontier.includes(t.parentId))
+      .map((t) => t.id)
+      .filter((id) => !ids.includes(id))
+    ids.push(...next)
+    frontier = next
+  }
+  return ids
+}
+
 // —— S3 归档校验与活动辅助 ——
 const ACTIVITY_KIND_ACTION: Record<ActivityKind, string> = {
   work: '办理记录',
@@ -3737,6 +3752,28 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
     }
 
     // ===== S5：P1 增强 =====
+    case 'delete_task': {
+      const id = Number(args.id)
+      const task = db.tasks.find((t) => t.id === id)
+      if (!task) return err('NOT_FOUND', '任务不存在')
+      const ids = taskTreeIds(id)
+      const idSet = new Set(ids)
+      const wsIds = new Set(db.workspaces.filter((w) => idSet.has(w.taskId)).map((w) => w.id))
+      const docIds = new Set(db.documents.filter((d) => d.taskId != null && idSet.has(d.taskId)).map((d) => d.id))
+      // 清理任务及其子任务的数据库记录与绑定；本地磁盘上的真实文件不删除（mock 不触达文件系统）
+      db.tasks = db.tasks.filter((t) => !idSet.has(t.id))
+      db.workspaces = db.workspaces.filter((w) => !idSet.has(w.taskId))
+      db.physicalFiles = db.physicalFiles.filter((f) => !wsIds.has(f.workspaceId))
+      db.documents = db.documents.filter((d) => !docIds.has(d.id))
+      db.versions = db.versions.filter((v) => !docIds.has(v.documentId))
+      db.summaries = db.summaries.filter((s) => !docIds.has(s.documentId))
+      db.results = db.results.filter((r) => !idSet.has(r.taskId))
+      db.archives = db.archives.filter((a) => !idSet.has(a.taskId))
+      db.activities = db.activities.filter((a) => !idSet.has(a.taskId))
+      save()
+      return ok({ deleted: true })
+    }
+
     case 'search': {
       const query = String(args.query ?? '').trim()
       if (!query) return err('VALIDATION', '搜索关键词不能为空')

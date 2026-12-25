@@ -27,7 +27,7 @@ const desc = computed(() => (route.meta.desc as string) ?? '')
 .placeholder {
   padding: 70px 20px;
   text-align: center;
-  color: #71827b;
+  color: var(--text-muted);
 }
 .glyph {
   font-size: 42px;
@@ -35,7 +35,7 @@ const desc = computed(() => (route.meta.desc as string) ?? '')
 }
 .placeholder h2 {
   margin: 0 0 8px;
-  color: #142d25;
+  color: var(--text-head);
   font-size: 20px;
 }
 .pill {

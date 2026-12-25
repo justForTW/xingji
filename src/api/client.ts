@@ -146,6 +146,7 @@ export const client = {
   get_task: (id: number) => call<TaskDetail>('get_task', { id }),
   create_task: (input: CreateTaskInput) => callWithMessage<TaskDetail>('create_task', cleanArgs(input)),
   update_task: (input: UpdateTaskInput) => call<Task>('update_task', cleanArgs(input)),
+  delete_task: (id: number) => call<{ deleted: boolean }>('delete_task', { id }),
   transition_task: (input: TransitionTaskInput) => call<Task>('transition_task', cleanArgs(input)),
   add_subtask: (parentId: number, title: string, dueAt?: string | null) =>
     call<Task>('add_subtask', cleanArgs({ parentId, title, dueAt })),
