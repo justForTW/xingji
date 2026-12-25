@@ -1,29 +1,46 @@
-// 浏览器 mock 适配器（CONTRACT §5）：内存 + localStorage 持久化。
-// 样例数据与原型一致（W-026~W-033 八个任务、四个专题），校验规则与契约 §2 一致。
+// 浏览器 mock 适配器（CONTRACT §5 + CONTRACT-S2 §5）：内存 + localStorage 持久化。
+// 样例数据与原型一致（W-026~W-033 八个任务、四个专题；W-026 附带文件/文档/版本样例），校验规则与契约 §2 一致。
 import type {
   AppConfig,
+  BizKind,
   CmdResult,
+  Document,
   ErrorCode,
   FolderStrategy,
+  GroupSuggestion,
+  JobHandle,
+  JobInfo,
+  JobProgress,
+  JobStatus,
+  PhysicalFile,
   Priority,
   Task,
   TaskDetail,
   TaskStatus,
   Topic,
+  Version,
+  VersionKind,
+  WatchStatus,
   Workspace,
 } from './types'
 
-const LS_KEY = 'xingji.mock.v1'
+const LS_KEY = 'xingji.mock.v2'
 
 interface MockDb {
   config: AppConfig
   topics: Topic[]
   tasks: Task[]
   workspaces: Workspace[]
+  physicalFiles: PhysicalFile[]
+  documents: Document[]
+  versions: Version[]
   nextTopicId: number
   nextTaskId: number
   nextWorkspaceId: number
   nextCode: number
+  nextFileId: number
+  nextDocumentId: number
+  nextVersionId: number
 }
 
 function err<T = never>(code: ErrorCode, message: string): CmdResult<T> {
@@ -132,6 +149,71 @@ function seedTasks(): Task[] {
   })
 }
 
+function seedWorkspaces(): Workspace[] {
+  return [
+    {
+      id: 1,
+      taskId: 1,
+      rootPath: '~/Work/AI赋能研发/AICoding技术侧推广方案',
+      mode: 'primary',
+      status: 'active',
+      scannedAt: '2026-12-25 11:00:00',
+      createdAt: '2026-12-20 10:00:00',
+    },
+  ]
+}
+
+function seedFiles(): PhysicalFile[] {
+  return [
+    { id: 1, documentId: null, workspaceId: 1, relativePath: '01-任务要求/任务安排及修改意见.docx', folder: '01-任务要求', name: '任务安排及修改意见.docx', ext: 'docx', size: 38912, mtime: '2026-12-23 10:05:00', hash: 'sha256-rq1', state: 'active', currentVersionLabel: null, createdAt: '2026-12-23 10:05:00' },
+    { id: 2, documentId: null, workspaceId: 1, relativePath: '02-参考资料/同业AI编程工具调研.xlsx', folder: '02-参考资料', name: '同业AI编程工具调研.xlsx', ext: 'xlsx', size: 94208, mtime: '2026-12-24 11:35:00', hash: 'sha256-rq2', state: 'active', currentVersionLabel: null, createdAt: '2026-12-24 11:35:00' },
+    { id: 3, documentId: null, workspaceId: 1, relativePath: '02-参考资料/技术架构参考.pdf', folder: '02-参考资料', name: '技术架构参考.pdf', ext: 'pdf', size: 1468006, mtime: '2026-12-23 09:40:00', hash: 'sha256-rq3', state: 'active', currentVersionLabel: null, createdAt: '2026-12-23 09:40:00' },
+    { id: 4, documentId: null, workspaceId: 1, relativePath: '02-参考资料/智能研发工作台方案.pptx', folder: '02-参考资料', name: '智能研发工作台方案.pptx', ext: 'pptx', size: 2936012, mtime: '2026-12-24 17:20:00', hash: 'sha256-rq4', state: 'active', currentVersionLabel: null, createdAt: '2026-12-24 17:20:00' },
+    { id: 5, documentId: 1, workspaceId: 1, relativePath: '03-过程材料/关于AICoding技术侧推广方案的报告.docx', folder: '03-过程材料', name: '关于AICoding技术侧推广方案的报告.docx', ext: 'docx', size: 88064, mtime: '2026-12-25 09:16:00', hash: 'sha256-rq5', state: 'active', currentVersionLabel: 'V0.4', createdAt: '2026-12-23 15:10:00' },
+    { id: 6, documentId: null, workspaceId: 1, relativePath: '03-过程材料/旧版方案草稿.docx', folder: '03-过程材料', name: '旧版方案草稿.docx', ext: 'docx', size: 51200, mtime: '2026-12-20 00:00:00', hash: null, state: 'missing', currentVersionLabel: null, createdAt: '2026-12-20 00:00:00' },
+  ]
+}
+
+function seedDocuments(): Document[] {
+  return [
+    {
+      id: 1,
+      taskId: 1,
+      title: '关于AICoding技术侧推广方案的报告',
+      currentVersionId: 4,
+      fileCount: 1,
+      versionCount: 4,
+      createdAt: '2026-12-23 15:10:00',
+    },
+  ]
+}
+
+function seedVersions(): Version[] {
+  const base: Array<{ id: number; label: string; bizKind: BizKind; note: string; createdAt: string; size: number; current: boolean }> = [
+    { id: 1, label: 'V0.1', bizKind: '初稿', note: '形成报告基本框架', createdAt: '2026-12-23 15:10:00', size: 66560, current: false },
+    { id: 2, label: 'V0.2', bizKind: '修订稿', note: '补充技术侧前期探索情况', createdAt: '2026-12-24 10:28:00', size: 79872, current: false },
+    { id: 3, label: 'V0.3', bizKind: '汇报稿', note: '完善统一入口及模型接入方案', createdAt: '2026-12-24 16:42:00', size: 83968, current: false },
+    { id: 4, label: 'V0.4', bizKind: '自定义', note: '补充现有系统改造及工具建设任务', createdAt: '2026-12-25 09:16:00', size: 88064, current: true },
+  ]
+  return base.map((v) => ({
+    id: v.id,
+    documentId: 1,
+    fileId: 5,
+    blobHash: `sha256-${v.size}-${v.id}`,
+    label: v.label,
+    kind: 'business' as VersionKind,
+    note: v.note,
+    trigger: 'manual',
+    createdAt: v.createdAt,
+    protected: true,
+    restoredFrom: null,
+    size: v.size,
+    sourcePath: '03-过程材料/关于AICoding技术侧推广方案的报告.docx',
+    isCurrent: v.current,
+    bizKind: v.bizKind,
+  }))
+}
+
 function seedDb(): MockDb {
   return {
     config: {
@@ -141,14 +223,21 @@ function seedDb(): MockDb {
       versionAutoSave: true,
       retentionDays: 90,
       capacityMb: 1024,
+      ignoreRules: ['~$*', '.git', '.DS_Store'],
     },
     topics: seedTopics(),
     tasks: seedTasks(),
-    workspaces: [],
+    workspaces: seedWorkspaces(),
+    physicalFiles: seedFiles(),
+    documents: seedDocuments(),
+    versions: seedVersions(),
     nextTopicId: 5,
     nextTaskId: 9,
-    nextWorkspaceId: 1,
+    nextWorkspaceId: 2,
     nextCode: 34,
+    nextFileId: 7,
+    nextDocumentId: 2,
+    nextVersionId: 5,
   }
 }
 
@@ -201,12 +290,46 @@ function detailOf(task: Task): TaskDetail {
   const subtasks = db.tasks.filter((x) => x.parentId === task.id)
   const workspace = db.workspaces.find((w) => w.taskId === task.id) ?? null
   return {
-    task,
+    task: { ...task, fileCount: taskFileCount(task.id), versionCount: taskVersionCount(task.id) },
     subtasks,
     workspace,
-    fileCount: task.fileCount ?? 0,
-    versionCount: task.versionCount ?? 0,
+    fileCount: taskFileCount(task.id),
+    versionCount: taskVersionCount(task.id),
   }
+}
+
+function workspaceTaskId(wsId: number): number | null {
+  return db.workspaces.find((w) => w.id === wsId)?.taskId ?? null
+}
+function taskFileCount(taskId: number): number {
+  return db.physicalFiles.filter(
+    (f) => workspaceTaskId(f.workspaceId) === taskId && f.state === 'active',
+  ).length
+}
+function taskVersionCount(taskId: number): number {
+  return db.documents
+    .filter((d) => d.taskId === taskId)
+    .reduce((n, d) => n + db.versions.filter((v) => v.documentId === d.id).length, 0)
+}
+function docCounts(d: Document): Document {
+  return {
+    ...d,
+    fileCount: db.physicalFiles.filter((f) => f.documentId === d.id).length,
+    versionCount: db.versions.filter((v) => v.documentId === d.id).length,
+  }
+}
+function workspaceOfTask(taskId: number): Workspace | undefined {
+  return db.workspaces.find((w) => w.taskId === taskId)
+}
+function taskIdOfFile(f: PhysicalFile): number | null {
+  return workspaceTaskId(f.workspaceId)
+}
+function newestVersionId(vs: Version[]): number | null {
+  if (vs.length === 0) return null
+  return vs.reduce(
+    (m, v) => (v.createdAt > (vs.find((x) => x.id === m)?.createdAt ?? '') ? v.id : m),
+    vs[0].id,
+  )
 }
 
 function nextCode(): string {
@@ -336,6 +459,57 @@ function transition(task: Task, status: TaskStatus, reason?: string): CmdResult<
   return ok(task)
 }
 
+// —— 长任务作业 + 进度发布（S2）——
+let jobSeq = 0
+const jobs = new Map<string, JobInfo>()
+const progressListeners = new Set<(p: JobProgress) => void>()
+
+export function mockSubscribeProgress(listener: (p: JobProgress) => void): () => void {
+  progressListeners.add(listener)
+  return () => {
+    progressListeners.delete(listener)
+  }
+}
+function emitProgress(p: JobProgress): void {
+  progressListeners.forEach((l) => l(p))
+}
+
+function phaseLabel(phase: JobProgress['phase']): string {
+  switch (phase) {
+    case 'scanning':
+      return '扫描目录'
+    case 'hashing':
+      return '计算哈希'
+    case 'snapshotting':
+      return '写入快照'
+    case 'cleaning':
+      return '清理快照'
+  }
+}
+
+/** 模拟一个长任务：分步推送 progress，结束后置 completed 并执行回调。 */
+function startJob(kind: string, total: number, onComplete: () => void): string {
+  const jobId = `job-${++jobSeq}`
+  jobs.set(jobId, { jobId, kind, status: 'running' })
+  const phases: JobProgress['phase'][] =
+    kind === 'cleanup' ? ['cleaning'] : ['scanning', 'hashing', 'snapshotting']
+  let done = 0
+  const tick = () => {
+    done += 1
+    const phase = phases[Math.min(done - 1, phases.length - 1)]
+    emitProgress({ jobId, kind, phase, done, total, message: `${phaseLabel(phase)} ${done}/${total}` })
+    if (done >= total) {
+      onComplete()
+      jobs.set(jobId, { ...jobs.get(jobId)!, status: 'completed' })
+      emitProgress({ jobId, kind, phase, done: total, total, message: '完成' })
+    } else {
+      setTimeout(tick, 90)
+    }
+  }
+  setTimeout(tick, 50)
+  return jobId
+}
+
 // —— 命令分发 ——
 export function mockInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<CmdResult<T>> {
   const res = run(cmd, args) as CmdResult<T>
@@ -439,7 +613,9 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       } else {
         list = [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       }
-      return ok(list)
+      return ok(
+        list.map((t) => ({ ...t, fileCount: taskFileCount(t.id), versionCount: taskVersionCount(t.id) })),
+      )
     }
 
     case 'get_task': {
@@ -571,6 +747,235 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         db.workspaces.some((w) => path === w.rootPath || path.startsWith(w.rootPath))
       if (!allowed) return err('PERMISSION', '路径越界：仅限工作根目录或已绑定目录内')
       // 浏览器环境无法真正打开目录/文件，模拟成功。
+      return ok(undefined)
+    }
+
+    // ===== S2：文件与版本 =====
+    case 'scan_workspace': {
+      const taskId = Number(args.taskId)
+      const ws = workspaceOfTask(taskId)
+      if (!ws) return err('NOT_FOUND', '任务未绑定工作目录，无法扫描')
+      const total = Math.max(1, db.physicalFiles.filter((f) => f.workspaceId === ws.id).length)
+      const jobId = startJob('scan', total, () => {
+        ws.scannedAt = nowStamp()
+        save()
+      })
+      return ok<JobHandle>({ jobId })
+    }
+
+    case 'list_files': {
+      const taskId = Number(args.taskId)
+      const ws = workspaceOfTask(taskId)
+      if (!ws) return ok<PhysicalFile[]>([])
+      const folder = args.folder ? String(args.folder) : ''
+      const q = args.query ? String(args.query).trim().toLowerCase() : ''
+      const includeMissing = args.includeMissing === true
+      let list = db.physicalFiles.filter((f) => f.workspaceId === ws.id)
+      if (folder && folder !== '全部' && folder !== '全部文件') list = list.filter((f) => f.folder === folder)
+      if (q) list = list.filter((f) => f.name.toLowerCase().includes(q))
+      list = [...list].sort((a, b) => b.mtime.localeCompare(a.mtime))
+      return ok(includeMissing ? list : list.filter((f) => f.state === 'active'))
+    }
+
+    case 'get_watch_status': {
+      const roots = db.workspaces.filter((w) => w.status === 'active' && w.rootPath).map((w) => w.rootPath)
+      const lastScan = db.workspaces.reduce<string | null>(
+        (acc, w) => (w.scannedAt && (!acc || w.scannedAt > acc) ? w.scannedAt : acc),
+        null,
+      )
+      const status: WatchStatus = { running: true, watchedRoots: roots, lastEventAt: null, pendingRescan: false, lastScanAt: lastScan }
+      return ok(status)
+    }
+
+    case 'suggest_groups': {
+      const taskId = Number(args.taskId)
+      const ws = workspaceOfTask(taskId)
+      if (!ws) return ok<GroupSuggestion[]>([])
+      const docxs = db.physicalFiles.filter(
+        (f) => f.workspaceId === ws.id && f.ext === 'docx' && f.state === 'active' && f.documentId == null,
+      )
+      if (docxs.length < 2) return ok<GroupSuggestion[]>([])
+      return ok<GroupSuggestion[]>([
+        { fileIds: docxs.map((f) => f.id), reason: '同类型 Word 文档、名称相近，建议归入同一逻辑文档', title: '报告文档组' },
+      ])
+    }
+
+    case 'group_files': {
+      const fileIds = Array.isArray(args.fileIds) ? (args.fileIds as unknown[]).map(Number) : []
+      const files = db.physicalFiles.filter((f) => fileIds.includes(f.id))
+      if (files.length === 0) return err('INVALID_ARG', '未选择文件')
+      let docId = args.documentId != null ? Number(args.documentId) : null
+      if (docId != null) {
+        if (!db.documents.find((d) => d.id === docId)) return err('NOT_FOUND', '文档不存在')
+      } else {
+        const title = args.title ? String(args.title).trim() : files[0].name.replace(/\.[^.]+$/, '')
+        const doc: Document = {
+          id: db.nextDocumentId++,
+          taskId: taskIdOfFile(files[0]),
+          title,
+          currentVersionId: null,
+          fileCount: 0,
+          versionCount: 0,
+          createdAt: nowStamp(),
+        }
+        db.documents.push(doc)
+        docId = doc.id
+      }
+      for (const f of files) f.documentId = docId
+      save()
+      return ok(docCounts(db.documents.find((d) => d.id === docId)!))
+    }
+
+    case 'ungroup_file': {
+      const f = db.physicalFiles.find((x) => x.id === Number(args.fileId))
+      if (!f) return err('NOT_FOUND', '文件不存在')
+      f.documentId = null
+      save()
+      return ok(f)
+    }
+
+    case 'list_documents': {
+      const taskId = Number(args.taskId)
+      return ok(db.documents.filter((d) => d.taskId === taskId).map(docCounts))
+    }
+
+    case 'merge_documents': {
+      const source = db.documents.find((d) => d.id === Number(args.sourceId))
+      const target = db.documents.find((d) => d.id === Number(args.targetId))
+      if (!source || !target) return err('NOT_FOUND', '文档不存在')
+      for (const f of db.physicalFiles) if (f.documentId === source.id) f.documentId = target.id
+      for (const v of db.versions) if (v.documentId === source.id) v.documentId = target.id
+      db.documents = db.documents.filter((d) => d.id !== source.id)
+      const vs = db.versions.filter((v) => v.documentId === target.id)
+      target.currentVersionId = vs.length ? newestVersionId(vs) : null
+      save()
+      return ok(docCounts(target))
+    }
+
+    case 'split_document': {
+      const doc = db.documents.find((d) => d.id === Number(args.documentId))
+      if (!doc) return err('NOT_FOUND', '文档不存在')
+      const title = String(args.title ?? '').trim()
+      if (!title) return err('VALIDATION', '新文档标题不能为空')
+      const fileIds = Array.isArray(args.fileIds) ? (args.fileIds as unknown[]).map(Number) : []
+      const newDoc: Document = { id: db.nextDocumentId++, taskId: doc.taskId, title, currentVersionId: null, fileCount: 0, versionCount: 0, createdAt: nowStamp() }
+      db.documents.push(newDoc)
+      for (const f of db.physicalFiles) if (fileIds.includes(f.id) && f.documentId === doc.id) f.documentId = newDoc.id
+      save()
+      return ok(docCounts(newDoc))
+    }
+
+    case 'list_versions': {
+      const documentId = Number(args.documentId)
+      const kind = args.kind as VersionKind | undefined
+      let list = db.versions.filter((v) => v.documentId === documentId)
+      if (kind) list = list.filter((v) => v.kind === kind)
+      list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      const doc = db.documents.find((d) => d.id === documentId)
+      return ok(list.map((v) => ({ ...v, isCurrent: doc != null && doc.currentVersionId === v.id })))
+    }
+
+    case 'mark_version': {
+      const documentId = Number(args.documentId)
+      const doc = db.documents.find((d) => d.id === documentId)
+      if (!doc) return err('NOT_FOUND', '文档不存在')
+      const label = String(args.label ?? '').trim()
+      if (!label) return err('VALIDATION', '版本号不能为空')
+      if (db.versions.some((v) => v.documentId === documentId && v.label === label)) {
+        return err('CONFLICT', `版本号「${label}」已存在`)
+      }
+      const fileId = args.fileId != null ? Number(args.fileId) : null
+      const file = fileId != null
+        ? db.physicalFiles.find((f) => f.id === fileId)
+        : db.physicalFiles.find((f) => f.documentId === documentId && f.state === 'active')
+      const v: Version = {
+        id: db.nextVersionId++,
+        documentId,
+        fileId: file?.id ?? null,
+        blobHash: `sha256-${Date.now()}-${db.nextVersionId}`,
+        label,
+        kind: 'business',
+        note: (args.note as string) ?? null,
+        trigger: 'manual',
+        createdAt: nowStamp(),
+        protected: true,
+        restoredFrom: null,
+        size: file?.size ?? 0,
+        sourcePath: file?.relativePath ?? null,
+        isCurrent: true,
+        bizKind: (args.bizKind as string) ?? '自定义',
+      }
+      db.versions.forEach((x) => {
+        if (x.documentId === documentId) x.isCurrent = false
+      })
+      v.isCurrent = true
+      doc.currentVersionId = v.id
+      if (file) file.currentVersionLabel = label
+      db.versions.push(v)
+      save()
+      return ok(v)
+    }
+
+    case 'restore_version': {
+      const v = db.versions.find((x) => x.id === Number(args.versionId))
+      if (!v) return err('NOT_FOUND', '版本不存在')
+      const mode = args.mode === 'overwrite' ? 'overwrite' : 'save_as'
+      const restored: Version = {
+        id: db.nextVersionId++,
+        documentId: v.documentId,
+        fileId: v.fileId,
+        blobHash: v.blobHash,
+        label: mode === 'overwrite' && v.label ? v.label : `R-${String(db.nextVersionId).padStart(3, '0')}`,
+        kind: 'business',
+        note: `恢复自 ${v.label ?? `#${v.id}`}`,
+        trigger: 'restore',
+        createdAt: nowStamp(),
+        protected: false,
+        restoredFrom: v.id,
+        size: v.size,
+        sourcePath: v.sourcePath,
+        isCurrent: true,
+        bizKind: '自定义',
+      }
+      db.versions.forEach((x) => {
+        if (x.documentId === v.documentId) x.isCurrent = false
+      })
+      restored.isCurrent = true
+      const doc = db.documents.find((d) => d.id === v.documentId)
+      if (doc) doc.currentVersionId = restored.id
+      db.versions.push(restored)
+      save()
+      const path = args.targetPath ? String(args.targetPath) : v.sourcePath ?? ''
+      return ok({ newVersionId: restored.id, path, hash: v.blobHash })
+    }
+
+    case 'set_version_config': {
+      const cfg: AppConfig = { ...db.config }
+      if (args.versionAutoSave !== undefined) cfg.versionAutoSave = Boolean(args.versionAutoSave)
+      if (args.retentionDays !== undefined) cfg.retentionDays = Number(args.retentionDays)
+      if (args.capacityMb !== undefined) cfg.capacityMb = Number(args.capacityMb)
+      if (args.ignoreRules !== undefined) cfg.ignoreRules = Array.isArray(args.ignoreRules) ? (args.ignoreRules as string[]) : undefined
+      db.config = cfg
+      save()
+      return ok(db.config)
+    }
+
+    case 'cleanup_snapshots': {
+      const jobId = startJob('cleanup', 3, () => save())
+      return ok<JobHandle>({ jobId })
+    }
+
+    case 'get_job': {
+      const j = jobs.get(String(args.jobId))
+      if (!j) return err('NOT_FOUND', '作业不存在')
+      return ok(j)
+    }
+
+    case 'cancel_job': {
+      const jobId = String(args.jobId)
+      const j = jobs.get(jobId)
+      if (!j) return err('NOT_FOUND', '作业不存在')
+      jobs.set(jobId, { ...j, status: 'cancelled' })
       return ok(undefined)
     }
 

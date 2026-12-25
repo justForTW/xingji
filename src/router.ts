@@ -34,14 +34,14 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/files',
     name: 'files',
-    component: Placeholder,
-    meta: { title: '文件中心', nav: 'files', phase: 'S2', desc: '集中查看本地工作材料、文档及归档位置。' },
+    component: () => import('./pages/FilesPage.vue'),
+    meta: { title: '文件中心', nav: 'files' },
   },
   {
     path: '/versions',
     name: 'versions',
-    component: Placeholder,
-    meta: { title: '版本中心', nav: 'versions', phase: 'S2', desc: '追溯文档演变、识别关键稿件并恢复历史内容。' },
+    component: () => import('./pages/VersionsPage.vue'),
+    meta: { title: '版本中心', nav: 'versions' },
   },
   {
     path: '/archive',

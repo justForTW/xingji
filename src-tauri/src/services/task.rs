@@ -7,8 +7,15 @@ use crate::services::workspace;
 use rusqlite::{params, Connection, Row, ToSql};
 use std::collections::HashSet;
 
-const TASK_SELECT: &str = "SELECT id, code, topic_id, parent_id, title, source, requirement, acceptance, \
-    task_type, status, priority, start_at, due_at, completed_at, progress, note, created_at, updated_at FROM task";
+const TASK_SELECT: &str = "SELECT task.id, task.code, task.topic_id, task.parent_id, task.title, \
+    task.source, task.requirement, task.acceptance, task.task_type, task.status, task.priority, \
+    task.start_at, task.due_at, task.completed_at, task.progress, task.note, task.created_at, \
+    task.updated_at, \
+    (SELECT COUNT(*) FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
+     WHERE w.task_id = task.id AND pf.state = 'active') AS file_count, \
+    (SELECT COUNT(*) FROM version v JOIN document d ON d.id = v.document_id \
+     WHERE d.task_id = task.id) AS version_count \
+    FROM task";
 
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     let status = TaskStatus::parse(&row.get::<_, String>(9)?).map_err(super::to_sqlite_err)?;
@@ -32,11 +39,13 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         note: row.get(15)?,
         created_at: row.get(16)?,
         updated_at: row.get(17)?,
+        file_count: row.get(18)?,
+        version_count: row.get(19)?,
     })
 }
 
 pub(crate) fn task_by_id(conn: &Connection, id: i64) -> Result<Task> {
-    let sql = format!("{TASK_SELECT} WHERE id = ?1");
+    let sql = format!("{TASK_SELECT} WHERE task.id = ?1");
     conn.query_row(&sql, [id], task_from_row)
         .map_err(|e| super::map_query_error(e, "任务"))
 }
@@ -107,16 +116,13 @@ pub fn would_create_cycle(conn: &Connection, parent_id: i64, child_id: i64) -> R
 }
 
 pub fn list_tasks(conn: &Connection, input: &ListTasksInput) -> Result<Vec<Task>> {
-    let mut sql = String::from("SELECT t.id, t.code, t.topic_id, t.parent_id, t.title, t.source, \
-        t.requirement, t.acceptance, t.task_type, t.status, t.priority, t.start_at, t.due_at, \
-        t.completed_at, t.progress, t.note, t.created_at, t.updated_at \
-        FROM task t LEFT JOIN topic ON topic.id = t.topic_id WHERE 1=1");
+    let mut sql = format!("{TASK_SELECT} LEFT JOIN topic ON topic.id = task.topic_id WHERE 1=1");
     let mut vals: Vec<Box<dyn ToSql>> = Vec::new();
 
     if let Some(q) = &input.query {
         let q = q.trim();
         if !q.is_empty() {
-            sql.push_str(" AND (t.title LIKE ? OR t.code LIKE ? OR topic.name LIKE ?)");
+            sql.push_str(" AND (task.title LIKE ? OR task.code LIKE ? OR topic.name LIKE ?)");
             let like = format!("%{q}%");
             vals.push(Box::new(like.clone()));
             vals.push(Box::new(like.clone()));
@@ -124,23 +130,23 @@ pub fn list_tasks(conn: &Connection, input: &ListTasksInput) -> Result<Vec<Task>
         }
     }
     if let Some(s) = input.status.as_ref().filter(|s| !s.trim().is_empty()) {
-        sql.push_str(" AND t.status = ?");
+        sql.push_str(" AND task.status = ?");
         vals.push(Box::new(s.clone()));
     }
     if let Some(p) = input.priority.as_ref().filter(|p| !p.trim().is_empty()) {
-        sql.push_str(" AND t.priority = ?");
+        sql.push_str(" AND task.priority = ?");
         vals.push(Box::new(p.clone()));
     }
     if let Some(t) = input.topic_id {
-        sql.push_str(" AND t.topic_id = ?");
+        sql.push_str(" AND task.topic_id = ?");
         vals.push(Box::new(t));
     }
     if input.top_level.unwrap_or(false) {
-        sql.push_str(" AND t.parent_id IS NULL");
+        sql.push_str(" AND task.parent_id IS NULL");
     }
     match input.sort.as_deref() {
-        Some("due") => sql.push_str(" ORDER BY (t.due_at IS NULL) ASC, t.due_at ASC, t.id DESC"),
-        _ => sql.push_str(" ORDER BY t.updated_at DESC, t.id DESC"),
+        Some("due") => sql.push_str(" ORDER BY (task.due_at IS NULL) ASC, task.due_at ASC, task.id DESC"),
+        _ => sql.push_str(" ORDER BY task.updated_at DESC, task.id DESC"),
     }
 
     let refs: Vec<&dyn ToSql> = vals.iter().map(|v| v.as_ref() as &dyn ToSql).collect();
@@ -155,7 +161,7 @@ pub fn list_tasks(conn: &Connection, input: &ListTasksInput) -> Result<Vec<Task>
 
 fn list_subtasks(conn: &Connection, parent_id: i64) -> Result<Vec<Task>> {
     let mut stmt = conn.prepare(&format!(
-        "{TASK_SELECT} WHERE parent_id = ?1 ORDER BY id ASC"
+        "{TASK_SELECT} WHERE task.parent_id = ?1 ORDER BY task.id ASC"
     ))?;
     let rows = stmt.query_map([parent_id], task_from_row)?;
     let mut out = Vec::new();
@@ -170,11 +176,11 @@ pub fn get_task(conn: &Connection, id: i64) -> Result<TaskDetail> {
     let subtasks = list_subtasks(conn, id)?;
     let workspace = workspace::primary_for_task(conn, id)?;
     Ok(TaskDetail {
+        file_count: task.file_count,
+        version_count: task.version_count,
         task,
         subtasks,
         workspace,
-        file_count: 0,
-        version_count: 0,
     })
 }
 

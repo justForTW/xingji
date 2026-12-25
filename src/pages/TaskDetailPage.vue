@@ -2,26 +2,40 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import type { Priority, TaskStatus } from '@/api/types'
+import type { PhysicalFile, Priority, TaskStatus, Version } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useTopicsStore } from '@/stores/topics'
+import { useFilesStore } from '@/stores/files'
+import { useVersionsStore } from '@/stores/versions'
 import { STATUS_DOT } from '@/lib/meta'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import ProgressBar from '@/components/ProgressBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
+import FolderTree from '@/components/FolderTree.vue'
+import FileTable from '@/components/FileTable.vue'
+import VersionTable from '@/components/VersionTable.vue'
 
 type Tab = '任务详情' | '工作文件' | '文档版本' | '办理记录'
 const TABS: Tab[] = ['任务详情', '工作文件', '文档版本', '办理记录']
 const ALL_STATUSES: TaskStatus[] = ['待办', '进行中', '待验收', '已完成', '已取消']
 const ALL_PRIORITIES: Priority[] = ['普通', '高', '紧急']
+const FILE_FOLDERS = [
+  { key: '全部', label: '全部文件' },
+  { key: '01-任务要求', label: '01-任务要求' },
+  { key: '02-参考资料', label: '02-参考资料' },
+  { key: '03-过程材料', label: '03-过程材料' },
+  { key: '04-正式成果', label: '04-正式成果' },
+]
 
 const route = useRoute()
 const router = useRouter()
 const tasks = useTasksStore()
 const topics = useTopicsStore()
+const files = useFilesStore()
+const versions = useVersionsStore()
 const { detail, detailLoading } = storeToRefs(tasks)
 
 const activeTab = ref<Tab>('任务详情')
@@ -30,6 +44,8 @@ const localPriority = ref<Priority>('普通')
 const localProgress = ref(0)
 const newSubtask = ref('')
 const reason = reactive({ open: false, status: '待办' as TaskStatus, text: '' })
+const fileFolder = ref('全部')
+const docId = ref<number | null>(null)
 
 const taskId = computed(() => Number(route.params.id))
 
@@ -55,6 +71,7 @@ const statusOptions = computed(() => ALL_STATUSES)
 onMounted(async () => {
   await topics.fetchList()
   await load()
+  await loadS2()
 })
 
 async function load() {
@@ -64,6 +81,42 @@ async function load() {
   } catch (e) {
     toast(errorMessage(e), 'error')
   }
+}
+
+async function loadS2() {
+  const id = taskId.value
+  await files.fetchFiles(id, undefined, undefined, true)
+  await files.fetchDocuments(id)
+  docId.value = files.documents.length > 0 ? files.documents[0].id : null
+}
+
+watch(fileFolder, () => {
+  void files.fetchFiles(taskId.value, fileFolder.value === '全部' ? undefined : fileFolder.value, undefined, true)
+})
+watch(docId, async (id) => {
+  if (id != null) await versions.fetchVersions({ documentId: id })
+})
+
+async function openWorkFile(f: PhysicalFile) {
+  const ws = detail.value?.workspace
+  if (!ws) {
+    toast('该任务未绑定本地目录', 'info')
+    return
+  }
+  await client.open_path(`${ws.rootPath}/${f.relativePath}`)
+  if (!isTauri()) toast('已模拟打开文件', 'success')
+}
+async function locateWorkFile(f: PhysicalFile) {
+  const ws = detail.value?.workspace
+  if (!ws) return
+  await client.open_path(`${ws.rootPath}/${f.folder}`)
+  if (!isTauri()) toast('已模拟定位所在目录', 'success')
+}
+function onVersionDetail(v: Version) {
+  toast(`${v.label ?? `#${v.id}`}：${v.note ?? '无修改说明'}`, 'info')
+}
+function onVersionRestore() {
+  router.push({ name: 'versions' })
 }
 
 async function doTransition(status: TaskStatus, r?: string) {

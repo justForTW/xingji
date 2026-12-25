@@ -1,21 +1,36 @@
 // 前端 API 层（CONTRACT §5）：解包络，ok=false 抛 ApiError。
 // 检测 window.__TAURI_INTERNALS__：存在→真实 invoke；不存在→ mock。
 import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type {
   AppConfig,
   CmdResult,
   CreateTaskInput,
   CreateTopicInput,
+  Document,
+  GroupFilesInput,
+  GroupSuggestion,
+  JobHandle,
+  JobInfo,
+  JobProgress,
+  ListFilesInput,
   ListTasksInput,
+  ListVersionsInput,
+  MarkVersionInput,
+  PhysicalFile,
+  RestoreVersionInput,
+  SetVersionConfigInput,
   Task,
   TaskDetail,
   Topic,
   TransitionTaskInput,
   UpdateTaskInput,
   UpdateTopicInput,
+  Version,
+  WatchStatus,
   Workspace,
 } from './types'
-import { mockInvoke } from './mock'
+import { mockInvoke, mockSubscribeProgress } from './mock'
 
 /** 当前是否运行在 Tauri 桌面壳内。 */
 export function isTauri(): boolean {
@@ -91,4 +106,34 @@ export const client = {
 
   bind_workspace: (taskId: number, path: string) => call<Workspace>('bind_workspace', { taskId, path }),
   open_path: (path: string) => call<void>('open_path', { path }),
+
+  // ===== S2：文件与版本 =====
+  scan_workspace: (taskId: number) => call<JobHandle>('scan_workspace', { taskId }),
+  list_files: (input: ListFilesInput) => call<PhysicalFile[]>('list_files', cleanArgs(input)),
+  get_watch_status: () => call<WatchStatus>('get_watch_status'),
+  suggest_groups: (taskId: number) => call<GroupSuggestion[]>('suggest_groups', { taskId }),
+  group_files: (input: GroupFilesInput) => call<Document>('group_files', cleanArgs(input)),
+  ungroup_file: (fileId: number) => call<PhysicalFile>('ungroup_file', { fileId }),
+  list_documents: (taskId: number) => call<Document[]>('list_documents', { taskId }),
+  merge_documents: (sourceId: number, targetId: number) =>
+    call<Document>('merge_documents', { sourceId, targetId }),
+  split_document: (documentId: number, fileIds: number[], title: string) =>
+    call<Document>('split_document', { documentId, fileIds, title }),
+  list_versions: (input: ListVersionsInput) => call<Version[]>('list_versions', cleanArgs(input)),
+  mark_version: (input: MarkVersionInput) => call<Version>('mark_version', cleanArgs(input)),
+  restore_version: (input: RestoreVersionInput) =>
+    call<{ newVersionId: number; path: string; hash: string }>('restore_version', cleanArgs(input)),
+  set_version_config: (input: SetVersionConfigInput) =>
+    call<AppConfig>('set_version_config', cleanArgs(input)),
+  cleanup_snapshots: () => call<JobHandle>('cleanup_snapshots'),
+  get_job: (jobId: string) => call<JobInfo>('get_job', { jobId }),
+  cancel_job: (jobId: string) => call<void>('cancel_job', { jobId }),
+}
+
+/** 订阅 job://progress 长任务进度；Tauri 走事件监听，浏览器走 mock 发布订阅。返回取消订阅函数。 */
+export function subscribeJobProgress(handler: (p: JobProgress) => void): Promise<UnlistenFn> {
+  if (isTauri()) {
+    return listen<JobProgress>('job://progress', (e) => handler(e.payload))
+  }
+  return Promise.resolve(mockSubscribeProgress(handler))
 }

@@ -147,6 +147,8 @@ pub struct Task {
     pub note: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub file_count: i64,
+    pub version_count: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -246,4 +248,214 @@ pub struct ListTasksInput {
 pub struct CreateTaskOutput {
     pub detail: TaskDetail,
     pub warning: Option<String>,
+}
+
+// ===== S2：文件与版本（契约 S2 §2）=====
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum FileState {
+    #[serde(rename = "active")]
+    Active,
+    #[serde(rename = "missing")]
+    Missing,
+}
+
+impl FileState {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "active" => Ok(FileState::Active),
+            "missing" => Ok(FileState::Missing),
+            _ => Err(AppError::Internal(format!("未知文件状态：{s}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum VersionKind {
+    #[serde(rename = "snapshot")]
+    Snapshot,
+    #[serde(rename = "business")]
+    Business,
+}
+
+impl VersionKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            VersionKind::Snapshot => "snapshot",
+            VersionKind::Business => "business",
+        }
+    }
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "snapshot" => Ok(VersionKind::Snapshot),
+            "business" => Ok(VersionKind::Business),
+            _ => Err(AppError::Internal(format!("未知版本类型：{s}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum JobStatus {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "completed")]
+    Completed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+}
+
+impl JobStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            JobStatus::Running => "running",
+            JobStatus::Completed => "completed",
+            JobStatus::Failed => "failed",
+            JobStatus::Cancelled => "cancelled",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhysicalFile {
+    pub id: i64,
+    pub document_id: Option<i64>,
+    pub workspace_id: i64,
+    pub relative_path: String,
+    pub folder: String,
+    pub name: String,
+    pub ext: String,
+    pub size: i64,
+    pub mtime: Option<String>,
+    pub hash: Option<String>,
+    pub state: FileState,
+    pub current_version_label: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Document {
+    pub id: i64,
+    pub task_id: Option<i64>,
+    pub title: String,
+    pub current_version_id: Option<i64>,
+    pub file_count: i64,
+    pub version_count: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Version {
+    pub id: i64,
+    pub document_id: i64,
+    pub file_id: Option<i64>,
+    pub blob_hash: String,
+    pub label: Option<String>,
+    pub kind: VersionKind,
+    pub note: Option<String>,
+    pub trigger: Option<String>,
+    pub created_at: String,
+    pub protected: bool,
+    pub restored_from: Option<i64>,
+    pub size: i64,
+    pub source_path: Option<String>,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchStatus {
+    pub running: bool,
+    pub watched_roots: Vec<String>,
+    pub last_event_at: Option<String>,
+    pub pending_rescan: bool,
+    pub last_scan_at: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupSuggestion {
+    pub file_ids: Vec<i64>,
+    pub reason: String,
+    pub title: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobId {
+    pub job_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobInfo {
+    pub job_id: String,
+    pub kind: String,
+    pub status: JobStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressEvent {
+    pub job_id: String,
+    pub kind: String,
+    pub phase: String,
+    pub done: usize,
+    pub total: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreResult {
+    pub new_version_id: i64,
+    pub path: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    pub added: i64,
+    pub updated: i64,
+    pub missing: i64,
+    pub snapshotted: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupResult {
+    pub removed_versions: i64,
+    pub removed_blobs: i64,
+    pub freed_bytes: i64,
+}
+
+/// scan/cleanup 后台任务的回调进度。
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub phase: String,
+    pub done: usize,
+    pub total: usize,
+    pub message: String,
+}
+
+impl Progress {
+    pub fn new(phase: &str, done: usize, total: usize, message: &str) -> Self {
+        Progress {
+            phase: phase.to_string(),
+            done,
+            total,
+            message: message.to_string(),
+        }
+    }
 }

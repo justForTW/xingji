@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { client, errorMessage } from '@/api/client'
-import type { AppConfig } from '@/api/types'
+import type { AppConfig, SetVersionConfigInput } from '@/api/types'
 
 export const useConfigStore = defineStore('config', () => {
   const config = ref<AppConfig | null>(null)
@@ -26,5 +26,10 @@ export const useConfigStore = defineStore('config', () => {
     return config.value
   }
 
-  return { config, loading, error, fetchConfig, setRoot }
+  async function setVersionConfig(input: SetVersionConfigInput) {
+    config.value = await client.set_version_config(input)
+    return config.value
+  }
+
+  return { config, loading, error, fetchConfig, setRoot, setVersionConfig }
 })

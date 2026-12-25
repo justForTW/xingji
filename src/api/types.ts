@@ -95,6 +95,7 @@ export interface AppConfig {
   versionAutoSave: boolean
   retentionDays: number
   capacityMb: number
+  ignoreRules?: string[]
 }
 
 // —— 命令入参（§4）——
@@ -158,4 +159,138 @@ export interface TransitionTaskInput {
   id: number
   status: TaskStatus
   reason?: string
+}
+
+// ===== S2：文件与版本（CONTRACT-S2.md v2，已冻结） =====
+
+export type FileState = 'active' | 'missing'
+export type VersionKind = 'snapshot' | 'business'
+export type BizKind = '初稿' | '修订稿' | '汇报稿' | '定稿' | '自定义'
+export type JobStatus = 'running' | 'completed' | 'failed' | 'cancelled'
+export type JobPhase = 'scanning' | 'hashing' | 'snapshotting' | 'cleaning'
+
+export interface PhysicalFile {
+  id: number
+  documentId: number | null
+  workspaceId: number
+  relativePath: string
+  folder: string
+  name: string
+  ext: string
+  size: number
+  mtime: string
+  hash: string | null
+  state: FileState
+  currentVersionLabel: string | null
+  createdAt: string
+}
+
+export interface Document {
+  id: number
+  taskId: number | null
+  title: string
+  currentVersionId: number | null
+  fileCount: number
+  versionCount: number
+  createdAt: string
+}
+
+export interface Version {
+  id: number
+  documentId: number
+  fileId: number | null
+  blobHash: string
+  label: string | null
+  kind: VersionKind
+  note: string | null
+  trigger: string | null
+  createdAt: string
+  protected: boolean
+  restoredFrom: number | null
+  size: number
+  sourcePath: string | null
+  isCurrent: boolean
+  // S2 前端展示扩展：mark_version 的 bizKind（版本类型）；契约 Version 未列，mock/展示使用。
+  bizKind?: string | null
+}
+
+export interface WatchStatus {
+  running: boolean
+  watchedRoots: string[]
+  lastEventAt: string | null
+  pendingRescan: boolean
+  lastScanAt: string | null
+}
+
+export interface GroupSuggestion {
+  fileIds: number[]
+  reason: string
+  title: string
+}
+
+export interface JobInfo {
+  jobId: string
+  kind: string
+  status: JobStatus
+  result?: unknown
+  errorCode?: string
+  message?: string
+}
+
+export interface JobProgress {
+  jobId: string
+  kind: string
+  phase: JobPhase
+  done: number
+  total: number
+  message: string
+}
+
+export interface JobHandle {
+  jobId: string
+}
+
+// —— S2 命令入参 ——
+export interface ListFilesInput {
+  taskId: number
+  folder?: string
+  query?: string
+  includeMissing?: boolean
+}
+export interface ListVersionsInput {
+  documentId: number
+  kind?: VersionKind
+}
+export interface MarkVersionInput {
+  documentId: number
+  fileId?: number | null
+  versionId?: number | null
+  label: string
+  note?: string | null
+  bizKind: BizKind
+}
+export interface RestoreVersionInput {
+  versionId: number
+  mode: 'save_as' | 'overwrite'
+  targetPath?: string
+}
+export interface GroupFilesInput {
+  fileIds: number[]
+  documentId?: number | null
+  title?: string
+}
+export interface MergeDocumentsInput {
+  sourceId: number
+  targetId: number
+}
+export interface SplitDocumentInput {
+  documentId: number
+  fileIds: number[]
+  title: string
+}
+export interface SetVersionConfigInput {
+  versionAutoSave?: boolean
+  retentionDays?: number
+  capacityMb?: number
+  ignoreRules?: string[]
 }

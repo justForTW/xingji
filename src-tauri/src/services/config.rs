@@ -8,6 +8,7 @@ pub const KEY_SNAPSHOT_DIR: &str = "snapshotDir";
 pub const KEY_VERSION_AUTO_SAVE: &str = "versionAutoSave";
 pub const KEY_RETENTION_DAYS: &str = "retentionDays";
 pub const KEY_CAPACITY_MB: &str = "capacityMb";
+pub const KEY_IGNORE_RULES: &str = "ignoreRules";
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     let mut stmt = conn.prepare("SELECT value FROM config WHERE key = ?1")?;
@@ -43,6 +44,7 @@ pub fn ensure_defaults(conn: &Connection, data_dir: &str, snapshot_dir: &str) ->
         (KEY_VERSION_AUTO_SAVE, "true"),
         (KEY_RETENTION_DAYS, "30"),
         (KEY_CAPACITY_MB, "1024"),
+        (KEY_IGNORE_RULES, ""),
     ];
     for (k, v) in seed {
         if get(conn, k)?.is_none() {
@@ -89,6 +91,35 @@ pub fn set_root(conn: &Connection, path: &str) -> Result<AppConfig> {
         });
     }
     set(conn, KEY_ROOT_PATH, path)?;
+    get_config(conn)
+}
+
+/// S2：更新版本相关配置（仅在入参非 None 时覆盖对应项）。
+pub fn set_version_config(
+    conn: &Connection,
+    version_auto_save: Option<bool>,
+    retention_days: Option<i64>,
+    capacity_mb: Option<i64>,
+    ignore_rules: Option<String>,
+) -> Result<AppConfig> {
+    if let Some(v) = version_auto_save {
+        set(conn, KEY_VERSION_AUTO_SAVE, if v { "true" } else { "false" })?;
+    }
+    if let Some(d) = retention_days {
+        if d < 0 {
+            return Err(AppError::InvalidArg("保留天数不能为负".into()));
+        }
+        set(conn, KEY_RETENTION_DAYS, &d.to_string())?;
+    }
+    if let Some(m) = capacity_mb {
+        if m <= 0 {
+            return Err(AppError::InvalidArg("容量上限须为正".into()));
+        }
+        set(conn, KEY_CAPACITY_MB, &m.to_string())?;
+    }
+    if let Some(r) = ignore_rules {
+        set(conn, KEY_IGNORE_RULES, &r)?;
+    }
     get_config(conn)
 }
 

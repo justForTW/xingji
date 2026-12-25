@@ -29,6 +29,9 @@ pub fn open_in_memory() -> Result<Connection> {
 fn configure(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(AppError::Db)?;
+    // 后台任务（独立连接）与命令并发写时需要忙等待。
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")
+        .map_err(AppError::Db)?;
     // WAL 持久化于库文件；内存库返回 "memory"，无害。
     let _mode: String = conn
         .query_row("PRAGMA journal_mode=WAL;", [], |row| row.get(0))
