@@ -201,6 +201,9 @@ pub fn run_turn(
     emit("status", json!({ "status": "running" }));
 
     let mut current_msg: Option<i64> = None;
+    let mut cited: Vec<(i64, String)> = Vec::new();
+    let mut call_info: HashMap<String, (String, Value)> = HashMap::new();
+    let local_tools = carrier.executes_tools_locally();
     loop {
         if cancel.load(Ordering::Relaxed) {
             carrier.cancel();
@@ -218,14 +221,31 @@ pub fn run_turn(
         match ev {
             harness::CarrierEvent::Status(s) => emit("status", json!({ "status": s })),
             harness::CarrierEvent::ToolCall { id, tool, args } => {
-                let result = tools::dispatch(conn, &tool, &args);
-                let (status, payload) = match &result {
-                    Ok(v) => ("ok", v.clone()),
-                    Err(e) => ("denied", json!({ "error": e.to_string() })),
-                };
+                call_info.insert(id.clone(), (tool.clone(), args.clone()));
+                if local_tools {
+                    let result = tools::dispatch(conn, &tool, &args);
+                    let (status, payload) = match &result {
+                        Ok(v) => ("ok", v.clone()),
+                        Err(e) => ("denied", json!({ "error": e.to_string() })),
+                    };
+                    add_tool_call(conn, session_id, current_msg, &tool, status)?;
+                    let _ = carrier.tool_result(&id, payload.clone());
+                    emit("tool_call", json!({ "tool": tool, "status": status, "result": payload }));
+                } else {
+                    // 真实载体：工具经 MCP 桥接由 DSH 执行；此处仅记录 + 从文件访问推导引用
+                    if let Some(c) = derive_citation(conn, &tool, &args) {
+                        if !cited.iter().any(|(f, _)| *f == c.0) {
+                            cited.push(c);
+                        }
+                    }
+                    emit("tool_call", json!({ "tool": tool, "status": "running" }));
+                }
+            }
+            harness::CarrierEvent::ToolResult { call_id, is_error, text } => {
+                let tool = call_info.get(&call_id).map(|(t, _)| t.clone()).unwrap_or_default();
+                let status = if is_error { "denied" } else { "ok" };
                 add_tool_call(conn, session_id, current_msg, &tool, status)?;
-                let _ = carrier.tool_result(&id, payload.clone());
-                emit("tool_call", json!({ "tool": tool, "status": status, "result": payload }));
+                emit("tool_call", json!({ "tool": tool, "status": status, "result": text }));
             }
             harness::CarrierEvent::Message { role, content } => {
                 let mid = add_message(conn, session_id, &role, Some(&content), Some("completed"))?;
@@ -246,8 +266,16 @@ pub fn run_turn(
             harness::CarrierEvent::Error(m) => emit("error", json!({ "message": m })),
             harness::CarrierEvent::Done { final_response } => {
                 if current_msg.is_none() && !final_response.is_empty() {
-                    add_message(conn, session_id, "assistant", Some(&final_response), Some("completed"))?;
+                    let mid = add_message(conn, session_id, "assistant", Some(&final_response), Some("completed"))?;
+                    current_msg = Some(mid);
                     emit("message", json!({ "role": "assistant", "content": final_response }));
+                }
+                // 真实载体：把工具访问推导的引用附到最终消息
+                if let Some(mid) = current_msg {
+                    for (fid, loc) in &cited {
+                        add_citation(conn, mid, Some(*fid), None, loc)?;
+                        emit("citation", json!({ "fileId": fid, "locator": loc }));
+                    }
                 }
                 emit("status", json!({ "status": "idle" }));
                 break;
@@ -255,4 +283,16 @@ pub fn run_turn(
         }
     }
     Ok(())
+}
+
+/// 从受控文件工具调用推导引用（仅授权文件）。工具名可能带 mcp__<server>__ 前缀。
+fn derive_citation(conn: &Connection, tool: &str, args: &Value) -> Option<(i64, String)> {
+    let raw = tool.rsplit("__").next().unwrap_or(tool);
+    if !matches!(raw, "list_dir" | "search_files" | "read_file") {
+        return None;
+    }
+    let path = args.get("path").and_then(|p| p.as_str())?;
+    let canon = permission::check_path(conn, path).ok()?;
+    let fid = file::file_id_by_abs_path(conn, &canon).ok()??;
+    Some((fid, canon.to_string_lossy().into_owned()))
 }
