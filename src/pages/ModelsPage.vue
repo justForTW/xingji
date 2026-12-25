@@ -35,6 +35,7 @@ const savingRoutes = ref(false)
 // —— 模型新增/编辑 ——
 const modalOpen = ref(false)
 const editingId = ref<number | null>(null)
+const editingSecretRef = ref<string | null>(null)
 const form = reactive({
   name: '',
   provider: '',
@@ -100,6 +101,7 @@ function syncRouteForms() {
 // —— 模型服务操作 ——
 function openAdd() {
   editingId.value = null
+  editingSecretRef.value = null
   Object.assign(form, {
     name: '',
     provider: '',
@@ -119,6 +121,7 @@ function openAdd() {
 
 function openEdit(m: Model) {
   editingId.value = m.id
+  editingSecretRef.value = m.secretRef
   Object.assign(form, {
     name: m.name,
     provider: m.provider,
@@ -156,25 +159,25 @@ async function submitModel() {
   }
   savingModel.value = true
   try {
-    const saved = await modelsStore.saveModel({
+    // 凭据流程：先 store_credential 写入系统钥匙串（明文不回显、不落库），再 save_model 带 secretRef 关联。
+    let secretRef: string | undefined
+    if (form.secret.trim()) {
+      secretRef = editingSecretRef.value ?? `model:cred-${Date.now()}`
+      await modelsStore.storeCredential(secretRef, form.secret)
+    }
+    await modelsStore.saveModel({
       id: editingId.value ?? undefined,
       name: form.name.trim(),
       provider: form.provider.trim(),
       protocol: form.protocol,
       baseUrl: form.baseUrl.trim(),
       modelKey: form.modelKey.trim(),
+      secretRef,
       contextLimit: form.contextLimit,
       capabilities: form.capabilities.trim() || null,
       timeoutMs: form.timeoutMs,
       enabled: form.enabled,
     })
-    if (form.secret.trim()) {
-      if (!saved.credentialRef) {
-        form.error = '模型缺少凭据引用，无法保存凭据'
-        return
-      }
-      await modelsStore.storeCredential(saved.credentialRef, form.secret)
-    }
     form.secret = ''
     modalOpen.value = false
     toast(editingId.value == null ? '模型服务已新增' : '模型服务已更新', 'success')
@@ -527,7 +530,7 @@ function scenarioLabel(s: ModelScenario): string {
         <input v-model="form.capabilities" placeholder="对话 · 工具调用 · JSON" />
       </label>
       <label class="wide">
-        凭据（{{ editingId == null ? '保存后写入系统钥匙串' : form.hasCredential ? '已配置，不回显' : '未配置' }}）
+        凭据（{{ editingId == null ? '先写入系统钥匙串再关联' : form.hasCredential ? '已配置，不回显' : '未配置' }})
         <input
           v-model="form.secret"
           type="password"

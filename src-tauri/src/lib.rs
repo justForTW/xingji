@@ -96,6 +96,15 @@ pub fn run() {
             commands::restore_backup,
             commands::get_diagnostics,
             commands::export_logs,
+            commands::list_models,
+            commands::save_model,
+            commands::delete_model,
+            commands::set_model_enabled,
+            commands::store_credential,
+            commands::test_model,
+            commands::set_model_route,
+            commands::get_model_routes,
+            commands::query_model_metrics,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -51,7 +51,7 @@ export const useModelsStore = defineStore('models', () => {
   /** 凭据单独写入钥匙串（仅传引用），不回显、不落库。 */
   async function storeCredential(ref: string, secret: string) {
     await client.store_credential({ ref, secret })
-    const target = models.value.find((m) => m.credentialRef === ref)
+    const target = models.value.find((m) => m.secretRef === ref)
     if (target) target.hasCredential = true
   }
 

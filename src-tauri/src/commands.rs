@@ -3,9 +3,10 @@ use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AppConfig, Archive, ArchiveValidation, CreateTaskInput, DeleteResult, Diagnostics,
-    Document, GroupSuggestion, JobId, JobInfo, ListTasksInput, OpenPathResult, PhysicalFile,
-    Progress, ProgressEvent, RestoreResult, Task, TaskDetail, TaskResult, Topic, UpdateTaskInput,
-    VerifyResult, Version, WatchStatus, Workspace,
+    Document, GroupSuggestion, JobId, JobInfo, ListTasksInput, Metrics, Model, ModelRoute,
+    OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult, SaveModelInput, Task,
+    TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput, VerifyResult, Version, WatchStatus,
+    Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -689,5 +690,97 @@ pub fn export_logs(state: State<Db>, dest_path: String) -> CmdResult<OpenPathRes
     handle(&state, |c| {
         services::diagnostics::export_logs(c, &dest_path)?;
         Ok(OpenPathResult {})
+    })
+}
+
+// ===== S4a：模型管理 =====
+
+#[command(rename_all = "camelCase")]
+pub fn list_models(state: State<Db>) -> CmdResult<Vec<Model>> {
+    handle(&state, services::model::list_models)
+}
+
+#[command(rename_all = "camelCase")]
+pub fn save_model(
+    state: State<Db>,
+    id: Option<i64>,
+    name: String,
+    provider: String,
+    protocol: String,
+    base_url: String,
+    model_key: String,
+    context_limit: Option<i64>,
+    capabilities: Option<Vec<String>>,
+    timeout_ms: Option<i64>,
+    enabled: Option<bool>,
+    secret_ref: Option<String>,
+) -> CmdResult<Model> {
+    let input = SaveModelInput {
+        id,
+        name,
+        provider,
+        protocol,
+        base_url,
+        model_key,
+        context_limit,
+        capabilities,
+        timeout_ms,
+        enabled,
+        secret_ref,
+    };
+    handle(&state, move |c| services::model::save_model(c, input))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn delete_model(state: State<Db>, id: i64) -> CmdResult<DeleteResult> {
+    handle(&state, |c| services::model::delete_model(c, id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn set_model_enabled(state: State<Db>, id: i64, enabled: bool) -> CmdResult<Model> {
+    handle(&state, |c| services::model::set_model_enabled(c, id, enabled))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn store_credential(r#ref: String, secret: String) -> CmdResult<OpenPathResult> {
+    match services::credential::store(&r#ref, &secret) {
+        Ok(()) => CmdResult::ok(OpenPathResult {}),
+        Err(e) => CmdResult::err(&e),
+    }
+}
+
+#[command(rename_all = "camelCase")]
+pub fn test_model(state: State<Db>, id: i64) -> CmdResult<TestResult> {
+    handle(&state, |c| services::model::test_model(c, id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn set_model_route(
+    state: State<Db>,
+    scenario: String,
+    model_id: i64,
+    fallback_id: Option<i64>,
+    config: Option<serde_json::Value>,
+) -> CmdResult<ModelRoute> {
+    handle(&state, |c| {
+        services::model::set_model_route(c, &scenario, model_id, fallback_id, config)
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn get_model_routes(state: State<Db>) -> CmdResult<Vec<ModelRoute>> {
+    handle(&state, services::model::get_model_routes)
+}
+
+#[command(rename_all = "camelCase")]
+pub fn query_model_metrics(
+    state: State<Db>,
+    model_id: Option<i64>,
+    scenario: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+) -> CmdResult<Metrics> {
+    handle(&state, |c| {
+        services::model::query_model_metrics(c, model_id, scenario.as_deref(), from.as_deref(), to.as_deref())
     })
 }

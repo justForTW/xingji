@@ -423,7 +423,8 @@ export interface Model {
   enabled: boolean
   tested: boolean
   testResult: TestResult | null
-  credentialRef: string | null
+  /** 钥匙串凭据引用（model_provider.secret_ref），不含明文。 */
+  secretRef: string | null
   hasCredential: boolean
   createdAt: string
 }
@@ -473,6 +474,8 @@ export interface SaveModelInput {
   protocol: string
   baseUrl: string
   modelKey: string
+  /** 关联钥匙串凭据引用；明文仅经 store_credential 写入钥匙串。 */
+  secretRef?: string | null
   contextLimit?: number | null
   capabilities?: string | null
   timeoutMs?: number | null

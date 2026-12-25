@@ -24,11 +24,11 @@ describe('S4a mock —— 模型服务管理', () => {
       expect(res.data).toHaveLength(3)
       expect(res.data.filter((m) => m.enabled)).toHaveLength(2)
       expect(res.data[0].name).toBe('行内 DeepSeek')
-      expect(JSON.stringify(res.data)).not.toContain('secret')
+      expect(JSON.stringify(res.data)).not.toContain('sk-')
     }
   })
 
-  it('save_model 新建返回 credentialRef；参数校验生效', async () => {
+  it('save_model 新建返回 secretRef；参数校验生效', async () => {
     const empty = await invoke<Model>('save_model', { ...baseModel, name: '  ' })
     expect(empty.ok).toBe(false)
     if (!empty.ok) expect(empty.error_code).toBe('VALIDATION')
@@ -44,10 +44,34 @@ describe('S4a mock —— 模型服务管理', () => {
     expect(created.ok).toBe(true)
     if (created.ok) {
       expect(created.data.id).toBe(4)
-      expect(created.data.credentialRef).toBe('model:4')
+      expect(created.data.secretRef).toBeNull()
       expect(created.data.hasCredential).toBe(false)
       expect(created.data.tested).toBe(false)
     }
+  })
+
+  it('凭据流程：先 store_credential 写钥匙串，再 save_model 带 secretRef 关联', async () => {
+    const secret = 'sk-new-model-secret'
+    const ref = 'model:cred-4'
+    // 1) 先写凭据
+    const stored = await invoke('store_credential', { ref, secret })
+    expect(stored.ok).toBe(true)
+    // 2) 再保存模型并关联 secretRef
+    const created = await invoke<Model>('save_model', { ...baseModel, secretRef: ref })
+    expect(created.ok).toBe(true)
+    if (created.ok) {
+      expect(created.data.secretRef).toBe(ref)
+      expect(created.data.hasCredential).toBe(true)
+    }
+    // 明文不进入模型列表
+    const list = await invoke<Model[]>('list_models')
+    if (list.ok) {
+      expect(list.data.find((m) => m.id === 4)?.hasCredential).toBe(true)
+      expect(JSON.stringify(list.data)).not.toContain(secret)
+    }
+    // 编辑时带 secretRef 可更新关联
+    const updated = await invoke<Model>('save_model', { ...baseModel, id: 4, name: '测试模型服务（改）', secretRef: 'model:cred-4b' })
+    if (updated.ok) expect(updated.data.secretRef).toBe('model:cred-4b')
   })
 
   it('store_credential 仅置 hasCredential，不回显明文且不出现在模型中', async () => {

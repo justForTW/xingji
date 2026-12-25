@@ -381,7 +381,7 @@ function seedModels(): Model[] {
       enabled: true,
       tested: true,
       testResult: { connectivity: true, auth: true, request: true, stream: true, toolCall: true, latencyMs: 320 },
-      credentialRef: 'model:1',
+      secretRef: 'model:1',
       hasCredential: true,
       createdAt: '2026-12-20 09:00:00',
     },
@@ -398,7 +398,7 @@ function seedModels(): Model[] {
       enabled: true,
       tested: false,
       testResult: null,
-      credentialRef: 'model:2',
+      secretRef: 'model:2',
       hasCredential: false,
       createdAt: '2026-12-20 09:10:00',
     },
@@ -415,7 +415,7 @@ function seedModels(): Model[] {
       enabled: false,
       tested: false,
       testResult: null,
-      credentialRef: 'model:3',
+      secretRef: 'model:3',
       hasCredential: false,
       createdAt: '2026-12-20 09:20:00',
     },
@@ -815,7 +815,7 @@ function computeArchiveValidation(taskId: number, noResultReason?: string | null
 function publicModel(m: Model): Model {
   return {
     ...m,
-    hasCredential: m.hasCredential || (m.credentialRef != null && credentialStore.has(m.credentialRef)),
+    hasCredential: m.hasCredential || (m.secretRef != null && credentialStore.has(m.secretRef)),
   }
 }
 
@@ -1568,6 +1568,9 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         }
         existing.timeoutMs = timeoutMs
         if (args.enabled !== undefined) existing.enabled = Boolean(args.enabled)
+        if (args.secretRef !== undefined && args.secretRef != null && String(args.secretRef).trim() !== '') {
+          existing.secretRef = String(args.secretRef).trim()
+        }
         save()
         return ok(publicModel(existing))
       }
@@ -1585,7 +1588,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         enabled: args.enabled !== undefined ? Boolean(args.enabled) : true,
         tested: false,
         testResult: null,
-        credentialRef: `model:${newId}`,
+        secretRef: args.secretRef != null && String(args.secretRef).trim() !== '' ? String(args.secretRef).trim() : null,
         hasCredential: false,
         createdAt: nowStamp(),
       }
@@ -1625,7 +1628,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       // 仅存内存模拟钥匙串；不回显、不写入 model/响应。
       credentialStore.set(ref, secret)
       for (const m of db.models) {
-        if (m.credentialRef === ref) m.hasCredential = true
+        if (m.secretRef === ref) m.hasCredential = true
       }
       save()
       return ok(undefined)
