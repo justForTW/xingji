@@ -935,8 +935,9 @@ pub fn update_period_summary(
     state: State<Db>,
     id: i64,
     content: serde_json::Value,
+    notes: Option<String>,
 ) -> CmdResult<PeriodSummary> {
-    handle(&state, |c| services::period_summary::update(c, id, content))
+    handle(&state, |c| services::period_summary::update(c, id, content, notes))
 }
 
 #[command(rename_all = "camelCase")]

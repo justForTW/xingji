@@ -582,6 +582,8 @@ export interface PeriodContent {
   modifications: PeriodItem[]
   risks: PeriodItem[]
   nextPlan: PeriodItem[]
+  /** 独立人工备注（不覆盖 AI 原文；update 时持久化于 contentJson）。 */
+  notes?: string | null
 }
 
 export interface PeriodSummary {
@@ -609,4 +611,117 @@ export interface EnqueuePeriodSummaryInput {
 export interface UpdatePeriodSummaryInput {
   id: number
   content: PeriodContent
+}
+
+// ===== S4c：Harness AI 对话（CONTRACT-S4.md §5/§6；DTO 细化） =====
+
+export type ChatRole = 'user' | 'assistant' | 'system'
+export type ChatMessageStatus = '生成中' | '已完成' | '失败' | '已停止'
+export type GrantMode = 'read' | 'write'
+
+/** 对话范围：缺省/未传 = 全部授权目录；topics/tasks/paths 为限定范围。 */
+export interface ChatScope {
+  kind: 'topics' | 'tasks' | 'paths'
+  topicIds?: number[]
+  taskIds?: number[]
+  paths?: string[]
+}
+
+export interface ChatSession {
+  id: number
+  title: string
+  modelId: number | null
+  scope: ChatScope | null
+  createdAt: string
+  updatedAt: string
+  messageCount?: number
+}
+
+export interface ChatToolCall {
+  id: number
+  sessionId: number
+  messageId: number | null
+  tool: string
+  resultStatus: string
+  detail?: string | null
+  createdAt: string
+}
+
+export interface ChatCitation {
+  id: number
+  messageId: number
+  fileId: number | null
+  versionId: number | null
+  locator: string | null
+  // 展示扩展（mock/后端可提供；缺省时前端按 locator 中的任务编号解析跳转）
+  label?: string | null
+  taskId?: number | null
+}
+
+export interface ChatMessage {
+  id: number
+  sessionId: number
+  role: ChatRole
+  content: string
+  status: ChatMessageStatus
+  createdAt: string
+  citations: ChatCitation[]
+  toolCalls: ChatToolCall[]
+}
+
+export interface Grant {
+  id: number
+  canonicalRoot: string
+  scope: string | null
+  mode: GrantMode
+  expiresAt: string | null
+  revokedAt: string | null
+  createdAt: string
+}
+
+/** chat://event 事件（事件级流式，无 token 级；DECISION-001）。 */
+export type ChatEventType = 'status' | 'tool_call' | 'message' | 'citation' | 'error'
+
+export interface ChatEvent {
+  sessionId: number
+  type: ChatEventType
+  payload: unknown
+}
+
+export interface ChatStatusPayload {
+  phase: 'planning' | 'tool' | 'completing' | 'done' | 'stopped' | 'error' | string
+  message: string
+}
+export interface ChatToolCallPayload {
+  messageId: number
+  toolCall: ChatToolCall
+}
+export interface ChatMessagePayload {
+  message: ChatMessage
+}
+export interface ChatCitationPayload {
+  messageId: number
+  citation: ChatCitation
+}
+export interface ChatErrorPayload {
+  message: string
+  code?: string
+}
+
+export interface CreateSessionInput {
+  title?: string
+  modelId?: number | null
+  scope?: ChatScope | null
+}
+export interface SendMessageInput {
+  sessionId: number
+  content: string
+  scope?: ChatScope | null
+  modelId?: number | null
+}
+export interface GrantRootInput {
+  path: string
+  scope?: string | null
+  mode?: GrantMode
+  expiresAt?: string | null
 }

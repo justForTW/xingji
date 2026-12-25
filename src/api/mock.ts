@@ -1,5 +1,5 @@
-// 浏览器 mock 适配器（CONTRACT §5 + S2 + S3 + S4a + S4b）：内存 + localStorage 持久化。
-// 样例数据与原型一致（W-026~W-033 八个任务、四个专题）；S3 办理记录/成果/归档/诊断/备份；S4a 模型管理；S4b 版本 AI 总结。
+// 浏览器 mock 适配器（CONTRACT §5 + S2 + S3 + S4a + S4b + S4c + S4d）：内存 + localStorage 持久化。
+// 样例数据与原型一致（W-026~W-033 八个任务、四个专题）；S3 办理记录/成果/归档/诊断/备份；S4a 模型管理；S4b 版本 AI 总结；S4d 周期总结；S4c Harness 对话。
 import type {
   Activity,
   ActivityKind,
@@ -9,11 +9,21 @@ import type {
   ArchiveValidation,
   BizKind,
   ChangeSummaryJson,
+  ChatCitation,
+  ChatEvent,
+  ChatEventType,
+  ChatMessage,
+  ChatMessageStatus,
+  ChatScope,
+  ChatSession,
+  ChatToolCall,
   CmdResult,
   Diagnostics,
   Document,
   ErrorCode,
   FolderStrategy,
+  Grant,
+  GrantMode,
   GroupSuggestion,
   JobHandle,
   JobInfo,
@@ -47,7 +57,7 @@ import type {
   Workspace,
 } from './types'
 
-const LS_KEY = 'xingji.mock.v6'
+const LS_KEY = 'xingji.mock.v8'
 
 interface MockBackup {
   path: string
@@ -88,6 +98,9 @@ interface MockDb {
   modelMetrics: MockMetric[]
   summaries: AiChangeSummary[]
   periodSummaries: PeriodSummary[]
+  chatSessions: ChatSession[]
+  chatMessages: ChatMessage[]
+  grants: Grant[]
   nextTopicId: number
   nextTaskId: number
   nextWorkspaceId: number
@@ -102,6 +115,11 @@ interface MockDb {
   nextMetricId: number
   nextSummaryId: number
   nextPeriodSummaryId: number
+  nextChatSessionId: number
+  nextChatMessageId: number
+  nextChatCitationId: number
+  nextChatToolCallId: number
+  nextGrantId: number
 }
 
 // 凭据仅驻留内存（模拟系统钥匙串），不写入 localStorage、不回显、不随 Model 返回。
@@ -705,6 +723,77 @@ function seedPeriodSummaries(src: PeriodSourceData, modelId: number | null): Per
   ]
 }
 
+function seedGrants(): Grant[] {
+  const base = '2026-12-20 09:00:00'
+  return [
+    { id: 1, canonicalRoot: '~/Work/AI赋能研发', scope: null, mode: 'read', expiresAt: null, revokedAt: null, createdAt: base },
+    { id: 2, canonicalRoot: '~/Work/模型与算力', scope: null, mode: 'read', expiresAt: null, revokedAt: null, createdAt: base },
+    { id: 3, canonicalRoot: '~/Work/制度建设', scope: null, mode: 'read', expiresAt: null, revokedAt: null, createdAt: base },
+    { id: 4, canonicalRoot: '~/Work/综合管理', scope: null, mode: 'read', expiresAt: null, revokedAt: null, createdAt: base },
+  ]
+}
+
+function seedChatSessions(): ChatSession[] {
+  return [
+    {
+      id: 1,
+      title: 'AICoding材料跨目录检索',
+      modelId: 1,
+      scope: null,
+      createdAt: '2026-12-25 10:00:00',
+      updatedAt: '2026-12-25 10:05:00',
+    },
+  ]
+}
+
+function seedChatMessages(): ChatMessage[] {
+  return [
+    {
+      id: 1,
+      sessionId: 1,
+      role: 'user',
+      content: '汇总本周AI Coding推广方案修改了哪些内容，并提供相关资料。',
+      status: '已完成',
+      createdAt: '2026-12-25 10:00:10',
+      citations: [],
+      toolCalls: [],
+    },
+    {
+      id: 2,
+      sessionId: 1,
+      role: 'assistant',
+      content:
+        '根据已授权工作目录中的版本记录与材料，本周 AICoding 技术侧推广方案（任务 W-026）主要更新了以下内容：\n1. 完善统一入口及模型接入方案（V0.3）；\n2. 补充现有系统改造及工具建设任务（V0.4）。\n\n以上引用均来自已授权目录中的本地记录；未读取的文件不作引用，无证据不编造。',
+      status: '已完成',
+      createdAt: '2026-12-25 10:00:40',
+      citations: [
+        {
+          id: 1,
+          messageId: 2,
+          fileId: 5,
+          versionId: 4,
+          locator: '任务 W-026 · 版本 V0.4 · 文件 03-过程材料/关于AICoding技术侧推广方案的报告.docx',
+          label: '关于AICoding技术侧推广方案的报告 · V0.4',
+          taskId: 1,
+        },
+        {
+          id: 2,
+          messageId: 2,
+          fileId: 4,
+          versionId: null,
+          locator: '任务 W-026 · 文件 02-参考资料/智能研发工作台方案.pptx',
+          label: '文件：智能研发工作台方案.pptx',
+          taskId: 1,
+        },
+      ],
+      toolCalls: [
+        { id: 1, sessionId: 1, messageId: 2, tool: 'search_files', resultStatus: '完成', detail: '检索：AI Coding 推广方案', createdAt: '2026-12-25 10:00:20' },
+        { id: 2, sessionId: 1, messageId: 2, tool: 'read_version', resultStatus: '完成', detail: '读取版本摘要与来源定位', createdAt: '2026-12-25 10:00:30' },
+      ],
+    },
+  ]
+}
+
 function seedDb(): MockDb {
   const topics = seedTopics()
   const tasks = seedTasks()
@@ -744,6 +833,9 @@ function seedDb(): MockDb {
     modelMetrics,
     summaries: seedSummaries(),
     periodSummaries,
+    chatSessions: seedChatSessions(),
+    chatMessages: seedChatMessages(),
+    grants: seedGrants(),
     nextTopicId: 5,
     nextTaskId: 9,
     nextWorkspaceId: 4,
@@ -758,6 +850,11 @@ function seedDb(): MockDb {
     nextMetricId: 5,
     nextSummaryId: 4,
     nextPeriodSummaryId: 4,
+    nextChatSessionId: 2,
+    nextChatMessageId: 3,
+    nextChatCitationId: 3,
+    nextChatToolCallId: 3,
+    nextGrantId: 5,
   }
 }
 

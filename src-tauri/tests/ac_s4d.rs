@@ -10,7 +10,9 @@ use std::time::Duration;
 use tempfile::tempdir;
 use xingji_lib::db;
 use xingji_lib::models::{CreateTaskInput, PeriodScope, Progress, SaveModelInput, Task};
-use xingji_lib::services::{activity, config, credential, model, period_summary, task, topic};
+use xingji_lib::services::{
+    activity, config, credential, file, model, period_summary, summary, task, topic, version, workspace,
+};
 use xingji_lib::Connection;
 
 fn setup() -> (Connection, PathBuf) {
@@ -188,16 +190,54 @@ fn period_summary_idempotent_retry_and_edit_preserves_original() {
     assert_eq!(ps.status, "已完成");
     let ai_content = ps.content_json.clone().unwrap();
 
-    // 人工编辑保留原文
+    // 人工编辑保留原文 + 持久化 notes
     let edited = serde_json::json!({"overview":"人工修改后的概览"});
-    let ps2 = period_summary::update(&conn, sid, edited).unwrap();
-    assert_eq!(ps2.content_json.unwrap()["overview"], "人工修改后的概览");
-    assert_eq!(ps2.original_json.unwrap(), ai_content);
+    let ps2 = period_summary::update(&conn, sid, edited, Some("人工备注".into())).unwrap();
+    let cj2 = ps2.content_json.unwrap();
+    assert_eq!(cj2["overview"], "人工修改后的概览");
+    assert_eq!(cj2["notes"], "人工备注");
+    let oj2 = ps2.original_json.unwrap();
+    assert_eq!(oj2, ai_content);
+    assert!(oj2.get("notes").is_none(), "originalJson 不含人工 notes");
     // 再次编辑仍保留最初 AI 原稿
     let edited2 = serde_json::json!({"overview":"第二次修改"});
-    let ps3 = period_summary::update(&conn, sid, edited2).unwrap();
+    let ps3 = period_summary::update(&conn, sid, edited2, Some("备注2".into())).unwrap();
     assert_eq!(ps3.content_json.unwrap()["overview"], "第二次修改");
     assert_eq!(ps3.original_json.unwrap(), ai_content);
+    stop.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn period_modification_locator_includes_task_version_file() {
+    let (conn, _root) = setup();
+    let (base, stop) = start_period_mock(0);
+    let mid = setup_model(&conn, &base);
+    model::set_model_route(&conn, "version_summary", mid, None, None).unwrap();
+    let ta = topic::create_topic(&conn, "A", None, None, None).unwrap();
+    let t1 = create_task_in(&conn, ta.id, "任务1");
+    let ws = workspace::primary_for_task(&conn, t1.id).unwrap().unwrap().root_path;
+    let f = std::path::Path::new(&ws).join("01-任务要求").join("doc.txt");
+    std::fs::write(&f, "v1").unwrap();
+    let mut p = |_: Progress| {};
+    file::scan_workspace_sync(&conn, t1.id, &mut p, &|| false).unwrap();
+    let fid = file::list_files(&conn, t1.id, None, None, false).unwrap()[0].id;
+    let doc = file::group_files(&conn, &[fid], None, Some("文档")).unwrap();
+    version::mark_version(&conn, doc.id, Some(fid), None, "V0.3", None, None).unwrap();
+    std::fs::write(&f, "v2").unwrap();
+    file::scan_workspace_sync(&conn, t1.id, &mut p, &|| false).unwrap();
+    summary::pump_pending(&conn).unwrap();
+
+    let scope = PeriodScope { topic_ids: vec![ta.id], task_ids: vec![] };
+    let res = period_summary::enqueue(&conn, "week", "2000-01-01", "2099-12-31", Some(scope)).unwrap();
+    period_summary::process(&conn, res.summary_id, &|_: Progress| {}).unwrap();
+    let ps = period_summary::get_period_summary(&conn, res.summary_id).unwrap();
+    let content = ps.content_json.unwrap();
+    let mods = content["modifications"].as_array().unwrap();
+    assert!(!mods.is_empty(), "应有变更摘要修改要点");
+    let loc = mods[0]["locator"].as_str().unwrap();
+    assert!(loc.contains(&format!("任务 {}", t1.code)), "locator: {loc}");
+    assert!(loc.contains("版本"), "locator: {loc}");
+    assert!(loc.contains("文件"), "locator: {loc}");
     stop.store(true, Ordering::Relaxed);
 }
 

@@ -10,8 +10,12 @@ import type {
   Archive,
   ArchiveTaskInput,
   ArchiveValidation,
+  ChatEvent,
+  ChatMessage,
+  ChatSession,
   CmdResult,
   CorrectActivityInput,
+  CreateSessionInput,
   CreateTaskInput,
   CreateTopicInput,
   Diagnostics,
@@ -20,6 +24,8 @@ import type {
   EnqueueSummaryInput,
   ExportBackupInput,
   ExportLogsInput,
+  Grant,
+  GrantRootInput,
   GroupFilesInput,
   GroupSuggestion,
   JobHandle,
@@ -42,6 +48,7 @@ import type {
   RestoreVersionInput,
   Result,
   SaveModelInput,
+  SendMessageInput,
   SetModelRouteInput,
   SetVersionConfigInput,
   StoreCredentialInput,
@@ -59,7 +66,7 @@ import type {
   WatchStatus,
   Workspace,
 } from './types'
-import { mockInvoke, mockSubscribeProgress, mockSubscribeSummaryStatus } from './mock'
+import { mockInvoke, mockSubscribeChatEvent, mockSubscribeProgress, mockSubscribeSummaryStatus } from './mock'
 
 /** 当前是否运行在 Tauri 桌面壳内。 */
 export function isTauri(): boolean {
@@ -204,6 +211,18 @@ export const client = {
   update_period_summary: (input: UpdatePeriodSummaryInput) =>
     call<PeriodSummary>('update_period_summary', cleanArgs(input)),
   retry_period_summary: (id: number) => call<JobHandle>('retry_period_summary', { id }),
+
+  // ===== S4c：Harness AI 对话 =====
+  list_sessions: () => call<ChatSession[]>('list_sessions'),
+  create_session: (input: CreateSessionInput = {}) => call<ChatSession>('create_session', cleanArgs(input)),
+  rename_session: (id: number, title: string) => call<ChatSession>('rename_session', { id, title }),
+  delete_session: (id: number) => call<{ deleted: boolean }>('delete_session', { id }),
+  list_messages: (sessionId: number) => call<ChatMessage[]>('list_messages', { sessionId }),
+  send_message: (input: SendMessageInput) => call<JobHandle>('send_message', cleanArgs(input)),
+  cancel_turn: (sessionId: number) => call<void>('cancel_turn', { sessionId }),
+  list_authorized_roots: () => call<Grant[]>('list_authorized_roots'),
+  grant_root: (input: GrantRootInput) => call<Grant>('grant_root', cleanArgs(input)),
+  revoke_root: (id: number) => call<void>('revoke_root', { id }),
 }
 
 /** 订阅 job://progress 长任务进度；Tauri 走事件监听，浏览器走 mock 发布订阅。返回取消订阅函数。 */
@@ -220,4 +239,12 @@ export function subscribeSummaryStatus(handler: (e: SummaryStatusEvent) => void)
     return listen<SummaryStatusEvent>('summary://status', (e) => handler(e.payload))
   }
   return Promise.resolve(mockSubscribeSummaryStatus(handler))
+}
+
+/** 订阅 chat://event：AI 对话事件级进度（status/tool_call/message/citation/error）。 */
+export function subscribeChatEvent(handler: (e: ChatEvent) => void): Promise<UnlistenFn> {
+  if (isTauri()) {
+    return listen<ChatEvent>('chat://event', (e) => handler(e.payload))
+  }
+  return Promise.resolve(mockSubscribeChatEvent(handler))
 }

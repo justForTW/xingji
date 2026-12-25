@@ -3,7 +3,7 @@ use crate::models::{
     Activity, AiChangeSummary, Archive, EnqueueResult, ListTasksInput, PeriodContent, PeriodItem,
     PeriodScope, PeriodSummary, Progress, Task, TaskResult,
 };
-use crate::services::{activity, ai_job, archive, file, model, result, summary, task};
+use crate::services::{activity, ai_job, archive, file, model, result, summary, task, version};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -239,7 +239,8 @@ fn inferred_items(items: Vec<String>) -> Vec<PeriodItem> {
 }
 
 /// 结构化内容：事实清单来自聚合数据（附来源定位），概述/风险/计划来自模型（inferred）。
-fn build_content(agg: &Aggregation, narrative: Option<Narrative>) -> PeriodContent {
+/// locator 约定格式：`任务 W-026 · 版本 V0.4 · 文件 03-过程材料/xxx.docx`（前端据此解析跳转）。
+fn build_content(conn: &Connection, agg: &Aggregation, narrative: Option<Narrative>) -> PeriodContent {
     let code_of: HashMap<i64, String> = agg.tasks.iter().map(|t| (t.id, t.code.clone())).collect();
     let key_progress = agg
         .tasks
@@ -256,9 +257,9 @@ fn build_content(agg: &Aggregation, narrative: Option<Narrative>) -> PeriodConte
         .map(|r| PeriodItem {
             text: r.name.clone(),
             locator: Some(format!(
-                "成果 #{}（任务 {}）",
-                r.id,
-                code_of.get(&r.task_id).cloned().unwrap_or_default()
+                "任务 {} · 成果 #{}",
+                code_of.get(&r.task_id).cloned().unwrap_or_default(),
+                r.id
             )),
             inferred: false,
         })
@@ -266,10 +267,35 @@ fn build_content(agg: &Aggregation, narrative: Option<Narrative>) -> PeriodConte
     let modifications = agg
         .summaries
         .iter()
-        .map(|s| PeriodItem {
-            text: s.summary_json.as_ref().map(|c| c.overview.clone()).unwrap_or_default(),
-            locator: Some(format!("变更摘要 #{}", s.id)),
-            inferred: false,
+        .map(|s| {
+            let code = file::document_by_id(conn, s.document_id)
+                .ok()
+                .and_then(|d| d.task_id)
+                .and_then(|tid| code_of.get(&tid).cloned())
+                .unwrap_or_default();
+            let (vlabel, relpath) = version::version_by_id(conn, s.to_version_id)
+                .ok()
+                .map(|v| {
+                    let label = v.label.clone().unwrap_or_else(|| format!("V{}", v.id));
+                    let rel = v
+                        .file_id
+                        .and_then(|fid| {
+                            conn.query_row(
+                                "SELECT relative_path FROM physical_file WHERE id=?1",
+                                [fid],
+                                |r| r.get::<_, String>(0),
+                            )
+                            .ok()
+                        })
+                        .unwrap_or_default();
+                    (label, rel)
+                })
+                .unwrap_or_default();
+            PeriodItem {
+                text: s.summary_json.as_ref().map(|c| c.overview.clone()).unwrap_or_default(),
+                locator: Some(format!("任务 {code} · 版本 {vlabel} · 文件 {relpath}")),
+                inferred: false,
+            }
         })
         .collect();
     let (overview, risks, next_plan) = match narrative {
@@ -286,7 +312,7 @@ fn build_content(agg: &Aggregation, narrative: Option<Narrative>) -> PeriodConte
             Vec::new(),
         ),
     };
-    PeriodContent { overview, key_progress, results, modifications, risks, next_plan }
+    PeriodContent { overview, key_progress, results, modifications, risks, next_plan, notes: None }
 }
 
 fn mark_failed(conn: &Connection, id: i64, job_id: Option<i64>, err: &str) {
@@ -334,7 +360,7 @@ pub fn process(conn: &Connection, id: i64, emit: &dyn Fn(Progress)) -> Result<()
     match model::chat(conn, model_id, messages, "period_summary") {
         Ok(outcome) => {
             let narrative = parse_narrative(&outcome.content);
-            let content = build_content(&agg, narrative);
+            let content = build_content(conn, &agg, narrative);
             let json_str = serde_json::to_string(&content)
                 .map_err(|e| AppError::Internal(format!("周期总结序列化失败：{e}")))?;
             conn.execute(
@@ -365,10 +391,21 @@ pub fn retry(conn: &Connection, id: i64) -> Result<EnqueueResult> {
     Ok(EnqueueResult { job_id: Some(job_id), summary_id: id, status: "待处理".into(), triggered: true })
 }
 
-/// 人工编辑：存 content_json，首次编辑保留 original_json（AI 原稿），不自动发布/归档。
-pub fn update(conn: &Connection, id: i64, content: Value) -> Result<PeriodSummary> {
+/// 人工编辑：存 content_json（含人工 notes），首次编辑保留 original_json（AI 原稿），不自动发布/归档。
+pub fn update(conn: &Connection, id: i64, mut content: Value, notes: Option<String>) -> Result<PeriodSummary> {
     let row = load_row(conn, id)?;
     let original = row.original_json.clone().or(row.content_json.clone());
+    // 人工 notes 与 contentJson 一并存；originalJson 不变
+    if let Some(obj) = content.as_object_mut() {
+        match notes {
+            Some(n) => {
+                obj.insert("notes".to_string(), Value::String(n));
+            }
+            None => {
+                obj.remove("notes");
+            }
+        }
+    }
     let content_str = serde_json::to_string(&content)
         .map_err(|e| AppError::Internal(format!("内容序列化失败：{e}")))?;
     conn.execute(

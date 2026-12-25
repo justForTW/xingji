@@ -733,6 +733,8 @@ pub struct PeriodContent {
     pub modifications: Vec<PeriodItem>,
     pub risks: Vec<PeriodItem>,
     pub next_plan: Vec<PeriodItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
