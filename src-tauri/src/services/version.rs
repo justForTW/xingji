@@ -68,6 +68,11 @@ pub fn record_snapshot(
 }
 
 pub fn list_versions(conn: &Connection, document_id: i64, kind: Option<&str>) -> Result<Vec<Version>> {
+    list_versions_paged(conn, document_id, kind, None, None)
+}
+
+/// 分页变体（limit/offset 可选）。
+pub fn list_versions_paged(conn: &Connection, document_id: i64, kind: Option<&str>, limit: Option<i64>, offset: Option<i64>) -> Result<Vec<Version>> {
     let mut sql = format!("{VERSION_SELECT} WHERE v.document_id = ?1");
     let mut vals: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(document_id)];
     if let Some(k) = kind {
@@ -78,6 +83,12 @@ pub fn list_versions(conn: &Connection, document_id: i64, kind: Option<&str>) ->
         }
     }
     sql.push_str(" ORDER BY v.created_at DESC, v.id DESC");
+    if let Some(l) = limit {
+        sql.push_str(&format!(" LIMIT {l}"));
+        if let Some(o) = offset {
+            sql.push_str(&format!(" OFFSET {o}"));
+        }
+    }
     let refs: Vec<&dyn rusqlite::ToSql> =
         vals.iter().map(|v| v.as_ref() as &dyn rusqlite::ToSql).collect();
     let mut stmt = conn.prepare(&sql)?;

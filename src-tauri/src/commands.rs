@@ -3,7 +3,7 @@ use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CalendarTask, ChatJob,
-    CreateTaskInput, DeleteResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
+    CreateTaskInput, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
     GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
     OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
     Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
@@ -213,6 +213,11 @@ pub fn delete_subtask(state: State<Db>, id: i64) -> CmdResult<DeleteResult> {
 }
 
 #[command(rename_all = "camelCase")]
+pub fn delete_task(state: State<Db>, id: i64) -> CmdResult<DeleteTaskResult> {
+    handle(&state, |c| services::task::delete_task(c, id))
+}
+
+#[command(rename_all = "camelCase")]
 pub fn bind_workspace(state: State<Db>, task_id: i64, path: String) -> CmdResult<Workspace> {
     handle(&state, |c| services::workspace::bind_workspace(c, task_id, &path))
 }
@@ -302,14 +307,18 @@ pub fn list_files(
     folder: Option<String>,
     query: Option<String>,
     include_missing: Option<bool>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 ) -> CmdResult<Vec<PhysicalFile>> {
     handle(&state, |c| {
-        services::file::list_files(
+        services::file::list_files_paged(
             c,
             task_id,
             folder.as_deref(),
             query.as_deref(),
             include_missing.unwrap_or(false),
+            limit,
+            offset,
         )
     })
 }
@@ -368,9 +377,11 @@ pub fn list_versions(
     state: State<Db>,
     document_id: i64,
     kind: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 ) -> CmdResult<Vec<Version>> {
     handle(&state, |c| {
-        services::version::list_versions(c, document_id, kind.as_deref())
+        services::version::list_versions_paged(c, document_id, kind.as_deref(), limit, offset)
     })
 }
 

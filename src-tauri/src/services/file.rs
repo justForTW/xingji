@@ -302,6 +302,19 @@ pub fn list_files(
     query: Option<&str>,
     include_missing: bool,
 ) -> Result<Vec<PhysicalFile>> {
+    list_files_paged(conn, task_id, folder, query, include_missing, None, None)
+}
+
+/// 分页变体（limit/offset 可选；None 不限）。大结果集分页降低延迟。
+pub fn list_files_paged(
+    conn: &Connection,
+    task_id: i64,
+    folder: Option<&str>,
+    query: Option<&str>,
+    include_missing: bool,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<PhysicalFile>> {
     let ws = workspace::primary_for_task(conn, task_id)?
         .ok_or_else(|| AppError::NotFound("任务未绑定工作目录".into()))?;
     let mut sql = format!("{PF_SELECT} WHERE pf.workspace_id = ?1");
@@ -324,6 +337,12 @@ pub fn list_files(
         }
     }
     sql.push_str(" ORDER BY pf.relative_path ASC");
+    if let Some(l) = limit {
+        sql.push_str(&format!(" LIMIT {l}"));
+        if let Some(o) = offset {
+            sql.push_str(&format!(" OFFSET {o}"));
+        }
+    }
     let refs: Vec<&dyn rusqlite::ToSql> =
         refs.iter().map(|v| v.as_ref() as &dyn rusqlite::ToSql).collect();
     let mut stmt = conn.prepare(&sql)?;

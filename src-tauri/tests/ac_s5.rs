@@ -311,6 +311,14 @@ fn perf_benchmark_p95_under_500ms() {
             rusqlite::params![ws_id, format!("01-任务要求/文件{i:05}.txt"), format!("hash{i}")],
         ).unwrap();
     }
+    // 一个文档 + 200 版本（list_versions 基准）
+    conn.execute("INSERT INTO document(task_id, title) VALUES (1, '基准文档')", []).unwrap();
+    let doc_id = conn.last_insert_rowid();
+    for i in 0..200 {
+        let h = format!("vhash{i}");
+        conn.execute("INSERT INTO snapshot_blob(hash, size, storage_path) VALUES (?1, 10, ?2)", rusqlite::params![h, format!("/bench/blob/{h}")]).unwrap();
+        conn.execute("INSERT INTO version(document_id, blob_hash, kind, trigger) VALUES (?1, ?2, 'snapshot', 'scan')", rusqlite::params![doc_id, h]).unwrap();
+    }
     conn.execute("COMMIT", []).unwrap();
     search::reindex_all(&conn).unwrap();
 
@@ -333,12 +341,30 @@ fn perf_benchmark_p95_under_500ms() {
     let tasks_p95 = bench(&|| { task::list_tasks(&conn, &xingji_lib::models::ListTasksInput::default()).unwrap(); });
     let stats_p95 = bench(&|| { stats::get_stats(&conn, None, None, None).unwrap(); });
     let cal_p95 = bench(&|| { calendar::list_calendar(&conn, "2026-01-01", "2026-12-31").unwrap(); });
+    let files_p95 = bench(&|| { file::list_files(&conn, 1, None, None, false).unwrap(); });
+    let versions_p95 = bench(&|| { version::list_versions(&conn, doc_id, None).unwrap(); });
 
-    println!("P95(ms): search={search_p95:.1} list_tasks={tasks_p95:.1} stats={stats_p95:.1} calendar={cal_p95:.1}");
+    // EXPLAIN QUERY PLAN：验证关键查询走索引（无大表全扫描）
+    let plan = |sql: &str| -> String {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap();
+        rows.filter_map(|r| r.ok()).collect::<Vec<_>>().join(" | ")
+    };
+    let files_plan = plan("SELECT pf.id FROM physical_file pf WHERE pf.workspace_id=1 AND pf.state='active' ORDER BY pf.relative_path");
+    assert!(files_plan.contains("ix_physical_file_ws_state_path"), "list_files 应走覆盖索引：{files_plan}");
+    assert!(!files_plan.contains("SCAN physical_file"), "list_files 不应全表扫描：{files_plan}");
+    let ver_plan = plan("SELECT v.id FROM version v WHERE v.document_id=1 ORDER BY v.created_at DESC, v.id DESC");
+    assert!(ver_plan.contains("ix_version_document"), "list_versions 应走索引：{ver_plan}");
+    let sub_plan = plan("SELECT v.label FROM version v WHERE v.file_id=1 ORDER BY v.id DESC LIMIT 1");
+    assert!(sub_plan.contains("ix_version_file"), "version.file_id 子查询应走索引：{sub_plan}");
+
+    println!("P95(ms): search={search_p95:.1} list_tasks={tasks_p95:.1} stats={stats_p95:.1} calendar={cal_p95:.1} list_files={files_p95:.1} list_versions={versions_p95:.1}");
     assert!(search_p95 <= 500.0, "search P95 {search_p95}ms > 500ms");
     assert!(tasks_p95 <= 500.0, "list_tasks P95 {tasks_p95}ms > 500ms");
     assert!(stats_p95 <= 500.0, "stats P95 {stats_p95}ms > 500ms");
     assert!(cal_p95 <= 500.0, "calendar P95 {cal_p95}ms > 500ms");
+    assert!(files_p95 <= 500.0, "list_files P95 {files_p95}ms > 500ms");
+    assert!(versions_p95 <= 500.0, "list_versions P95 {versions_p95}ms > 500ms");
 }
 
 #[test]

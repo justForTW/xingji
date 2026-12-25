@@ -1,10 +1,10 @@
 use crate::error::{AppError, Result};
 use crate::models::{
-    CreateTaskInput, CreateTaskOutput, DeleteResult, FolderStrategy, ListTasksInput, Priority,
-    Task, TaskDetail, TaskStatus, UpdateTaskInput,
+    CreateTaskInput, CreateTaskOutput, DeleteResult, DeleteTaskResult, FolderStrategy, ListTasksInput,
+    Priority, Task, TaskDetail, TaskStatus, UpdateTaskInput,
 };
 use crate::services::workspace;
-use rusqlite::{params, Connection, Row, ToSql};
+use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
 use std::collections::HashSet;
 
 const TASK_SELECT: &str = "SELECT task.id, task.code, task.topic_id, task.parent_id, task.title, \
@@ -513,6 +513,102 @@ pub fn delete_subtask(conn: &Connection, id: i64) -> Result<DeleteResult> {
     conn.execute("DELETE FROM workspace WHERE task_id = ?1", [id])?;
     conn.execute("DELETE FROM task WHERE id = ?1", [id])?;
     Ok(DeleteResult { deleted: true })
+}
+
+/// S5：事务硬删除任务+子任务及其元数据（FK 子先父后）。
+/// **磁盘原文件绝不删除**（用户文件保留）；仅清理无 version 引用的孤儿快照 blob（CAS 存储）。
+pub fn delete_task(conn: &Connection, id: i64) -> Result<DeleteTaskResult> {
+    task_by_id(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+
+    let task_ids = descendant_ids(conn, id)?;
+    let ws_ids = select_ids_in(conn, "SELECT id FROM workspace WHERE task_id IN", &task_ids)?;
+    let doc_ids = select_ids_in(conn, "SELECT id FROM document WHERE task_id IN", &task_ids)?;
+    let file_ids = select_ids_in(conn, "SELECT id FROM physical_file WHERE workspace_id IN", &ws_ids)?;
+    let ver_ids = select_ids_in(conn, "SELECT id FROM version WHERE document_id IN", &doc_ids)?;
+
+    // AI 孤儿记录清理（这些表无强制 FK，避免悬空引用）
+    exec_in(conn, "DELETE FROM ai_citation WHERE file_id IN", &file_ids)?;
+    exec_in(conn, "DELETE FROM ai_citation WHERE version_id IN", &ver_ids)?;
+    exec_in(conn, "DELETE FROM ai_change_summary WHERE document_id IN", &doc_ids)?;
+    exec_in(conn, "DELETE FROM ai_job WHERE reference_id IN", &doc_ids)?;
+
+    // 核心元数据（子先父后）
+    exec_in(conn, "DELETE FROM result WHERE task_id IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM activity WHERE task_id IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM archive WHERE task_id IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM reminder WHERE task_id IN", &task_ids)?;
+    exec_in(conn, "UPDATE version SET restored_from=NULL WHERE document_id IN", &doc_ids)?;
+    exec_in(conn, "DELETE FROM version WHERE document_id IN", &doc_ids)?;
+    exec_in(conn, "DELETE FROM physical_file WHERE workspace_id IN", &ws_ids)?;
+    exec_in(conn, "DELETE FROM document WHERE task_id IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM workspace WHERE task_id IN", &task_ids)?;
+
+    // 检索索引（ref_id 以文本存储，CAST 比较）
+    exec_in(conn, "DELETE FROM search_index WHERE kind='task' AND CAST(ref_id AS INTEGER) IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM search_index WHERE kind='file' AND CAST(ref_id AS INTEGER) IN", &file_ids)?;
+    exec_in(conn, "DELETE FROM search_index WHERE kind='version' AND CAST(ref_id AS INTEGER) IN", &ver_ids)?;
+
+    // 任务：先解除父子自引用再删（子先父后由解除引用保证）
+    exec_in(conn, "UPDATE task SET parent_id=NULL WHERE id IN", &task_ids)?;
+    exec_in(conn, "DELETE FROM task WHERE id IN", &task_ids)?;
+
+    // 孤儿快照 blob 清理（全局无 version 引用）；只删 CAS 存储文件，绝不删用户磁盘原文件
+    let freed = cleanup_orphan_blobs(conn)?;
+    tx.commit()?;
+    Ok(DeleteTaskResult { deleted: true, freed_blobs: freed })
+}
+
+fn descendant_ids(conn: &Connection, id: i64) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "WITH RECURSIVE sub(id) AS (SELECT ?1 UNION ALL SELECT t.id FROM task t JOIN sub ON t.parent_id = sub.id) SELECT id FROM sub",
+    )?;
+    let rows = stmt.query_map([id], |r| r.get(0))?;
+    let mut out = Vec::new();
+    for r in rows { out.push(r?); }
+    Ok(out)
+}
+
+fn placeholders(n: usize) -> String {
+    std::iter::repeat("?").take(n).collect::<Vec<_>>().join(",")
+}
+
+fn exec_in(conn: &Connection, prefix: &str, ids: &[i64]) -> Result<usize> {
+    if ids.is_empty() { return Ok(0); }
+    let sql = format!("{prefix} ({})", placeholders(ids.len()));
+    Ok(conn.execute(&sql, rusqlite::params_from_iter(ids.iter()))?)
+}
+
+fn select_ids_in(conn: &Connection, prefix: &str, ids: &[i64]) -> Result<Vec<i64>> {
+    if ids.is_empty() { return Ok(Vec::new()); }
+    let sql = format!("{prefix} ({})", placeholders(ids.len()));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| r.get(0))?;
+    let mut out = Vec::new();
+    for r in rows { out.push(r?); }
+    Ok(out)
+}
+
+fn cleanup_orphan_blobs(conn: &Connection) -> Result<i64> {
+    let hashes: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT hash FROM snapshot_blob WHERE hash NOT IN (SELECT blob_hash FROM version)")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        let mut v = Vec::new();
+        for r in rows { v.push(r?); }
+        v
+    };
+    let mut freed = 0i64;
+    for h in hashes {
+        let storage: Option<String> = conn
+            .query_row("SELECT storage_path FROM snapshot_blob WHERE hash=?1", [&h], |r| r.get(0))
+            .optional()?;
+        if let Some(p) = storage {
+            let _ = std::fs::remove_file(p);
+        }
+        conn.execute("DELETE FROM snapshot_blob WHERE hash=?1", [&h])?;
+        freed += 1;
+    }
+    Ok(freed)
 }
 
 #[cfg(test)]

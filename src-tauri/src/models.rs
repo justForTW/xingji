@@ -961,3 +961,10 @@ pub struct Preview {
 pub struct ExportResult {
     pub path: String,
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteTaskResult {
+    pub deleted: bool,
+    pub freed_blobs: i64,
+}

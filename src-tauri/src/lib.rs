@@ -84,6 +84,7 @@ pub fn run() {
             commands::add_subtask,
             commands::set_subtask_done,
             commands::delete_subtask,
+            commands::delete_task,
             commands::bind_workspace,
             commands::open_path,
             commands::scan_workspace,
