@@ -516,12 +516,24 @@ pub fn delete_subtask(conn: &Connection, id: i64) -> Result<DeleteResult> {
 }
 
 /// S5：事务硬删除任务+子任务及其元数据（FK 子先父后）。
-/// **磁盘原文件绝不删除**（用户文件保留）；仅清理无 version 引用的孤儿快照 blob（CAS 存储）。
-pub fn delete_task(conn: &Connection, id: i64) -> Result<DeleteTaskResult> {
+/// delete_files=false（默认）保留磁盘原文件；true 时将该任务自有主工作目录移入回收站（trash，canonicalize 防越界）。
+/// 仅清理无 version 引用的孤儿快照 blob（CAS 存储）。
+pub fn delete_task(conn: &Connection, id: i64, delete_files: bool) -> Result<DeleteTaskResult> {
     task_by_id(conn, id)?;
-    let tx = conn.unchecked_transaction()?;
-
     let task_ids = descendant_ids(conn, id)?;
+    // 先收集自有主工作目录（删除后用于可选磁盘清理）
+    let roots: Vec<String> = {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT root_path FROM workspace WHERE mode='primary' AND task_id IN ({})",
+            placeholders(task_ids.len())
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(task_ids.iter()), |r| r.get(0))?;
+        let mut v = Vec::new();
+        for r in rows { v.push(r?); }
+        v
+    };
+
+    let tx = conn.unchecked_transaction()?;
     let ws_ids = select_ids_in(conn, "SELECT id FROM workspace WHERE task_id IN", &task_ids)?;
     let doc_ids = select_ids_in(conn, "SELECT id FROM document WHERE task_id IN", &task_ids)?;
     let file_ids = select_ids_in(conn, "SELECT id FROM physical_file WHERE workspace_id IN", &ws_ids)?;
@@ -553,10 +565,36 @@ pub fn delete_task(conn: &Connection, id: i64) -> Result<DeleteTaskResult> {
     exec_in(conn, "UPDATE task SET parent_id=NULL WHERE id IN", &task_ids)?;
     exec_in(conn, "DELETE FROM task WHERE id IN", &task_ids)?;
 
-    // 孤儿快照 blob 清理（全局无 version 引用）；只删 CAS 存储文件，绝不删用户磁盘原文件
+    // 孤儿快照 blob 清理（全局无 version 引用）；只删 CAS 存储文件
     let freed = cleanup_orphan_blobs(conn)?;
     tx.commit()?;
-    Ok(DeleteTaskResult { deleted: true, freed_blobs: freed })
+
+    // 可选磁盘清理：仅该任务自有主工作目录，移入回收站（canonicalize 防越界，绝不删他人文件）
+    let mut files_deleted = false;
+    if delete_files {
+        for root in roots {
+            if trash_own_dir(&root) {
+                files_deleted = true;
+            }
+        }
+    }
+    Ok(DeleteTaskResult { deleted: true, freed_blobs: freed, files_deleted })
+}
+
+/// 将任务自有工作目录移入回收站（优先 trash）；canonicalize 校验为真实目录，失败回退永久删除。
+pub(crate) fn trash_own_dir(root: &str) -> bool {
+    let canon = match std::fs::canonicalize(root) {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    if !canon.is_dir() {
+        return false;
+    }
+    if trash::delete(&canon).is_ok() {
+        return true;
+    }
+    // 回收站不可用时回退永久删除（best-effort）
+    std::fs::remove_dir_all(&canon).is_ok()
 }
 
 fn descendant_ids(conn: &Connection, id: i64) -> Result<Vec<i64>> {
@@ -573,7 +611,7 @@ fn placeholders(n: usize) -> String {
     std::iter::repeat("?").take(n).collect::<Vec<_>>().join(",")
 }
 
-fn exec_in(conn: &Connection, prefix: &str, ids: &[i64]) -> Result<usize> {
+pub(crate) fn exec_in(conn: &Connection, prefix: &str, ids: &[i64]) -> Result<usize> {
     if ids.is_empty() { return Ok(0); }
     let sql = format!("{prefix} ({})", placeholders(ids.len()));
     Ok(conn.execute(&sql, rusqlite::params_from_iter(ids.iter()))?)
@@ -589,7 +627,7 @@ fn select_ids_in(conn: &Connection, prefix: &str, ids: &[i64]) -> Result<Vec<i64
     Ok(out)
 }
 
-fn cleanup_orphan_blobs(conn: &Connection) -> Result<i64> {
+pub(crate) fn cleanup_orphan_blobs(conn: &Connection) -> Result<i64> {
     let hashes: Vec<String> = {
         let mut stmt = conn.prepare("SELECT hash FROM snapshot_blob WHERE hash NOT IN (SELECT blob_hash FROM version)")?;
         let rows = stmt.query_map([], |r| r.get(0))?;

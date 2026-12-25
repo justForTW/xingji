@@ -967,4 +967,13 @@ pub struct ExportResult {
 pub struct DeleteTaskResult {
     pub deleted: bool,
     pub freed_blobs: i64,
+    pub files_deleted: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteFileResult {
+    pub deleted: bool,
+    pub freed_blobs: i64,
+    pub file_deleted: bool,
 }

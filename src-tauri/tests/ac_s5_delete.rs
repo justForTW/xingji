@@ -74,7 +74,7 @@ fn delete_task_hard_removes_metadata_keeps_files_and_blobs() {
     assert!(cas::blob_exists(&conn, &hash_shared).unwrap());
 
     // 执行删除
-    let res = task::delete_task(&conn, a.id).unwrap();
+    let res = task::delete_task(&conn, a.id, false).unwrap();
     assert!(res.deleted);
     assert!(res.freed_blobs >= 1, "独有 blob 应被清理：freed={}", res.freed_blobs);
 
@@ -106,10 +106,30 @@ fn delete_task_hard_removes_metadata_keeps_files_and_blobs() {
 #[test]
 fn delete_task_missing_is_not_found_and_transactional() {
     let (conn, _root) = setup();
-    assert!(task::delete_task(&conn, 99999).is_err());
+    assert!(task::delete_task(&conn, 99999, false).is_err());
     // 删除无子任务/无文件的简单任务也正常
     let t = mk(&conn, "空任务");
-    let r = task::delete_task(&conn, t.id).unwrap();
+    let r = task::delete_task(&conn, t.id, false).unwrap();
     assert!(r.deleted);
+    assert!(!r.files_deleted);
     assert_eq!(count(&conn, &format!("SELECT COUNT(*) FROM task WHERE id={}", t.id)), 0);
+}
+
+#[test]
+fn delete_task_delete_files_trashes_own_workspace_only() {
+    let (conn, _root) = setup();
+    let a = mk(&conn, "待删任务");
+    let wa = ws_path(&conn, a.id);
+    std::fs::write(wa.join("01-任务要求").join("f.txt"), "内容").unwrap();
+    scan(&conn, a.id);
+    // 他人目录（同根下另一任务）不受影响
+    let b = mk(&conn, "保留任务");
+    let wb = ws_path(&conn, b.id);
+    std::fs::write(wb.join("01-任务要求").join("keep.txt"), "保留").unwrap();
+
+    let res = task::delete_task(&conn, a.id, true).unwrap();
+    assert!(res.deleted);
+    assert!(res.files_deleted, "deleteFiles=true 应删除自有工作目录");
+    assert!(!wa.exists(), "任务 A 自有工作目录应被移除");
+    assert!(wb.exists() && wb.join("01-任务要求").join("keep.txt").exists(), "他人文件绝不删除");
 }

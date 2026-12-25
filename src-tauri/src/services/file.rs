@@ -1,7 +1,7 @@
 use crate::cas;
 use crate::error::{AppError, Result};
 use crate::models::{
-    Document, FileState, GroupSuggestion, PhysicalFile, Progress, ScanResult,
+    DeleteFileResult, Document, FileState, GroupSuggestion, PhysicalFile, Progress, ScanResult,
 };
 use crate::services::{config, version, workspace};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -206,13 +206,31 @@ pub fn scan_workspace_sync(
             Some(oh) if oh != hash.as_str() => updated += 1,
             _ => {}
         }
-        // 已归组且内容变化的文件 → 写 CAS + 快照版本
-        if let Some(doc) = doc_id {
-            if old_hash.as_deref() != Some(hash.as_str()) {
-                cas::store_blob(conn, &snapshot_dir, abs_path, &hash, size)?;
-                version::record_snapshot(conn, doc, Some(file_id), &hash, "scan")?;
-                snapshotted += 1;
-            }
+        // 内容变化（含新文件 old_hash None）→ 写 CAS + 快照版本。
+        // 未归组文件自动创建单文件逻辑文档（title=文件名）；不合并多文件，多文件归组仍人工确认（FR-19）。
+        if old_hash.as_deref() != Some(hash.as_str()) {
+            let doc = match doc_id {
+                Some(d) => d,
+                None => {
+                    let title = abs_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| rel.clone());
+                    conn.execute(
+                        "INSERT INTO document(task_id, title) VALUES (?1, ?2)",
+                        params![ws.task_id, title],
+                    )?;
+                    let d = conn.last_insert_rowid();
+                    conn.execute(
+                        "UPDATE physical_file SET document_id = ?1 WHERE id = ?2",
+                        params![d, file_id],
+                    )?;
+                    d
+                }
+            };
+            cas::store_blob(conn, &snapshot_dir, abs_path, &hash, size)?;
+            version::record_snapshot(conn, doc, Some(file_id), &hash, "scan")?;
+            snapshotted += 1;
         }
     }
 
@@ -540,4 +558,102 @@ fn stem_of(rel: &str) -> String {
 
 fn write_activity(conn: &Connection, task_id: i64, action: &str, summary: &str) -> Result<()> {
     crate::services::activity::log_event(conn, task_id, action, summary)
+}
+
+/// S5：工作目录内物理移动文件到模板文件夹，更新 relative_path + 重索引。
+/// 校验 targetFolder 合法（防穿越）；目标同名 → 编号后缀。
+pub fn move_file(conn: &Connection, file_id: i64, target_folder: &str) -> Result<PhysicalFile> {
+    const FOLDERS: [&str; 4] = ["01-任务要求", "02-参考资料", "03-过程材料", "04-正式成果"];
+    let tf = target_folder.trim();
+    if !FOLDERS.contains(&tf) {
+        return Err(AppError::InvalidArg("targetFolder 须为模板文件夹之一（01-任务要求/02-参考资料/03-过程材料/04-正式成果）".into()));
+    }
+    let pf = physical_file_by_id(conn, file_id)?;
+    let (root, task_id): (String, i64) = conn.query_row(
+        "SELECT root_path, task_id FROM workspace WHERE id=?1",
+        [pf.workspace_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let root = PathBuf::from(root);
+    let filename = Path::new(&pf.relative_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| pf.name.clone());
+    let new_rel = format!("{tf}/{filename}");
+    if new_rel == pf.relative_path {
+        return Ok(pf);
+    }
+    let src = root.join(&pf.relative_path);
+    if !src.exists() {
+        return Err(AppError::NotFound("源文件已不存在，无法移动".into()));
+    }
+    let mut dst_rel = new_rel;
+    let mut dst = root.join(&dst_rel);
+    if dst.exists() {
+        let stem = Path::new(&filename).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| filename.clone());
+        let ext = Path::new(&filename).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let mut k = 2;
+        loop {
+            dst_rel = format!("{tf}/{stem}-{k}{ext}");
+            dst = root.join(&dst_rel);
+            if !dst.exists() { break; }
+            k += 1;
+        }
+    }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(&src, &dst)?;
+    let mtime = std::fs::metadata(&dst).ok().and_then(|m| mtime_str(&m));
+    conn.execute(
+        "UPDATE physical_file SET relative_path=?1, mtime=?2 WHERE id=?3",
+        params![dst_rel, mtime, file_id],
+    )?;
+    let _ = crate::services::search::index_file(conn, file_id);
+    let _ = write_activity(conn, task_id, "移动文件", &dst_rel);
+    physical_file_by_id(conn, file_id)
+}
+
+/// S5：删除文件记录 + 其版本(file_id 匹配) + 孤儿 blob 清理；文档因此无 active 文件则移除文档。
+/// delete_local=true 时磁盘文件移入回收站。返回 {deleted, freedBlobs, fileDeleted}。
+pub fn delete_file(conn: &Connection, file_id: i64, delete_local: bool) -> Result<DeleteFileResult> {
+    let pf = physical_file_by_id(conn, file_id)?;
+    let abs = file_abs_path(conn, file_id)?;
+    let doc_id = pf.document_id;
+    let ver_ids: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT id FROM version WHERE file_id=?1")?;
+        let rows = stmt.query_map([file_id], |r| r.get(0))?;
+        let mut v = Vec::new();
+        for r in rows { v.push(r?); }
+        v
+    };
+    let tx = conn.unchecked_transaction()?;
+    crate::services::task::exec_in(conn, "DELETE FROM result WHERE version_id IN", &ver_ids)?;
+    conn.execute("DELETE FROM ai_citation WHERE file_id=?1", [file_id])?;
+    crate::services::task::exec_in(conn, "DELETE FROM ai_citation WHERE version_id IN", &ver_ids)?;
+    crate::services::task::exec_in(conn, "UPDATE version SET restored_from=NULL WHERE id IN", &ver_ids)?;
+    conn.execute("DELETE FROM version WHERE file_id=?1", [file_id])?;
+    conn.execute("DELETE FROM physical_file WHERE id=?1", [file_id])?;
+    // 文档无 active 文件 → 清理文档及其残余版本
+    if let Some(d) = doc_id {
+        let remaining: i64 = conn.query_row("SELECT COUNT(*) FROM physical_file WHERE document_id=?1 AND state='active'", [d], |r| r.get(0))?;
+        if remaining == 0 {
+            conn.execute("UPDATE version SET restored_from=NULL WHERE document_id=?1", [d])?;
+            conn.execute("DELETE FROM version WHERE document_id=?1", [d])?;
+            conn.execute("DELETE FROM document WHERE id=?1", [d])?;
+        }
+    }
+    let _ = crate::services::search::remove(conn, "file", file_id);
+    let freed = crate::services::task::cleanup_orphan_blobs(conn)?;
+    tx.commit()?;
+    let file_deleted = if delete_local { trash_file(&abs) } else { false };
+    Ok(DeleteFileResult { deleted: true, freed_blobs: freed, file_deleted })
+}
+
+/// 单文件移入回收站（优先 trash），失败回退永久删除。返回是否已删除。
+fn trash_file(abs: &Path) -> bool {
+    if trash::delete(abs).is_ok() {
+        return true;
+    }
+    std::fs::remove_file(abs).is_ok()
 }

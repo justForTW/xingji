@@ -1,0 +1,134 @@
+//! S5 纠正/新功能测试：自动版本修复（未归组/新文件）、move_file（保留归组+后缀+防穿越）、delete_file（记录/版本/blob/磁盘）。
+
+use tempfile::tempdir;
+use xingji_lib::cas;
+use xingji_lib::db;
+use xingji_lib::models::{CreateTaskInput, Progress};
+use xingji_lib::services::{config, file, task, version, workspace};
+use xingji_lib::Connection;
+
+fn setup() -> (Connection, std::path::PathBuf) {
+    let conn = db::open_in_memory().unwrap();
+    let root = tempdir().unwrap().keep();
+    let snaps = tempdir().unwrap().keep();
+    config::set_root(&conn, &root.to_string_lossy()).unwrap();
+    config::set(&conn, config::KEY_SNAPSHOT_DIR, &snaps.to_string_lossy()).unwrap();
+    (conn, root)
+}
+
+fn mk(conn: &Connection, title: &str) -> xingji_lib::models::Task {
+    task::create_task(conn, CreateTaskInput { title: title.into(), folder_strategy: Some("auto".into()), ..Default::default() })
+        .unwrap().detail.task
+}
+
+fn ws_path(conn: &Connection, tid: i64) -> std::path::PathBuf {
+    std::path::PathBuf::from(workspace::primary_for_task(conn, tid).unwrap().unwrap().root_path)
+}
+
+fn scan(conn: &Connection, tid: i64) -> xingji_lib::models::ScanResult {
+    let mut p = |_: Progress| {};
+    file::scan_workspace_sync(conn, tid, &mut p, &|| false).unwrap()
+}
+
+fn fid_by_name(conn: &Connection, tid: i64, name: &str) -> i64 {
+    file::list_files(conn, tid, None, None, false).unwrap()
+        .iter().find(|f| f.relative_path.ends_with(name)).unwrap().id
+}
+
+#[test]
+fn auto_version_for_new_and_modified_ungrouped_file() {
+    let (conn, _root) = setup();
+    let t = mk(&conn, "自动版本");
+    let w = ws_path(&conn, t.id);
+    let f = w.join("01-任务要求").join("note.txt");
+
+    // 新文件首扫 → 自动单文件文档 + 初始版本
+    std::fs::write(&f, "第一版").unwrap();
+    let r1 = scan(&conn, t.id);
+    assert!(r1.snapshotted >= 1, "新文件应产生初始快照");
+    let fid = fid_by_name(&conn, t.id, "note.txt");
+    let pf = file::list_files(&conn, t.id, None, None, false).unwrap().into_iter().find(|x| x.id == fid).unwrap();
+    let doc = pf.document_id.expect("未归组文件应自动获得单文件文档");
+    let v1 = version::list_versions(&conn, doc, None).unwrap();
+    assert_eq!(v1.len(), 1, "初始版本");
+    // 文档标题=文件名
+    let title: String = conn.query_row("SELECT title FROM document WHERE id=?1", [doc], |r| r.get(0)).unwrap();
+    assert_eq!(title, "note.txt");
+
+    // 修改未归组文件 → 自动产生新版本
+    std::fs::write(&f, "第二版-更长").unwrap();
+    let r2 = scan(&conn, t.id);
+    assert!(r2.updated >= 1 && r2.snapshotted >= 1);
+    let v2 = version::list_versions(&conn, doc, None).unwrap();
+    assert_eq!(v2.len(), 2, "修改应追加版本链");
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap()[0].file_id, Some(fid));
+}
+
+#[test]
+fn move_file_preserves_grouping_suffix_and_validation() {
+    let (conn, _root) = setup();
+    let t = mk(&conn, "移动");
+    let w = ws_path(&conn, t.id);
+    std::fs::write(w.join("01-任务要求").join("a.txt"), "甲").unwrap();
+    scan(&conn, t.id);
+    let fid = fid_by_name(&conn, t.id, "a.txt");
+    let doc_before = file::list_files(&conn, t.id, None, None, false).unwrap().iter().find(|f| f.id == fid).unwrap().document_id;
+
+    // 移动到 03-过程材料：保留归组（document_id 不变），磁盘移动，relativePath 更新
+    let moved = file::move_file(&conn, fid, "03-过程材料").unwrap();
+    assert_eq!(moved.relative_path, "03-过程材料/a.txt");
+    assert_eq!(moved.folder, "03-过程材料");
+    assert_eq!(moved.document_id, doc_before, "移动保留归组");
+    assert!(w.join("03-过程材料").join("a.txt").exists());
+    assert!(!w.join("01-任务要求").join("a.txt").exists());
+
+    // 同名目标 → 编号后缀
+    std::fs::write(w.join("02-参考资料").join("a.txt"), "乙").unwrap();
+    scan(&conn, t.id);
+    let fid2 = file::list_files(&conn, t.id, None, None, false).unwrap()
+        .iter().find(|f| f.relative_path == "02-参考资料/a.txt").unwrap().id;
+    let moved2 = file::move_file(&conn, fid2, "03-过程材料").unwrap();
+    assert_eq!(moved2.relative_path, "03-过程材料/a-2.txt");
+    assert!(w.join("03-过程材料").join("a-2.txt").exists());
+
+    // 非法文件夹 / 穿越 → 拒绝
+    assert!(file::move_file(&conn, fid, "05-非法").is_err());
+    assert!(file::move_file(&conn, fid, "../逃逸").is_err());
+    assert!(file::move_file(&conn, fid, "/etc").is_err());
+}
+
+#[test]
+fn delete_file_removes_record_versions_blob_and_optional_local() {
+    let (conn, _root) = setup();
+    let t = mk(&conn, "删文件");
+    let w = ws_path(&conn, t.id);
+    let f = w.join("01-任务要求").join("del.txt");
+    std::fs::write(&f, "待删内容").unwrap();
+    scan(&conn, t.id);
+    let fid = fid_by_name(&conn, t.id, "del.txt");
+    let pf = file::list_files(&conn, t.id, None, None, false).unwrap().into_iter().find(|x| x.id == fid).unwrap();
+    let doc = pf.document_id.unwrap();
+    let hash = cas::hash_file(&f).unwrap();
+    assert!(cas::blob_exists(&conn, &hash).unwrap());
+
+    // deleteLocal=false：记录/版本/文档（空）/孤儿 blob 清理；磁盘文件保留
+    let res = file::delete_file(&conn, fid, false).unwrap();
+    assert!(res.deleted);
+    assert!(!res.file_deleted);
+    assert!(res.freed_blobs >= 1);
+    assert!(file::list_files(&conn, t.id, None, None, false).unwrap().iter().all(|x| x.id != fid));
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 0);
+    let doc_count: i64 = conn.query_row("SELECT COUNT(*) FROM document WHERE id=?1", [doc], |r| r.get(0)).unwrap();
+    assert_eq!(doc_count, 0, "文档变空应移除");
+    assert!(!cas::blob_exists(&conn, &hash).unwrap(), "孤儿 blob 清理");
+    assert!(f.exists(), "deleteLocal=false 磁盘文件保留");
+
+    // deleteLocal=true：磁盘文件移回收站
+    let f2 = w.join("01-任务要求").join("del2.txt");
+    std::fs::write(&f2, "另一个").unwrap();
+    scan(&conn, t.id);
+    let fid2 = fid_by_name(&conn, t.id, "del2.txt");
+    let res2 = file::delete_file(&conn, fid2, true).unwrap();
+    assert!(res2.deleted && res2.file_deleted);
+    assert!(!f2.exists(), "deleteLocal=true 磁盘文件应删除");
+}

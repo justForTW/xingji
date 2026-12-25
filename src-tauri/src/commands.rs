@@ -3,7 +3,7 @@ use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CalendarTask, ChatJob,
-    CreateTaskInput, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
+    CreateTaskInput, DeleteFileResult, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
     GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
     OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
     Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
@@ -213,8 +213,8 @@ pub fn delete_subtask(state: State<Db>, id: i64) -> CmdResult<DeleteResult> {
 }
 
 #[command(rename_all = "camelCase")]
-pub fn delete_task(state: State<Db>, id: i64) -> CmdResult<DeleteTaskResult> {
-    handle(&state, |c| services::task::delete_task(c, id))
+pub fn delete_task(state: State<Db>, id: i64, delete_files: Option<bool>) -> CmdResult<DeleteTaskResult> {
+    handle(&state, |c| services::task::delete_task(c, id, delete_files.unwrap_or(false)))
 }
 
 #[command(rename_all = "camelCase")]
@@ -326,6 +326,16 @@ pub fn list_files(
 #[command(rename_all = "camelCase")]
 pub fn get_watch_status(watch: State<WatchManager>) -> CmdResult<WatchStatus> {
     CmdResult::ok(watch.inner().status())
+}
+
+#[command(rename_all = "camelCase")]
+pub fn move_file(state: State<Db>, file_id: i64, target_folder: String) -> CmdResult<PhysicalFile> {
+    handle(&state, |c| services::file::move_file(c, file_id, &target_folder))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn delete_file(state: State<Db>, file_id: i64, delete_local: Option<bool>) -> CmdResult<DeleteFileResult> {
+    handle(&state, |c| services::file::delete_file(c, file_id, delete_local.unwrap_or(false)))
 }
 
 #[command(rename_all = "camelCase")]

@@ -48,7 +48,7 @@ pub fn run() {
             app.manage(WatchManager::default());
 
             let watch = app.state::<WatchManager>().inner().clone();
-            watch.start(roots, db_path_str.clone());
+            watch.start(roots, db_path_str.clone(), app.handle().clone());
 
             // S4b：重启恢复未完成的 AI 总结作业（best-effort）
             let recover_db = db_path_str.clone();
@@ -89,6 +89,8 @@ pub fn run() {
             commands::open_path,
             commands::scan_workspace,
             commands::list_files,
+            commands::move_file,
+            commands::delete_file,
             commands::get_watch_status,
             commands::suggest_groups,
             commands::group_files,

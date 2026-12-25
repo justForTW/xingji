@@ -36,8 +36,9 @@ impl WatchManager {
         }
     }
 
-    /// 启动 watcher 线程（幂等：已运行则忽略）。db_path 用于补扫时开独立连接。
-    pub fn start(&self, roots: Vec<String>, db_path: String) {
+    /// 启动 watcher 线程（幂等：已运行则忽略）。db_path 用于补扫时开独立连接；
+    /// app 用于补扫成功后 emit "files://changed"（前端实时刷新自动版本）。
+    pub fn start(&self, roots: Vec<String>, db_path: String, app: tauri::AppHandle) {
         {
             let mut g = self.inner.lock().unwrap();
             if g.running {
@@ -48,7 +49,7 @@ impl WatchManager {
         self.stop.store(false, Ordering::Relaxed);
         let mgr = self.clone();
         let db_path = db_path;
-        std::thread::spawn(move || mgr.run(roots, db_path));
+        std::thread::spawn(move || mgr.run(roots, db_path, app));
     }
 
     /// 停止监听（供后续关闭/换根时调用；当前由进程退出自然释放）。
@@ -63,7 +64,7 @@ impl WatchManager {
         self.stop.load(Ordering::Relaxed)
     }
 
-    fn run(&self, roots: Vec<String>, db_path: String) {
+    fn run(&self, roots: Vec<String>, db_path: String, app: tauri::AppHandle) {
         let (tx, rx) = channel::<notify::Result<notify::Event>>();
         let mut watcher = match notify::recommended_watcher(move |res| {
             let _ = tx.send(res);
@@ -119,7 +120,7 @@ impl WatchManager {
                 continue; // 仍在变动，重新去抖
             }
             // 锁定重试 + 补扫
-            self.rescan(&db_path, &roots);
+            self.rescan(&db_path, &roots, &app);
             {
                 let mut g = self.inner.lock().unwrap();
                 g.pending_rescan = false;
@@ -132,9 +133,9 @@ impl WatchManager {
     }
 
     /// 对每个工作目录执行一次补扫（复用 scan_workspace 逻辑）。
-    fn rescan(&self, db_path: &str, roots: &[String]) {
+    fn rescan(&self, db_path: &str, roots: &[String], app: &tauri::AppHandle) {
         for attempt in 0..3 {
-            match rescan_once(db_path, roots) {
+            match rescan_once(db_path, roots, app) {
                 Ok(()) => return,
                 Err(e) => {
                     if attempt == 2 {
@@ -148,22 +149,28 @@ impl WatchManager {
     }
 }
 
-fn rescan_once(db_path: &str, roots: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rescan_once(db_path: &str, roots: &[String], app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri::Emitter;
     let conn = crate::db::open(std::path::Path::new(db_path))?;
     for root in roots {
-        let tasks: Vec<i64> = {
+        let workspaces: Vec<(i64, i64)> = {
             let mut stmt = conn.prepare(
-                "SELECT task_id FROM workspace WHERE root_path = ?1 AND mode = 'primary'",
+                "SELECT id, task_id FROM workspace WHERE root_path = ?1 AND mode = 'primary'",
             )?;
-            let rows = stmt.query_map([root], |r| r.get::<_, i64>(0))?;
+            let rows = stmt.query_map([root], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
-        for task_id in tasks {
+        for (workspace_id, task_id) in workspaces {
             let mut progress = |p: Progress| {
                 let _ = p;
-                // watcher 内部补扫无需对外推送进度；如需可在此发事件。
             };
             crate::services::file::scan_workspace_sync(&conn, task_id, &mut progress, &|| false)?;
+            // 补扫成功 → 通知前端实时刷新（自动版本）；轮询兜底
+            let last_scan_at = now_str();
+            let _ = app.emit(
+                "files://changed",
+                serde_json::json!({ "workspaceId": workspace_id, "taskId": task_id, "lastScanAt": last_scan_at }),
+            );
         }
     }
     Ok(())
