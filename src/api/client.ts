@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type {
   Activity,
   AddActivityInput,
+  AiChangeSummary,
   AppConfig,
   Archive,
   ArchiveTaskInput,
@@ -15,6 +16,7 @@ import type {
   CreateTopicInput,
   Diagnostics,
   Document,
+  EnqueueSummaryInput,
   ExportBackupInput,
   ExportLogsInput,
   GroupFilesInput,
@@ -40,6 +42,7 @@ import type {
   SetModelRouteInput,
   SetVersionConfigInput,
   StoreCredentialInput,
+  SummaryStatusEvent,
   Task,
   TaskDetail,
   TestResult,
@@ -52,7 +55,7 @@ import type {
   WatchStatus,
   Workspace,
 } from './types'
-import { mockInvoke, mockSubscribeProgress } from './mock'
+import { mockInvoke, mockSubscribeProgress, mockSubscribeSummaryStatus } from './mock'
 
 /** 当前是否运行在 Tauri 桌面壳内。 */
 export function isTauri(): boolean {
@@ -178,6 +181,15 @@ export const client = {
   get_model_routes: () => call<ModelRoute[]>('get_model_routes'),
   query_model_metrics: (input: QueryModelMetricsInput = {}) =>
     call<Metrics>('query_model_metrics', cleanArgs(input)),
+
+  // ===== S4b：版本变更 AI 总结 =====
+  enqueue_version_summary: (input: EnqueueSummaryInput) =>
+    call<JobHandle>('enqueue_version_summary', cleanArgs(input)),
+  retry_summary: (summaryId: number) => call<JobHandle>('retry_summary', { summaryId }),
+  cancel_summary: (jobId: string) => call<void>('cancel_summary', { jobId }),
+  list_summaries: (input: { documentId?: number; versionId?: number } = {}) =>
+    call<AiChangeSummary[]>('list_summaries', cleanArgs(input)),
+  get_summary: (id: number) => call<AiChangeSummary>('get_summary', { id }),
 }
 
 /** 订阅 job://progress 长任务进度；Tauri 走事件监听，浏览器走 mock 发布订阅。返回取消订阅函数。 */
@@ -186,4 +198,12 @@ export function subscribeJobProgress(handler: (p: JobProgress) => void): Promise
     return listen<JobProgress>('job://progress', (e) => handler(e.payload))
   }
   return Promise.resolve(mockSubscribeProgress(handler))
+}
+
+/** 订阅 summary://status：AI 变更总结状态变化（刷新版本列表 AI 列）。 */
+export function subscribeSummaryStatus(handler: (e: SummaryStatusEvent) => void): Promise<UnlistenFn> {
+  if (isTauri()) {
+    return listen<SummaryStatusEvent>('summary://status', (e) => handler(e.payload))
+  }
+  return Promise.resolve(mockSubscribeSummaryStatus(handler))
 }

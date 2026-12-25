@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { BizKind, PhysicalFile, Version } from '@/api/types'
+import type { AiChangeSummary, BizKind, Version } from '@/api/types'
 import { client, errorMessage } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
@@ -9,6 +9,7 @@ import { useVersionsStore } from '@/stores/versions'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import VersionTable from '@/components/VersionTable.vue'
+import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
 
@@ -40,12 +41,39 @@ const mergeTargetId = ref<number | null>(null)
 const splitOpen = ref(false)
 const splitForm = reactive({ documentId: null as number | null, fileIds: [] as number[], title: '' })
 
+// S4b：AI 变更详情弹窗
+const summaryOpen = ref(false)
+const summaryDetail = ref<AiChangeSummary | null>(null)
+const summaryBusy = ref(false)
+
 const docFiles = computed(() => filesStore.files.filter((f) => f.documentId === documentId.value))
 
 onMounted(async () => {
+  await versionsStore.subscribeSummaries(onSummaryTerminal)
   await tasksStore.fetchBoard()
   if (tasksStore.tasks.length > 0) taskId.value = tasksStore.tasks[0].id
 })
+
+onUnmounted(() => {
+  versionsStore.unsubscribeSummaries()
+})
+
+async function onSummaryTerminal() {
+  if (documentId.value != null) {
+    await versionsStore.fetchSummaries(documentId.value).catch(() => undefined)
+  }
+  if (summaryOpen.value && summaryDetail.value) {
+    await refreshSummaryDetail(summaryDetail.value.id)
+  }
+}
+
+async function refreshSummaryDetail(id: number) {
+  try {
+    summaryDetail.value = await versionsStore.getSummary(id)
+  } catch {
+    /* 忽略刷新失败 */
+  }
+}
 
 watch(taskId, async (id) => {
   documentId.value = null
@@ -55,7 +83,10 @@ watch(taskId, async (id) => {
 })
 
 watch(documentId, async (id) => {
-  if (id != null) await versionsStore.fetchVersions({ documentId: id })
+  if (id != null) {
+    await versionsStore.fetchVersions({ documentId: id })
+    await versionsStore.fetchSummaries(id)
+  }
 })
 
 function openMark() {
@@ -115,7 +146,61 @@ async function submitRestore() {
     const result = await versionsStore.restoreVersion({ versionId: v.id, mode: restoreMode.value })
     restoreOpen.value = false
     await versionsStore.fetchVersions({ documentId: v.documentId })
+    await versionsStore.fetchSummaries(v.documentId)
     toast(`已${modeName}（${result.path || '模拟路径'}）`, 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+// —— S4b：AI 变更总结 ——
+async function openSummaryById(id: number) {
+  try {
+    summaryDetail.value = await versionsStore.getSummary(id)
+    summaryOpen.value = true
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function onViewSummary(id: number) {
+  await openSummaryById(id)
+}
+
+async function onRetrySummary(summary: AiChangeSummary) {
+  summaryBusy.value = true
+  try {
+    await versionsStore.retrySummary(summary.id)
+    toast(summary.status === '失败' ? '已重新发起分析' : '已重新分析', 'success')
+    if (summaryOpen.value) summaryOpen.value = false
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    summaryBusy.value = false
+  }
+}
+
+async function onGenerateSummary(version: Version, prevVersion: Version) {
+  if (documentId.value == null) return
+  try {
+    await versionsStore.enqueueSummary(documentId.value, prevVersion.id, version.id)
+    toast('已发起 AI 变更分析', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function onRetrySummaryById(id: number) {
+  const target =
+    summaryDetail.value?.id === id ? summaryDetail.value : versionsStore.summaries.find((s) => s.id === id)
+  if (target) await onRetrySummary(target)
+}
+
+async function onCancelSummary(summary: AiChangeSummary) {
+  try {
+    const ok = await versionsStore.cancelSummary(summary.id)
+    if (ok) toast('已取消分析', 'success')
+    else toast('该分析由系统自动触发，请稍候完成', 'info')
   } catch (e) {
     toast(errorMessage(e), 'error')
   }
@@ -205,8 +290,13 @@ async function confirmSplit() {
 
 async function refreshAfterDocChange(keepDocId: number) {
   await filesStore.fetchDocuments(taskId.value ?? 0)
-  if (filesStore.documents.some((d) => d.id === keepDocId)) documentId.value = keepDocId
-  else documentId.value = filesStore.documents.length > 0 ? filesStore.documents[0].id : null
+  const next = filesStore.documents.some((d) => d.id === keepDocId) ? keepDocId : (filesStore.documents[0]?.id ?? null)
+  if (next !== documentId.value) {
+    documentId.value = next
+  } else if (next != null) {
+    await versionsStore.fetchVersions({ documentId: next })
+    await versionsStore.fetchSummaries(next)
+  }
 }
 </script>
 
@@ -242,8 +332,13 @@ async function refreshAfterDocChange(keepDocId: number) {
     <VersionTable
       v-if="documentId != null"
       :versions="versionsStore.versions"
+      :summaries="versionsStore.summaries"
       @detail="showDetail"
       @restore="askRestore"
+      @view-summary="onViewSummary"
+      @retry-summary="onRetrySummary"
+      @generate-summary="onGenerateSummary"
+      @cancel-summary="onCancelSummary"
     />
     <EmptyState
       v-else-if="filesStore.documents.length === 0"
@@ -350,6 +445,14 @@ async function refreshAfterDocChange(keepDocId: number) {
       <button type="button" class="danger" @click="confirmSplit">确认拆分</button>
     </template>
   </AppModal>
+
+  <SummaryDetailModal
+    :open="summaryOpen"
+    :summary="summaryDetail"
+    :busy="summaryBusy"
+    @close="summaryOpen = false"
+    @retry="onRetrySummaryById"
+  />
 </template>
 
 <style scoped>

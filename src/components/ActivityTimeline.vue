@@ -2,7 +2,10 @@
 import type { Activity } from '@/api/types'
 
 defineProps<{ activities: Activity[] }>()
-const emit = defineEmits<{ (e: 'correct', activity: Activity): void }>()
+const emit = defineEmits<{
+  (e: 'correct', activity: Activity): void
+  (e: 'view-summary', summaryId: number): void
+}>()
 
 const KIND_LABEL: Record<string, string> = {
   work: '办理',
@@ -28,9 +31,14 @@ function kindLabel(kind: string): string {
         </span>
         <span v-if="a.actor === 'user'" class="tag">{{ kindLabel(a.kind) }}</span>
         <small class="muted">{{ a.occurredAt }}</small>
-        <button v-if="a.actor === 'user'" type="button" class="ghost op" @click="emit('correct', a)">
-          更正
-        </button>
+        <span class="eops">
+          <button v-if="a.summaryId != null" type="button" class="ghost op" @click="emit('view-summary', a.summaryId)">
+            查看变更
+          </button>
+          <button v-if="a.actor === 'user'" type="button" class="ghost op" @click="emit('correct', a)">
+            更正
+          </button>
+        </span>
       </div>
       <p v-if="a.content" class="content">{{ a.content }}</p>
       <small v-if="a.summary" class="muted summary">{{ a.summary }}</small>
@@ -81,7 +89,12 @@ function kindLabel(kind: string): string {
 .ehead .op {
   padding: 2px 8px;
   color: #246c58;
+}
+.eops {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .tag.sys {
   background: #e8eef3;

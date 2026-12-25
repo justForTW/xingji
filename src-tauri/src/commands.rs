@@ -2,11 +2,11 @@ use crate::contract::{from_result, CmdResult};
 use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
-    Activity, AppConfig, Archive, ArchiveValidation, CreateTaskInput, DeleteResult, Diagnostics,
-    Document, GroupSuggestion, JobId, JobInfo, ListTasksInput, Metrics, Model, ModelRoute,
-    OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult, RouteConfig, SaveModelInput,
-    Task, TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput, VerifyResult, Version,
-    WatchStatus, Workspace,
+    Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CreateTaskInput, DeleteResult,
+    Diagnostics, Document, EnqueueResult, GroupSuggestion, JobId, JobInfo, ListTasksInput, Metrics,
+    Model, ModelRoute, OpenPathResult, PhysicalFile, Progress, ProgressEvent, RestoreResult,
+    RouteConfig, SaveModelInput, Task, TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput,
+    VerifyResult, Version, WatchStatus, Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -287,6 +287,8 @@ pub fn scan_workspace(
                 }
             }
         }
+        // S4b：扫描产生快照后，补处理自动入队的变更总结（best-effort）
+        let _ = services::summary::pump_pending(&conn);
     });
     CmdResult::ok(JobId { job_id })
 }
@@ -783,4 +785,84 @@ pub fn query_model_metrics(
     handle(&state, |c| {
         services::model::query_model_metrics(c, model_id, scenario.as_deref(), from.as_deref(), to.as_deref())
     })
+}
+
+// ===== S4b：版本变更总结 =====
+
+fn spawn_summary_worker(app: AppHandle, db_path: String, summary_id: i64) {
+    std::thread::spawn(move || {
+        let conn = match crate::db::open(std::path::Path::new(&db_path)) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let app2 = app.clone();
+        let emit = move |sid: i64, status: &str| {
+            use tauri::Emitter;
+            let _ = app2.emit(
+                "summary://status",
+                serde_json::json!({ "summaryId": sid, "status": status }),
+            );
+        };
+        let _ = services::summary::process(&conn, summary_id, &emit);
+    });
+}
+
+#[command(rename_all = "camelCase")]
+pub fn enqueue_version_summary(
+    app: AppHandle,
+    state: State<Db>,
+    db_path: State<DbPath>,
+    document_id: i64,
+    from_version_id: Option<i64>,
+    to_version_id: i64,
+) -> CmdResult<EnqueueResult> {
+    let guard = lock(&state);
+    match services::summary::enqueue(&guard, document_id, from_version_id, to_version_id) {
+        Ok(res) => {
+            if res.triggered {
+                spawn_summary_worker(app.clone(), db_path.0.clone(), res.summary_id);
+            }
+            CmdResult::ok(res)
+        }
+        Err(e) => CmdResult::err(&e),
+    }
+}
+
+#[command(rename_all = "camelCase")]
+pub fn retry_summary(
+    app: AppHandle,
+    state: State<Db>,
+    db_path: State<DbPath>,
+    summary_id: i64,
+) -> CmdResult<EnqueueResult> {
+    let guard = lock(&state);
+    match services::summary::retry(&guard, summary_id) {
+        Ok(res) => {
+            spawn_summary_worker(app.clone(), db_path.0.clone(), res.summary_id);
+            CmdResult::ok(res)
+        }
+        Err(e) => CmdResult::err(&e),
+    }
+}
+
+#[command(rename_all = "camelCase")]
+pub fn cancel_summary(state: State<Db>, job_id: i64) -> CmdResult<OpenPathResult> {
+    handle(&state, |c| {
+        services::summary::cancel(c, job_id)?;
+        Ok(OpenPathResult {})
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_summaries(
+    state: State<Db>,
+    document_id: Option<i64>,
+    version_id: Option<i64>,
+) -> CmdResult<Vec<AiChangeSummary>> {
+    handle(&state, |c| services::summary::list_summaries(c, document_id, version_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn get_summary(state: State<Db>, id: i64) -> CmdResult<AiChangeSummary> {
+    handle(&state, |c| services::summary::get_summary(c, id))
 }

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import type { Activity, ActivityKind, PhysicalFile, Priority, TaskStatus, Version } from '@/api/types'
+import type { Activity, ActivityKind, AiChangeSummary, PhysicalFile, Priority, TaskStatus, Version } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useTopicsStore } from '@/stores/topics'
@@ -20,6 +20,7 @@ import FolderTree from '@/components/FolderTree.vue'
 import FileTable from '@/components/FileTable.vue'
 import VersionTable from '@/components/VersionTable.vue'
 import ActivityTimeline from '@/components/ActivityTimeline.vue'
+import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
 
 type Tab = '任务详情' | '工作文件' | '文档版本' | '办理记录'
 const TABS: Tab[] = ['任务详情', '工作文件', '文档版本', '办理记录']
@@ -77,6 +78,9 @@ const markResultForm = reactive({
 const showArchive = ref(false)
 const archiveForm = reactive({ noResultReason: '', error: '' })
 
+// S4b：AI 变更详情弹窗
+const summaryModal = reactive({ open: false, summary: null as AiChangeSummary | null, busy: false })
+
 const taskId = computed(() => Number(route.params.id))
 
 const topicName = computed(() => {
@@ -99,6 +103,7 @@ watch(() => detail.value?.task, syncLocal, { immediate: true })
 const statusOptions = computed(() => ALL_STATUSES)
 
 onMounted(async () => {
+  await versions.subscribeSummaries(onSummaryTerminal)
   await topics.fetchList()
   await load()
   await loadS2()
@@ -106,6 +111,19 @@ onMounted(async () => {
   const tab = route.query.tab as string | undefined
   if (tab && (TABS as string[]).includes(tab)) activeTab.value = tab as Tab
 })
+
+onUnmounted(() => {
+  versions.unsubscribeSummaries()
+})
+
+async function onSummaryTerminal() {
+  // 终态：刷新摘要概览与办理记录（AI 变更总结自动事件）
+  if (docId.value != null) await versions.fetchSummaries(docId.value).catch(() => undefined)
+  await activities.fetchList(taskId.value).catch(() => undefined)
+  if (summaryModal.open && summaryModal.summary) {
+    await refreshSummaryDetail(summaryModal.summary.id)
+  }
+}
 
 async function load() {
   try {
@@ -133,7 +151,10 @@ watch(fileFolder, () => {
   void files.fetchFiles(taskId.value, fileFolder.value === '全部' ? undefined : fileFolder.value, undefined, true)
 })
 watch(docId, async (id) => {
-  if (id != null) await versions.fetchVersions({ documentId: id })
+  if (id != null) {
+    await versions.fetchVersions({ documentId: id })
+    await versions.fetchSummaries(id)
+  }
 })
 
 async function openWorkFile(f: PhysicalFile) {
@@ -399,6 +420,63 @@ async function submitArchive() {
     await archive.validateArchive(detail.value.task.id).catch(() => undefined)
   }
 }
+
+// —— S4b：AI 变更总结（办理记录关联 + 文档版本 AI 列）——
+async function refreshSummaryDetail(id: number) {
+  try {
+    summaryModal.summary = await versions.getSummary(id)
+  } catch {
+    /* 忽略刷新失败 */
+  }
+}
+
+async function openSummaryById(id: number) {
+  try {
+    summaryModal.summary = await versions.getSummary(id)
+    summaryModal.open = true
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function onRetrySummary(summary: AiChangeSummary) {
+  summaryModal.busy = true
+  try {
+    await versions.retrySummary(summary.id)
+    toast(summary.status === '失败' ? '已重新发起分析' : '已重新分析', 'success')
+    if (summaryModal.open) summaryModal.open = false
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    summaryModal.busy = false
+  }
+}
+
+async function onRetrySummaryById(id: number) {
+  const target =
+    summaryModal.summary?.id === id ? summaryModal.summary : versions.summaries.find((s) => s.id === id)
+  if (target) await onRetrySummary(target)
+}
+
+async function onGenerateSummary(version: Version, prevVersion: Version) {
+  if (docId.value == null) return
+  try {
+    await versions.enqueueSummary(docId.value, prevVersion.id, version.id)
+    toast('已发起 AI 变更分析', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
+
+async function onCancelSummary(summary: AiChangeSummary) {
+  try {
+    const ok = await versions.cancelSummary(summary.id)
+    if (ok) toast('已取消分析', 'success')
+    else toast('该分析由系统自动触发，请稍候完成', 'info')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  }
+}
 </script>
 
 <template>
@@ -582,8 +660,13 @@ async function submitArchive() {
           <VersionTable
             v-if="docId != null"
             :versions="versions.versions"
+            :summaries="versions.summaries"
             @detail="onVersionDetail"
             @restore="onVersionRestore"
+            @view-summary="openSummaryById"
+            @retry-summary="onRetrySummary"
+            @generate-summary="onGenerateSummary"
+            @cancel-summary="onCancelSummary"
           />
         </div>
         <EmptyState v-else title="暂无逻辑文档" hint="在文件中心将工作文件归组为逻辑文档" />
@@ -602,7 +685,7 @@ async function submitArchive() {
           <textarea v-model="activityContent" rows="2" placeholder="记录本次工作、意见或下一步计划…"></textarea>
           <button type="button" class="primary" :disabled="activitySaving" @click="addActivity">添加记录</button>
         </div>
-        <ActivityTimeline :activities="activities.items" @correct="openCorrect" />
+        <ActivityTimeline :activities="activities.items" @correct="openCorrect" @view-summary="openSummaryById" />
       </div>
     </div>
   </div>
@@ -697,6 +780,14 @@ async function submitArchive() {
       <button type="button" class="primary" @click="submitArchive">确认归档</button>
     </template>
   </AppModal>
+
+  <SummaryDetailModal
+    :open="summaryModal.open"
+    :summary="summaryModal.summary"
+    :busy="summaryModal.busy"
+    @close="summaryModal.open = false"
+    @retry="onRetrySummaryById"
+  />
 </template>
 
 <style scoped>

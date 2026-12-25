@@ -312,6 +312,8 @@ export interface Activity {
   occurredAt: string
   correctedAt: string | null
   originalContent: string | null
+  /** S4b 扩展：自动事件关联的 AI 变更总结 id（用于办理记录「查看变更」）；非 AI 事件为 null/缺省。 */
+  summaryId?: number | null
 }
 
 export interface Result {
@@ -496,4 +498,61 @@ export interface QueryModelMetricsInput {
   scenario?: ModelScenario
   from?: string
   to?: string
+}
+
+// ===== S4b：版本变更 AI 总结（CONTRACT-S4.md §3） =====
+
+export type SummaryStatus = '待处理' | '分析中' | '已完成' | '失败' | '跳过'
+
+export interface SummaryChangeItem {
+  text: string
+  /** 源文档定位（段落/页码/单元格等）；mock 未解析真实文件时为推断位置。 */
+  locator: string | null
+  /** 推断标记：模型推断而非直接证据。 */
+  inferred: boolean
+}
+
+export interface SummarySourceLocator {
+  label: string
+  locator: string
+}
+
+/** summary_json 结构：概述/新增/删除/修改/重点影响/来源定位 + 推断标记 + 限制说明。 */
+export interface ChangeSummaryJson {
+  overview: string
+  additions: SummaryChangeItem[]
+  deletions: SummaryChangeItem[]
+  modifications: SummaryChangeItem[]
+  impacts: SummaryChangeItem[]
+  sources: SummarySourceLocator[]
+  limitations: string[]
+}
+
+export interface AiChangeSummary {
+  id: number
+  documentId: number
+  fromVersionId: number
+  toVersionId: number
+  modelId: number | null
+  promptVersion: string
+  status: SummaryStatus
+  summaryJson: ChangeSummaryJson | null
+  error: string | null
+  createdAt: string
+  // 展示扩展（mock/后端可提供；缺省时前端按 id 回退）
+  documentTitle?: string
+  fromVersionLabel?: string | null
+  toVersionLabel?: string | null
+  modelName?: string | null
+}
+
+export interface SummaryStatusEvent {
+  summaryId: number
+  status: SummaryStatus
+}
+
+export interface EnqueueSummaryInput {
+  documentId: number
+  fromVersionId: number
+  toVersionId: number
 }

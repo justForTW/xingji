@@ -321,6 +321,73 @@ pub fn test_model(conn: &Connection, id: i64) -> Result<TestResult> {
     Ok(result)
 }
 
+/// 可复用的聊天补全调用（S4b/c/d）：POST 非流式，记 model_metric，返回内容与实测用量。
+pub struct ChatOutcome {
+    pub content: String,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub latency_ms: i64,
+}
+
+pub fn chat(
+    conn: &Connection,
+    model_id: i64,
+    messages: Vec<serde_json::Value>,
+    scenario: &str,
+) -> Result<ChatOutcome> {
+    let m = load_model(conn, model_id)?;
+    if !m.enabled || !m.provider_enabled {
+        return Err(AppError::Validation("模型已停用，拒绝新请求".into()));
+    }
+    validate_base_url(&m.base_url)?;
+    let secret = match &m.secret_ref {
+        Some(r) => credential::get(r)?,
+        None => None,
+    };
+    let url = chat_url(&m.base_url);
+    let timeout = Duration::from_millis(m.timeout_ms.unwrap_or(30000).max(1) as u64);
+    let body = serde_json::json!({ "model": m.model_key, "messages": messages, "stream": false });
+    let start = Instant::now();
+    let mut req = ureq::post(&url).timeout(timeout);
+    if let Some(s) = &secret {
+        req = req.set("Authorization", &format!("Bearer {s}"));
+    }
+    let resp = match req.send_json(body) {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, _)) => {
+            record_metric(conn, model_id, scenario, None, None, start.elapsed().as_millis() as i64, None, "error")?;
+            return Err(AppError::Internal(format!("模型返回 HTTP {code}")));
+        }
+        Err(ureq::Error::Transport(t)) => {
+            record_metric(conn, model_id, scenario, None, None, start.elapsed().as_millis() as i64, None, "error")?;
+            return Err(AppError::Internal(format!("模型连接失败：{t}")));
+        }
+    };
+    let status = resp.status();
+    let body_str = resp
+        .into_string()
+        .map_err(|e| AppError::Internal(format!("读取模型响应失败：{e}")))?;
+    let latency = start.elapsed().as_millis() as i64;
+    if !(200..300).contains(&status) {
+        record_metric(conn, model_id, scenario, None, None, latency, None, "error")?;
+        return Err(AppError::Internal(format!("模型返回 HTTP {status}")));
+    }
+    let v: serde_json::Value = serde_json::from_str(&body_str)
+        .map_err(|e| AppError::Internal(format!("模型响应非 JSON：{e}")))?;
+    let content = v
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .and_then(|msg| msg.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
+    let input_tokens = v.get("usage").and_then(|u| u.get("prompt_tokens")).and_then(|x| x.as_i64());
+    let output_tokens = v.get("usage").and_then(|u| u.get("completion_tokens")).and_then(|x| x.as_i64());
+    record_metric(conn, model_id, scenario, input_tokens, output_tokens, latency, None, "ok")?;
+    Ok(ChatOutcome { content, input_tokens, output_tokens, latency_ms: latency })
+}
+
 // ===== 路由 =====
 
 fn parse_config(raw: Option<String>) -> Option<RouteConfig> {

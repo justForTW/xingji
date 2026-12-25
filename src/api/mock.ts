@@ -1,12 +1,14 @@
-// 浏览器 mock 适配器（CONTRACT §5 + S2 + S3 + S4a）：内存 + localStorage 持久化。
-// 样例数据与原型一致（W-026~W-033 八个任务、四个专题；W-026 附带文件/文档/版本样例）；S3 办理记录/成果/归档/诊断/备份；S4a 模型管理演示。
+// 浏览器 mock 适配器（CONTRACT §5 + S2 + S3 + S4a + S4b）：内存 + localStorage 持久化。
+// 样例数据与原型一致（W-026~W-033 八个任务、四个专题）；S3 办理记录/成果/归档/诊断/备份；S4a 模型管理；S4b 版本 AI 总结。
 import type {
   Activity,
   ActivityKind,
+  AiChangeSummary,
   AppConfig,
   Archive,
   ArchiveValidation,
   BizKind,
+  ChangeSummaryJson,
   CmdResult,
   Diagnostics,
   Document,
@@ -26,6 +28,9 @@ import type {
   Result,
   RouteConfig,
   ScenarioMetrics,
+  SummaryChangeItem,
+  SummaryStatus,
+  SummaryStatusEvent,
   Task,
   TaskDetail,
   TaskStatus,
@@ -37,7 +42,7 @@ import type {
   Workspace,
 } from './types'
 
-const LS_KEY = 'xingji.mock.v4'
+const LS_KEY = 'xingji.mock.v5'
 
 interface MockBackup {
   path: string
@@ -76,6 +81,7 @@ interface MockDb {
   models: Model[]
   modelRoutes: ModelRoute[]
   modelMetrics: MockMetric[]
+  summaries: AiChangeSummary[]
   nextTopicId: number
   nextTaskId: number
   nextWorkspaceId: number
@@ -88,6 +94,7 @@ interface MockDb {
   nextArchiveId: number
   nextModelId: number
   nextMetricId: number
+  nextSummaryId: number
 }
 
 // 凭据仅驻留内存（模拟系统钥匙串），不写入 localStorage、不回显、不随 Model 返回。
@@ -348,6 +355,7 @@ function seedActivities(): Activity[] {
     { id: 6, taskId: 4, actor: 'system', kind: 'event', action: '创建任务', summary: '创建任务「大模型准入与管理指引」', content: null, occurredAt: '2026-12-20 10:00:00', correctedAt: null, originalContent: null },
     { id: 7, taskId: 4, actor: 'system', kind: 'event', action: '状态变更：进行中 → 待验收', summary: null, content: null, occurredAt: '2026-12-22 16:00:00', correctedAt: null, originalContent: null },
     { id: 8, taskId: 4, actor: 'system', kind: 'event', action: '状态变更：待验收 → 已完成', summary: null, content: null, occurredAt: '2026-12-22 17:00:00', correctedAt: null, originalContent: null },
+    { id: 9, taskId: 1, actor: 'system', kind: 'event', action: 'AI 变更总结', summary: 'V0.3 → V0.4：补充现有系统改造及工具建设任务', content: null, occurredAt: '2026-12-25 09:18:00', correctedAt: null, originalContent: null, summaryId: 3 },
   ]
 }
 
@@ -356,6 +364,37 @@ function seedResults(): Result[] {
     { id: 1, taskId: 1, versionId: 4, name: 'AICoding技术侧推广方案（汇报稿）', resultType: '报告', formedAt: '2026-12-25', purpose: '向管理层汇报技术侧推广方案', createdAt: '2026-12-25 09:30:00', documentTitle: '关于AICoding技术侧推广方案的报告', versionLabel: 'V0.4', blobHash: 'sha256-88064-4' },
     { id: 2, taskId: 4, versionId: 5, name: '大模型准入与管理指引（定稿）', resultType: '制度', formedAt: '2026-12-22', purpose: '规范大模型准入与使用管理', createdAt: '2026-12-22 17:10:00', documentTitle: '大模型准入与管理指引', versionLabel: 'V1.0', blobHash: 'sha256-r4v1' },
     { id: 3, taskId: 7, versionId: 6, name: '人工智能专题培训方案（定稿）', resultType: '方案', formedAt: '2026-12-22', purpose: '面向全员开展 AI 专题培训', createdAt: '2026-12-22 16:10:00', documentTitle: '人工智能专题培训方案', versionLabel: 'V1.0', blobHash: 'sha256-r7v1' },
+  ]
+}
+
+function makeSummaryJson(
+  docTitle: string,
+  fromLabel: string,
+  fromNote: string,
+  toLabel: string,
+  toNote: string,
+): ChangeSummaryJson {
+  const item = (text: string, locator: string): SummaryChangeItem => ({ text, locator, inferred: true })
+  return {
+    overview: `由 ${fromLabel} 更新至 ${toLabel}：${toNote}。（浏览器演示为模拟差异，非真实文件对比）`,
+    additions: [item(`新增/补充：${toNote}`, '正文 · 推断位置（mock 未解析真实文件）')],
+    deletions: [],
+    modifications: [item(`在 ${fromLabel}「${fromNote}」基础上调整表述与结构`, '正文 · 推断位置（mock 未解析真实文件）')],
+    impacts: [item('可能影响后续汇报材料与相关任务安排', '整体影响 · 推断')],
+    sources: [
+      { label: '源文档', locator: `${docTitle} · ${toLabel}` },
+      { label: '对比基线', locator: `${docTitle} · ${fromLabel}` },
+    ],
+    limitations: ['浏览器演示为模拟差异，未读取真实文件内容；标注「推断」的条目为模型推断，非直接证据。'],
+  }
+}
+
+function seedSummaries(): AiChangeSummary[] {
+  const docTitle = '关于AICoding技术侧推广方案的报告'
+  return [
+    { id: 1, documentId: 1, fromVersionId: 1, toVersionId: 2, modelId: 1, promptVersion: 'v1', status: '待处理', summaryJson: null, error: null, createdAt: '2026-12-24 10:30:00' },
+    { id: 2, documentId: 1, fromVersionId: 2, toVersionId: 3, modelId: 1, promptVersion: 'v1', status: '失败', summaryJson: null, error: '模型调用超时（模拟），已保留快照，可重试', createdAt: '2026-12-24 16:45:00' },
+    { id: 3, documentId: 1, fromVersionId: 3, toVersionId: 4, modelId: 1, promptVersion: 'v1', status: '已完成', summaryJson: makeSummaryJson(docTitle, 'V0.3', '完善统一入口及模型接入方案', 'V0.4', '补充现有系统改造及工具建设任务'), error: null, createdAt: '2026-12-25 09:17:00' },
   ]
 }
 
@@ -466,6 +505,7 @@ function seedDb(): MockDb {
     models: seedModels(),
     modelRoutes: seedModelRoutes(),
     modelMetrics: seedModelMetrics(),
+    summaries: seedSummaries(),
     nextTopicId: 5,
     nextTaskId: 9,
     nextWorkspaceId: 4,
@@ -473,11 +513,12 @@ function seedDb(): MockDb {
     nextFileId: 8,
     nextDocumentId: 4,
     nextVersionId: 7,
-    nextActivityId: 9,
+    nextActivityId: 10,
     nextResultId: 4,
     nextArchiveId: 1,
     nextModelId: 4,
     nextMetricId: 5,
+    nextSummaryId: 4,
   }
 }
 
@@ -503,6 +544,11 @@ let db: MockDb = load()
 
 /** 测试用：清空持久化并重置到种子数据。 */
 export function resetMockDb(): void {
+  dbGeneration += 1
+  jobs.clear()
+  summaryJobMap.clear()
+  summaryJobs.clear()
+  summaryListeners.clear()
   db = seedDb()
   credentialStore.clear()
   save()
@@ -625,7 +671,12 @@ function applyFolderStrategy(
   return { workspace: makeWorkspace(task, dir) }
 }
 
-function addSystemActivity(taskId: number, action: string, summary: string | null = null): Activity {
+function addSystemActivity(
+  taskId: number,
+  action: string,
+  summary: string | null = null,
+  summaryId: number | null = null,
+): Activity {
   const a: Activity = {
     id: db.nextActivityId++,
     taskId,
@@ -637,6 +688,7 @@ function addSystemActivity(taskId: number, action: string, summary: string | nul
     occurredAt: nowStamp(),
     correctedAt: null,
     originalContent: null,
+    summaryId,
   }
   db.activities.push(a)
   return a
@@ -725,8 +777,12 @@ function transition(task: Task, status: TaskStatus, reason?: string): CmdResult<
 
 // —— 长任务作业 + 进度发布（S2）——
 let jobSeq = 0
+let dbGeneration = 0
 const jobs = new Map<string, JobInfo>()
 const progressListeners = new Set<(p: JobProgress) => void>()
+const summaryListeners = new Set<(e: SummaryStatusEvent) => void>()
+const summaryJobMap = new Map<number, string>()
+const summaryJobs = new Map<string, number>()
 
 export function mockSubscribeProgress(listener: (p: JobProgress) => void): () => void {
   progressListeners.add(listener)
@@ -736,6 +792,16 @@ export function mockSubscribeProgress(listener: (p: JobProgress) => void): () =>
 }
 function emitProgress(p: JobProgress): void {
   progressListeners.forEach((l) => l(p))
+}
+
+export function mockSubscribeSummaryStatus(listener: (e: SummaryStatusEvent) => void): () => void {
+  summaryListeners.add(listener)
+  return () => {
+    summaryListeners.delete(listener)
+  }
+}
+function emitSummaryStatus(summaryId: number, status: SummaryStatus): void {
+  summaryListeners.forEach((l) => l({ summaryId, status }))
 }
 
 function phaseLabel(phase: JobProgress['phase']): string {
@@ -754,15 +820,20 @@ function phaseLabel(phase: JobProgress['phase']): string {
 /** 模拟一个长任务：分步推送 progress，结束后置 completed 并记录回调结果。 */
 function startJob(kind: string, total: number, onComplete: () => unknown): string {
   const jobId = `job-${++jobSeq}`
+  const gen = dbGeneration
   jobs.set(jobId, { jobId, kind, status: 'running' })
   const phases: JobProgress['phase'][] =
     kind === 'cleanup'
       ? ['cleaning']
-      : kind === 'backup' || kind === 'restore'
+      : kind === 'backup' || kind === 'restore' || kind === 'version_summary'
         ? ['hashing', 'snapshotting']
         : ['scanning', 'hashing', 'snapshotting']
   let done = 0
   const tick = () => {
+    // 重置/取消后停止推进，避免旧作业污染新数据或产生残留事件
+    if (gen !== dbGeneration) return
+    const current = jobs.get(jobId)
+    if (!current || current.status !== 'running') return
     done += 1
     const phase = phases[Math.min(done - 1, phases.length - 1)]
     emitProgress({ jobId, kind, phase, done, total, message: `${phaseLabel(phase)} ${done}/${total}` })
@@ -776,6 +847,91 @@ function startJob(kind: string, total: number, onComplete: () => unknown): strin
   }
   setTimeout(tick, 50)
   return jobId
+}
+
+// —— S4b：版本变更 AI 总结（mock 模拟差异与状态流转）——
+function enrichSummary(s: AiChangeSummary): AiChangeSummary {
+  const doc = db.documents.find((d) => d.id === s.documentId)
+  const fromV = db.versions.find((v) => v.id === s.fromVersionId)
+  const toV = db.versions.find((v) => v.id === s.toVersionId)
+  const model = s.modelId != null ? db.models.find((m) => m.id === s.modelId) : undefined
+  return {
+    ...s,
+    documentTitle: doc?.title ?? '',
+    fromVersionLabel: fromV?.label ?? null,
+    toVersionLabel: toV?.label ?? null,
+    modelName: model?.name ?? null,
+  }
+}
+
+function buildSummaryJsonFor(summary: AiChangeSummary): ChangeSummaryJson {
+  const doc = db.documents.find((d) => d.id === summary.documentId)
+  const fromV = db.versions.find((v) => v.id === summary.fromVersionId)
+  const toV = db.versions.find((v) => v.id === summary.toVersionId)
+  return makeSummaryJson(
+    doc?.title ?? '文档',
+    fromV?.label ?? '前一版本',
+    fromV?.note ?? '上一版内容',
+    toV?.label ?? '当前版本',
+    toV?.note ?? '内容更新',
+  )
+}
+
+/** 启动（或重跑）一次差异总结作业：待处理/分析中 → 已完成；完成时写系统办理记录并推送 summary://status。 */
+function runSummaryJob(summary: AiChangeSummary): string {
+  summary.error = null
+  summary.summaryJson = null
+  summary.status = '分析中'
+  emitSummaryStatus(summary.id, '分析中')
+  const jobId = startJob('version_summary', 3, () => {
+    summary.status = '已完成'
+    summary.summaryJson = buildSummaryJsonFor(summary)
+    summary.error = null
+    emitSummaryStatus(summary.id, '已完成')
+    const doc = db.documents.find((d) => d.id === summary.documentId)
+    const fromV = db.versions.find((v) => v.id === summary.fromVersionId)
+    const toV = db.versions.find((v) => v.id === summary.toVersionId)
+    if (doc && doc.taskId != null) {
+      addSystemActivity(
+        doc.taskId,
+        'AI 变更总结',
+        `${fromV?.label ?? `#${summary.fromVersionId}`} → ${toV?.label ?? `#${summary.toVersionId}`}：${summary.summaryJson.overview}`,
+        summary.id,
+      )
+    }
+    save()
+    return { summaryId: summary.id }
+  })
+  summaryJobMap.set(summary.id, jobId)
+  summaryJobs.set(jobId, summary.id)
+  save()
+  return jobId
+}
+
+/** 自动入队：新版本产生且存在前一有效版本 → 建 待处理 总结并启动分析（幂等，同哈希跳过）。 */
+function autoEnqueueSummary(documentId: number, fromVersionId: number, toVersionId: number): void {
+  const doc = db.documents.find((d) => d.id === documentId)
+  const fromV = db.versions.find((v) => v.id === fromVersionId)
+  const toV = db.versions.find((v) => v.id === toVersionId)
+  if (!doc || !fromV || !toV) return
+  if (fromV.id === toV.id || fromV.blobHash === toV.blobHash) return
+  if (db.summaries.some((s) => s.documentId === documentId && s.fromVersionId === fromVersionId && s.toVersionId === toVersionId)) return
+  const modelId = db.modelRoutes.find((r) => r.scenario === 'version_summary')?.modelId ?? null
+  const summary: AiChangeSummary = {
+    id: db.nextSummaryId++,
+    documentId,
+    fromVersionId,
+    toVersionId,
+    modelId,
+    promptVersion: 'v1',
+    status: '待处理',
+    summaryJson: null,
+    error: null,
+    createdAt: nowStamp(),
+  }
+  db.summaries.push(summary)
+  emitSummaryStatus(summary.id, '待处理')
+  runSummaryJob(summary)
 }
 
 // —— S3 归档校验与活动辅助 ——
@@ -1217,11 +1373,14 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       db.versions.forEach((x) => {
         if (x.documentId === documentId) x.isCurrent = false
       })
+      const prevCurrentId = doc.currentVersionId
       v.isCurrent = true
       doc.currentVersionId = v.id
       if (file) file.currentVersionLabel = label
       db.versions.push(v)
       if (doc.taskId != null) addSystemActivity(doc.taskId, '标记关键版本', `${label}${args.note ? ` ${String(args.note)}` : ''}`)
+      // S4b：新版本产生且存在前一有效版本 → 自动入队 AI 变更总结
+      if (prevCurrentId != null) autoEnqueueSummary(documentId, prevCurrentId, v.id)
       save()
       return ok(v)
     }
@@ -1252,9 +1411,12 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       })
       restored.isCurrent = true
       const doc = db.documents.find((d) => d.id === v.documentId)
+      const prevCurrentId = doc?.currentVersionId ?? null
       if (doc) doc.currentVersionId = restored.id
       db.versions.push(restored)
       if (doc && doc.taskId != null) addSystemActivity(doc.taskId, '恢复版本', `恢复自 ${v.label ?? `#${v.id}`}`)
+      // S4b：恢复产生新版本 → 自动入队 AI 变更总结（同哈希会跳过）
+      if (doc && prevCurrentId != null) autoEnqueueSummary(doc.id, prevCurrentId, restored.id)
       save()
       const path = args.targetPath ? String(args.targetPath) : v.sourcePath ?? ''
       return ok({ newVersionId: restored.id, path, hash: v.blobHash })
@@ -1724,6 +1886,113 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       }))
       const metrics: Metrics = { ...total, byScenario }
       return ok(metrics)
+    }
+
+    // ===== S4b：版本变更 AI 总结 =====
+    case 'enqueue_version_summary': {
+      const documentId = Number(args.documentId)
+      const doc = db.documents.find((d) => d.id === documentId)
+      if (!doc) return err('NOT_FOUND', '逻辑文档不存在')
+      const fromV = db.versions.find((v) => v.id === Number(args.fromVersionId))
+      const toV = db.versions.find((v) => v.id === Number(args.toVersionId))
+      if (!fromV || !toV) return err('NOT_FOUND', '版本不存在')
+      if (fromV.documentId !== documentId || toV.documentId !== documentId) {
+        return err('VALIDATION', '对比版本须属于该逻辑文档')
+      }
+      if (fromV.id === toV.id) return err('VALIDATION', '前后版本不能相同')
+      if (fromV.blobHash === toV.blobHash) return err('VALIDATION', '两版本内容哈希相同，无需生成变更总结')
+      const existing = db.summaries.find(
+        (s) => s.documentId === documentId && s.fromVersionId === fromV.id && s.toVersionId === toV.id,
+      )
+      if (existing) {
+        if (existing.status === '已完成') {
+          // 幂等：已完成不重复分析，返回其已完成作业
+          const last = summaryJobMap.get(existing.id)
+          if (last && jobs.get(last)) return ok<JobHandle>({ jobId: last })
+          const noop = `job-${++jobSeq}`
+          jobs.set(noop, { jobId: noop, kind: 'version_summary', status: 'completed', result: { summaryId: existing.id } })
+          return ok<JobHandle>({ jobId: noop })
+        }
+        const running = summaryJobMap.get(existing.id)
+        if (running && jobs.get(running)?.status === 'running') return ok<JobHandle>({ jobId: running })
+        return ok<JobHandle>({ jobId: runSummaryJob(existing) })
+      }
+      const modelId = db.modelRoutes.find((r) => r.scenario === 'version_summary')?.modelId ?? null
+      const summary: AiChangeSummary = {
+        id: db.nextSummaryId++,
+        documentId,
+        fromVersionId: fromV.id,
+        toVersionId: toV.id,
+        modelId,
+        promptVersion: 'v1',
+        status: '待处理',
+        summaryJson: null,
+        error: null,
+        createdAt: nowStamp(),
+      }
+      db.summaries.push(summary)
+      emitSummaryStatus(summary.id, '待处理')
+      const jobId = runSummaryJob(summary)
+      return ok<JobHandle>({ jobId })
+    }
+
+    case 'retry_summary': {
+      const s = db.summaries.find((x) => x.id === Number(args.summaryId))
+      if (!s) return err('NOT_FOUND', '变更总结不存在')
+      if (s.status === '分析中') {
+        const running = summaryJobMap.get(s.id)
+        if (running && jobs.get(running)?.status === 'running') return ok<JobHandle>({ jobId: running })
+      }
+      s.status = '待处理'
+      s.error = null
+      s.summaryJson = null
+      emitSummaryStatus(s.id, '待处理')
+      const jobId = runSummaryJob(s)
+      return ok<JobHandle>({ jobId })
+    }
+
+    case 'cancel_summary': {
+      const jobId = String(args.jobId)
+      const job = jobs.get(jobId)
+      if (!job) return err('NOT_FOUND', '作业不存在')
+      if (job.status === 'running') {
+        jobs.set(jobId, { ...job, status: 'cancelled' })
+        const summaryId = summaryJobs.get(jobId)
+        if (summaryId != null) {
+          const s = db.summaries.find((x) => x.id === summaryId)
+          if (s) {
+            s.status = '跳过'
+            s.error = '用户取消分析'
+            summaryJobMap.delete(s.id)
+            emitSummaryStatus(s.id, '跳过')
+            const doc = db.documents.find((d) => d.id === s.documentId)
+            if (doc && doc.taskId != null) {
+              addSystemActivity(doc.taskId, 'AI 变更总结（已取消）', `已取消分析，可稍后重新生成`, s.id)
+            }
+            save()
+          }
+          summaryJobs.delete(jobId)
+        }
+      }
+      return ok(undefined)
+    }
+
+    case 'list_summaries': {
+      const documentId = args.documentId != null ? Number(args.documentId) : undefined
+      const versionId = args.versionId != null ? Number(args.versionId) : undefined
+      let list = db.summaries.filter((s) => {
+        if (documentId !== undefined && s.documentId !== documentId) return false
+        if (versionId !== undefined && s.toVersionId !== versionId) return false
+        return true
+      })
+      list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id)
+      return ok(list.map(enrichSummary))
+    }
+
+    case 'get_summary': {
+      const s = db.summaries.find((x) => x.id === Number(args.id))
+      if (!s) return err('NOT_FOUND', '变更总结不存在')
+      return ok(enrichSummary(s))
     }
 
     default:

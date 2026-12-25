@@ -644,3 +644,64 @@ pub struct Metrics {
     pub avg_ttft_ms: f64,
     pub by_scenario: Vec<ScenarioMetrics>,
 }
+
+// ===== S4b：版本变更总结（契约 S4 §3）=====
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeItem {
+    pub text: String,
+    pub locator: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModifiedItem {
+    pub before: String,
+    pub after: String,
+    pub locator: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceRef {
+    pub locator: String,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryContent {
+    pub overview: String,
+    pub added: Vec<ChangeItem>,
+    pub removed: Vec<ChangeItem>,
+    pub modified: Vec<ModifiedItem>,
+    pub key_impacts: Vec<String>,
+    pub sources: Vec<SourceRef>,
+    pub inferred: bool,
+    pub limitations: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChangeSummary {
+    pub id: i64,
+    pub document_id: i64,
+    pub from_version_id: Option<i64>,
+    pub to_version_id: i64,
+    pub model_id: Option<i64>,
+    pub prompt_version: Option<String>,
+    pub status: String,
+    pub summary_json: Option<SummaryContent>,
+    pub error: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnqueueResult {
+    pub job_id: Option<i64>,
+    pub summary_id: i64,
+    pub status: String,
+    pub triggered: bool,
+}

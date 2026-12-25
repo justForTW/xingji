@@ -51,6 +51,13 @@ period_summary(id, period_kind, start, end, scope_json, model_id, prompt_version
 | get_summary | {id} | AiChangeSummary（summary_json：概述/新增/删除/修改/重点影响/来源定位；推断标记） |
 差异提取：DOCX/TXT 段落+表格；PPTX 页；XLSX 表/单元格；无法解析标明限制不编造；超长分章分批+覆盖范围提示。状态：待处理/分析中/已完成/失败/跳过。幂等键=版本对+模型+提示词版本。AI 失败不影响保存/快照/归档。
 
+DTO 细化（前后端对齐）：
+- AiChangeSummary{id, documentId, fromVersionId, toVersionId, modelId|null, promptVersion, status, summaryJson|null, error|null, createdAt, 可选 documentTitle/fromVersionLabel/toVersionLabel/modelName}。
+- summaryJson：{overview, additions[], deletions[], modifications[], impacts[], sources[{label,locator}], limitations[]}；变更项 {text, locator|null, inferred}。
+- Activity 增可选 summaryId（迁移 0005 补 summary_id 列）；AI 变更总结系统事件带 summaryId。
+- list_summaries.versionId 过滤匹配 toVersionId；enqueue 同版本对已完成返回既有、同哈希/from==to/跨文档 VALIDATION；取消置「跳过」。
+- summary://status payload {summaryId, status}。
+
 ## 4. S4d 周期总结命令
 | 命令 | 参数 | data |
 |---|---|---|

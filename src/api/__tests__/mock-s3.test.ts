@@ -23,7 +23,7 @@ describe('S3 mock —— 办理记录', () => {
     const res = await invoke<Activity[]>('list_activity', { taskId: 1 })
     expect(res.ok).toBe(true)
     if (res.ok) {
-      expect(res.data.length).toBe(5)
+      expect(res.data.length).toBe(6)
       expect(res.data[0].occurredAt >= res.data[res.data.length - 1].occurredAt).toBe(true)
       expect(res.data.some((a) => a.actor === 'system')).toBe(true)
       expect(res.data.some((a) => a.actor === 'user')).toBe(true)
@@ -38,7 +38,7 @@ describe('S3 mock —— 办理记录', () => {
       expect(add.data.kind).toBe('opinion')
     }
     const list = await invoke<Activity[]>('list_activity', { taskId: 1 })
-    if (list.ok) expect(list.data.length).toBe(6)
+    if (list.ok) expect(list.data.length).toBe(7)
 
     const created = await invoke<{ task: { id: number } }>('create_task', { title: '活动测试任务', folderStrategy: 'none' })
     if (created.ok) {

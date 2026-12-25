@@ -1,12 +1,15 @@
 pub mod activity;
+pub mod ai_job;
 pub mod archive;
 pub mod backup;
 pub mod config;
 pub mod credential;
 pub mod diagnostics;
+pub mod diff;
 pub mod file;
 pub mod model;
 pub mod result;
+pub mod summary;
 pub mod task;
 pub mod topic;
 pub mod version;

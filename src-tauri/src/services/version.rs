@@ -61,6 +61,8 @@ pub fn record_snapshot(
         "UPDATE document SET current_version_id = ?1 WHERE id = ?2",
         params![vid, document_id],
     )?;
+    // S4b：快照成功且存在前一有效版本 → 自动入队总结（best-effort，不影响快照）
+    crate::services::summary::maybe_auto_enqueue(conn, document_id, vid);
     Ok(vid)
 }
 

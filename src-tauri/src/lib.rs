@@ -47,7 +47,15 @@ pub fn run() {
             app.manage(WatchManager::default());
 
             let watch = app.state::<WatchManager>().inner().clone();
-            watch.start(roots, db_path_str);
+            watch.start(roots, db_path_str.clone());
+
+            // S4b：重启恢复未完成的 AI 总结作业（best-effort）
+            let recover_db = db_path_str.clone();
+            std::thread::spawn(move || {
+                if let Ok(conn) = db::open(std::path::Path::new(&recover_db)) {
+                    let _ = services::summary::pump_pending(&conn);
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -105,6 +113,11 @@ pub fn run() {
             commands::set_model_route,
             commands::get_model_routes,
             commands::query_model_metrics,
+            commands::enqueue_version_summary,
+            commands::retry_summary,
+            commands::cancel_summary,
+            commands::list_summaries,
+            commands::get_summary,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
