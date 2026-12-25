@@ -106,6 +106,7 @@ pub fn get_task(state: State<Db>, id: i64) -> CmdResult<TaskDetail> {
 #[command(rename_all = "camelCase")]
 pub fn create_task(
     state: State<Db>,
+    watch: State<WatchManager>,
     title: String,
     topic_id: Option<i64>,
     parent_id: Option<i64>,
@@ -139,10 +140,15 @@ pub fn create_task(
     };
     let guard = lock(&state);
     match services::task::create_task(&guard, input) {
-        Ok(out) => match out.warning {
-            Some(w) => CmdResult::ok_with_message(out.detail, w),
-            None => CmdResult::ok(out.detail),
-        },
+        Ok(out) => {
+            if let Some(ws) = out.detail.workspace.as_ref() {
+                watch.inner().add_roots(vec![ws.root_path.clone()]);
+            }
+            match out.warning {
+                Some(w) => CmdResult::ok_with_message(out.detail, w),
+                None => CmdResult::ok(out.detail),
+            }
+        }
         Err(e) => CmdResult::err(&e),
     }
 }
@@ -218,8 +224,21 @@ pub fn delete_task(state: State<Db>, id: i64, delete_files: Option<bool>) -> Cmd
 }
 
 #[command(rename_all = "camelCase")]
-pub fn bind_workspace(state: State<Db>, task_id: i64, path: String) -> CmdResult<Workspace> {
-    handle(&state, |c| services::workspace::bind_workspace(c, task_id, &path))
+pub fn bind_workspace(
+    state: State<Db>,
+    watch: State<WatchManager>,
+    task_id: i64,
+    path: String,
+) -> CmdResult<Workspace> {
+    let g = lock(&state);
+    match services::workspace::bind_workspace(&g, task_id, &path) {
+        Ok(ws) => {
+            drop(g);
+            watch.inner().add_roots(vec![ws.root_path.clone()]);
+            CmdResult::ok(ws)
+        }
+        Err(e) => CmdResult::err(&e),
+    }
 }
 
 #[command(rename_all = "camelCase")]

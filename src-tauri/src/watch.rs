@@ -15,6 +15,8 @@ struct WatchInner {
     last_event_at: Option<String>,
     pending_rescan: bool,
     last_scan_at: Option<String>,
+    /// 运行中的 notify watcher；动态追加根目录时使用。
+    watcher: Option<notify::RecommendedWatcher>,
 }
 
 /// 文件监听管理：notify 监听已绑定主目录；事件去抖(500ms)+静默稳定(5s)后触发补扫。
@@ -52,6 +54,25 @@ impl WatchManager {
         std::thread::spawn(move || mgr.run(roots, db_path, app));
     }
 
+    /// 动态把新的任务目录纳入监听（新建任务/绑定目录后调用）。
+    /// 运行中立即 watch 并加入补扫根；未运行则并入待监听根。
+    pub fn add_roots(&self, roots: Vec<String>) {
+        let mut g = self.inner.lock().unwrap();
+        for r in roots {
+            if r.trim().is_empty() || g.watched_roots.iter().any(|x| x == &r) {
+                continue;
+            }
+            if let Some(w) = g.watcher.as_mut() {
+                let _ = notify::Watcher::watch(
+                    w,
+                    std::path::Path::new(&r),
+                    notify::RecursiveMode::Recursive,
+                );
+            }
+            g.watched_roots.push(r);
+        }
+    }
+
     /// 停止监听（供后续关闭/换根时调用；当前由进程退出自然释放）。
     #[allow(dead_code)]
     pub fn stop(&self) {
@@ -84,6 +105,7 @@ impl WatchManager {
         {
             let mut g = self.inner.lock().unwrap();
             g.running = true;
+            g.watcher = Some(watcher);
         }
 
         while !self.stop_flag() {
@@ -119,8 +141,12 @@ impl WatchManager {
             if !quiet {
                 continue; // 仍在变动，重新去抖
             }
-            // 锁定重试 + 补扫
-            self.rescan(&db_path, &roots, &app);
+            // 锁定重试 + 补扫（读取最新监听根，涵盖运行中新绑定的目录）
+            let roots_now = {
+                let g = self.inner.lock().unwrap();
+                g.watched_roots.clone()
+            };
+            self.rescan(&db_path, &roots_now, &app);
             {
                 let mut g = self.inner.lock().unwrap();
                 g.pending_rescan = false;
