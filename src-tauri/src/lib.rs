@@ -90,6 +90,7 @@ pub fn run() {
             commands::list_results,
             commands::validate_archive,
             commands::archive_task,
+            commands::list_archives,
             commands::export_backup,
             commands::verify_backup,
             commands::restore_backup,

@@ -86,6 +86,7 @@ export interface TaskDetail {
   workspace: Workspace | null
   fileCount: number
   versionCount: number
+  archive: Archive | null
 }
 
 export interface AppConfig {

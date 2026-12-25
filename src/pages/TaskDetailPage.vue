@@ -392,7 +392,7 @@ async function submitArchive() {
       noResultReason: archiveForm.noResultReason.trim() || null,
     })
     showArchive.value = false
-    await Promise.all([archive.fetchResults({ taskId: detail.value.task.id }), activities.fetchList(detail.value.task.id)])
+    await Promise.all([archive.fetchResults({ taskId: detail.value.task.id }), activities.fetchList(detail.value.task.id), tasks.fetchTask(detail.value.task.id)])
     toast('任务已归档', 'success')
   } catch (e) {
     archiveForm.error = errorMessage(e)
@@ -540,11 +540,11 @@ async function submitArchive() {
               </template>
             </div>
             <div
-              v-if="archive.lastArchive && archive.lastArchive.taskId === detail.task.id"
+              v-if="detail.archive"
               class="notice"
               style="margin-top: 12px"
             >
-              已归档于 {{ archive.lastArchive.archivedAt }}（{{ archive.lastArchive.status }}）
+              已归档于 {{ detail.archive.archivedAt }}（{{ detail.archive.status }}）
             </div>
           </div>
         </div>

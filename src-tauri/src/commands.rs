@@ -561,6 +561,15 @@ pub fn archive_task(
 }
 
 #[command(rename_all = "camelCase")]
+pub fn list_archives(
+    state: State<Db>,
+    task_id: Option<i64>,
+    topic_id: Option<i64>,
+) -> CmdResult<Vec<Archive>> {
+    handle(&state, |c| services::archive::list_archives(c, task_id, topic_id))
+}
+
+#[command(rename_all = "camelCase")]
 pub fn export_backup(
     app: AppHandle,
     db_path: State<DbPath>,

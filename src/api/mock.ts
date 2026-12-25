@@ -426,6 +426,10 @@ function detailOf(task: Task): TaskDetail {
     workspace,
     fileCount: taskFileCount(task.id),
     versionCount: taskVersionCount(task.id),
+    archive:
+      [...db.archives]
+        .filter((a) => a.taskId === task.id)
+        .sort((a, b) => b.archivedAt.localeCompare(a.archivedAt) || b.id - a.id)[0] ?? null,
   }
 }
 
@@ -578,7 +582,7 @@ function createTask(args: Record<string, unknown>): CmdResult<TaskDetail> {
   db.tasks.push(task)
   addSystemActivity(task.id, '创建任务', `创建任务「${title}」`)
   save()
-  return ok<TaskDetail>({ task, subtasks: [], workspace, fileCount: 0, versionCount: 0 }, message)
+  return ok<TaskDetail>({ task, subtasks: [], workspace, fileCount: 0, versionCount: 0, archive: null }, message)
 }
 
 function transition(task: Task, status: TaskStatus, reason?: string): CmdResult<Task> {
@@ -1310,6 +1314,19 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       addSystemActivity(taskId, '任务归档', `任务已归档（含 ${results.length} 项成果）`)
       save()
       return ok(archive)
+    }
+
+    case 'list_archives': {
+      const taskId = args.taskId != null ? Number(args.taskId) : undefined
+      const topicId = args.topicId != null ? Number(args.topicId) : undefined
+      let list = [...db.archives]
+      if (taskId !== undefined) list = list.filter((a) => a.taskId === taskId)
+      if (topicId !== undefined) {
+        const ids = new Set(db.tasks.filter((t) => t.topicId === topicId).map((t) => t.id))
+        list = list.filter((a) => ids.has(a.taskId))
+      }
+      list.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt) || b.id - a.id)
+      return ok(list)
     }
 
     case 'export_backup': {

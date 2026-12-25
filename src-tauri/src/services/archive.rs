@@ -2,9 +2,10 @@ use crate::cas;
 use crate::error::{AppError, Result};
 use crate::models::{Archive, ArchiveValidation, TaskStatus};
 use crate::services::{activity, result, task};
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, Row, ToSql};
 
-const ARCHIVE_SELECT: &str = "SELECT id, task_id, manifest, status, archived_at FROM archive";
+const ARCHIVE_SELECT: &str =
+    "SELECT a.id, a.task_id, a.manifest, a.status, a.archived_at FROM archive a";
 
 fn archive_from_row(row: &Row) -> rusqlite::Result<Archive> {
     Ok(Archive {
@@ -17,9 +18,49 @@ fn archive_from_row(row: &Row) -> rusqlite::Result<Archive> {
 }
 
 fn archive_by_id(conn: &Connection, id: i64) -> Result<Archive> {
-    let sql = format!("{ARCHIVE_SELECT} WHERE id = ?1");
+    let sql = format!("{ARCHIVE_SELECT} WHERE a.id = ?1");
     conn.query_row(&sql, [id], archive_from_row)
         .map_err(|e| super::map_query_error(e, "归档记录"))
+}
+
+/// 任务最新归档记录（无则 None），供 get_task 回查。
+pub fn latest_for_task(conn: &Connection, task_id: i64) -> Result<Option<Archive>> {
+    let sql = format!(
+        "{ARCHIVE_SELECT} WHERE a.task_id = ?1 ORDER BY a.archived_at DESC, a.id DESC LIMIT 1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query([task_id])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(archive_from_row(row)?)),
+        None => Ok(None),
+    }
+}
+
+/// 归档记录列表（archived_at 倒序；topic_id 经 task 关联过滤）。
+pub fn list_archives(
+    conn: &Connection,
+    task_id: Option<i64>,
+    topic_id: Option<i64>,
+) -> Result<Vec<Archive>> {
+    let mut sql = format!("{ARCHIVE_SELECT} WHERE 1=1");
+    let mut vals: Vec<Box<dyn ToSql>> = Vec::new();
+    if let Some(t) = task_id {
+        sql.push_str(" AND a.task_id = ?");
+        vals.push(Box::new(t));
+    }
+    if let Some(tp) = topic_id {
+        sql.push_str(" AND a.task_id IN (SELECT id FROM task WHERE topic_id = ?)");
+        vals.push(Box::new(tp));
+    }
+    sql.push_str(" ORDER BY a.archived_at DESC, a.id DESC");
+    let refs: Vec<&dyn ToSql> = vals.iter().map(|v| v.as_ref() as &dyn ToSql).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(refs.as_slice(), archive_from_row)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
 }
 
 /// 结项门禁校验。allow_no_result=true 时「无成果」不视为缺项（由 noResultReason 说明）。

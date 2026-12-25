@@ -94,6 +94,14 @@ fn ac06_archive_gate_blocks_and_result_association_queryable() {
         .query_row("SELECT COUNT(*) FROM archive WHERE task_id = ?1", [t.id], |r| r.get(0))
         .unwrap();
     assert_eq!(cnt, 1);
+
+    // 归档持久回查：get_task.archive + list_archives
+    let detail = task::get_task(&conn, t.id).unwrap();
+    let a = detail.archive.expect("get_task 应带最新归档记录");
+    assert_eq!(a.id, arch.id);
+    let archives = archive::list_archives(&conn, Some(t.id), None).unwrap();
+    assert_eq!(archives.len(), 1);
+    assert_eq!(archives[0].id, arch.id);
 }
 
 #[test]

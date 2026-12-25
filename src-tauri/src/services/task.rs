@@ -171,12 +171,14 @@ pub fn get_task(conn: &Connection, id: i64) -> Result<TaskDetail> {
     let task = task_by_id(conn, id)?;
     let subtasks = list_subtasks(conn, id)?;
     let workspace = workspace::primary_for_task(conn, id)?;
+    let archive = crate::services::archive::latest_for_task(conn, id)?;
     Ok(TaskDetail {
         file_count: task.file_count,
         version_count: task.version_count,
         task,
         subtasks,
         workspace,
+        archive,
     })
 }
 
@@ -276,6 +278,7 @@ pub fn create_task(conn: &Connection, input: CreateTaskInput) -> Result<CreateTa
         workspace: outcome.workspace,
         file_count: 0,
         version_count: 0,
+        archive: None,
     };
     Ok(CreateTaskOutput {
         detail,

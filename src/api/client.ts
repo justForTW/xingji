@@ -151,6 +151,8 @@ export const client = {
   list_results: (input: ListResultsInput = {}) => call<Result[]>('list_results', cleanArgs(input)),
   validate_archive: (taskId: number) => call<ArchiveValidation>('validate_archive', { taskId }),
   archive_task: (input: ArchiveTaskInput) => call<Archive>('archive_task', cleanArgs(input)),
+  list_archives: (input: { taskId?: number; topicId?: number } = {}) =>
+    call<Archive[]>('list_archives', cleanArgs(input)),
   export_backup: (input: ExportBackupInput) => call<JobHandle>('export_backup', cleanArgs(input)),
   verify_backup: (backupPath: string) => call<VerifyBackupResult>('verify_backup', { backupPath }),
   restore_backup: (input: RestoreBackupInput) => call<JobHandle>('restore_backup', cleanArgs(input)),

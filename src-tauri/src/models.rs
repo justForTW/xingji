@@ -171,6 +171,7 @@ pub struct TaskDetail {
     pub workspace: Option<Workspace>,
     pub file_count: i64,
     pub version_count: i64,
+    pub archive: Option<Archive>,
 }
 
 #[derive(Debug, Serialize)]
