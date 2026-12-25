@@ -201,3 +201,24 @@ fn rescan_once(db_path: &str, roots: &[String], app: &tauri::AppHandle) -> Resul
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_roots_appends_unique_roots() {
+        let mgr = WatchManager::default();
+        mgr.add_roots(vec!["/tmp/ws-a".into(), "/tmp/ws-b".into()]);
+        mgr.add_roots(vec!["/tmp/ws-a".into(), "/tmp/ws-c".into(), "  ".into()]);
+        let status = mgr.status();
+        assert_eq!(
+            status.watched_roots,
+            vec![
+                "/tmp/ws-a".to_string(),
+                "/tmp/ws-b".to_string(),
+                "/tmp/ws-c".to_string()
+            ]
+        );
+    }
+}

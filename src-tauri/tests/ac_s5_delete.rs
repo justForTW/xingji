@@ -133,3 +133,25 @@ fn delete_task_delete_files_trashes_own_workspace_only() {
     assert!(!wa.exists(), "任务 A 自有工作目录应被移除");
     assert!(wb.exists() && wb.join("01-任务要求").join("keep.txt").exists(), "他人文件绝不删除");
 }
+/// 回归：任务含大量文件（> IN_BATCH=400）时删除任务应分块执行成功，不触发 SQLite 变量上限。
+#[test]
+fn delete_task_batches_many_files() {
+    let (conn, _root) = setup();
+    let t = mk(&conn, "大任务");
+    let ws = ws_path(&conn, t.id);
+    let folder = ws.join("03-过程材料");
+    for i in 0..460 {
+        std::fs::write(folder.join(format!("file_{i:03}.txt")), format!("内容 {i}")).unwrap();
+    }
+    scan(&conn, t.id);
+    let files = file::list_files(&conn, t.id, None, None, false).unwrap();
+    assert!(files.len() >= 460, "应扫描到 >=460 个文件, got {}", files.len());
+    // 自动版本应已为文件建文档/版本；删除后全部清除
+    assert!(count(&conn, "SELECT COUNT(*) FROM document") >= 460);
+    let res = task::delete_task(&conn, t.id, false).unwrap();
+    assert!(res.deleted);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM physical_file"), 0);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM document"), 0);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM version"), 0);
+    assert!(ws.exists(), "保留本地文件时磁盘目录应保留");
+}
