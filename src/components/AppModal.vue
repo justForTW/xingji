@@ -2,7 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue'
 
 const props = withDefaults(
-  defineProps<{ open: boolean; title: string; hideCancel?: boolean; wide?: boolean }>(),
+  defineProps<{ open: boolean; title: string; hideCancel?: boolean; wide?: boolean; zIndex?: number }>(),
   { hideCancel: false, wide: false },
 )
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -30,7 +30,12 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="overlay" @mousedown.self="emit('close')">
+    <div
+      v-if="open"
+      class="overlay"
+      :style="props.zIndex != null ? { zIndex: props.zIndex } : undefined"
+      @mousedown.self="emit('close')"
+    >
       <div
         ref="dialogEl"
         class="dialog"

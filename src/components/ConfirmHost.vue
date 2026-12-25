@@ -7,7 +7,7 @@ const state = useConfirmState()
 </script>
 
 <template>
-  <AppModal :open="state.open" :title="state.options.title" @close="resolveConfirm(false)">
+  <AppModal :open="state.open" :title="state.options.title" :z-index="300" @close="resolveConfirm(false)">
     <p style="color: var(--text); margin: 0">{{ state.options.message }}</p>
     <template #actions>
       <button
