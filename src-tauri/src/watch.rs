@@ -109,37 +109,48 @@ impl WatchManager {
         }
 
         while !self.stop_flag() {
-            let first = match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(Ok(_ev)) => true,
-                Ok(Err(_)) => false,
+            // 等待首个事件
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(Ok(_)) => {}
+                Ok(Err(_)) => continue,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => break,
-            };
-            if !first {
-                continue;
             }
             {
                 let mut g = self.inner.lock().unwrap();
                 g.last_event_at = Some(now_str());
                 g.pending_rescan = true;
             }
-            // 去抖：吞掉 500ms 内后续事件
-            let deadline = Instant::now() + Duration::from_millis(500);
-            while Instant::now() < deadline {
-                let left = deadline.saturating_duration_since(Instant::now());
-                let _ = rx.recv_timeout(left);
-            }
-            // 稳定：再观察 5s，期间无新事件才判定稳定
-            let mut quiet = true;
-            let quiet_end = Instant::now() + Duration::from_millis(5000);
-            while Instant::now() < quiet_end {
-                let left = quiet_end.saturating_duration_since(Instant::now());
-                if rx.recv_timeout(left).is_ok() {
-                    quiet = false;
+            // 稳定判定：去抖 500ms + 静默 5s，期间每次新事件重置静默窗口；
+            // 直到连续 5s 无新事件才视为保存稳定并补扫。
+            // （旧实现遇到静默期内新事件会直接 continue 等待新事件，保存结束后事件不再来 → 永不补扫）
+            let mut stable = false;
+            while !self.stop_flag() {
+                // 去抖：吞掉 500ms 内后续事件
+                let debounce_end = Instant::now() + Duration::from_millis(500);
+                while Instant::now() < debounce_end {
+                    let left = debounce_end.saturating_duration_since(Instant::now());
+                    if rx.recv_timeout(left).is_err() {
+                        break;
+                    }
+                }
+                // 静默窗口：5s 内无事件 → 稳定
+                match rx.recv_timeout(Duration::from_millis(5000)) {
+                    Ok(Ok(_)) | Ok(Err(_)) => {
+                        // 仍在变动：刷新事件时间并继续等待下一轮稳定
+                        let mut g = self.inner.lock().unwrap();
+                        g.last_event_at = Some(now_str());
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        stable = true;
+                        break;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
-            if !quiet {
-                continue; // 仍在变动，重新去抖
+            if !stable {
+                continue;
             }
             // 锁定重试 + 补扫（读取最新监听根，涵盖运行中新绑定的目录）
             let roots_now = {

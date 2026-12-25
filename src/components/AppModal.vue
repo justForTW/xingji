@@ -18,7 +18,15 @@ watch(
   (v) => {
     if (v) {
       document.addEventListener('keydown', onKeydown)
-      requestAnimationFrame(() => dialogEl.value?.focus())
+      requestAnimationFrame(() => {
+        const dlg = dialogEl.value
+        if (!dlg) return
+        // 打开即聚焦首个可编辑字段，便于直接输入；无字段时聚焦对话框本身
+        const field = dlg.querySelector<HTMLElement>(
+          'input:not([disabled]):not([readonly]):not([type="hidden"]), textarea:not([disabled]):not([readonly]), select:not([disabled])',
+        )
+        ;(field ?? dlg).focus()
+      })
     } else {
       document.removeEventListener('keydown', onKeydown)
     }
