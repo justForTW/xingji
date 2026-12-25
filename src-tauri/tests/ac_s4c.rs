@@ -3,7 +3,7 @@
 //! DTO/事件形状对齐契约 §5（Chinese status、chat://event payload）。
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
 use xingji_lib::db;

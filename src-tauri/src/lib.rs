@@ -19,6 +19,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let local = app
                 .path()
@@ -55,6 +56,15 @@ pub fn run() {
                 if let Ok(conn) = db::open(std::path::Path::new(&recover_db)) {
                     let _ = services::summary::pump_pending(&conn);
                     let _ = services::period_summary::pump_pending(&conn);
+                }
+            });
+
+            // S5 FR-09：启动时按配置发送桌面提醒通知（每日去重，best-effort）
+            let notify_app = app.handle().clone();
+            let notify_db = db_path_str.clone();
+            std::thread::spawn(move || {
+                if let Ok(conn) = db::open(std::path::Path::new(&notify_db)) {
+                    let _ = commands::send_reminder_notifications(&notify_app, &conn);
                 }
             });
             Ok(())
@@ -145,6 +155,7 @@ pub fn run() {
             commands::preview_file,
             commands::diff_versions,
             commands::get_stats,
+            commands::notify_reminders,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

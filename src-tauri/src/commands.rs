@@ -1202,3 +1202,33 @@ pub fn get_stats(
 ) -> CmdResult<Stats> {
     handle(&state, |c| services::stats::get_stats(c, from.as_deref(), to.as_deref(), topic_id))
 }
+
+/// S5 FR-09：systemNotifications 开启时，对超期/临期提醒发桌面通知（每日去重）。
+pub fn send_reminder_notifications(app: &AppHandle, conn: &Connection) -> AppResult<i64> {
+    let cfg = services::config::get_config(conn)?;
+    if !cfg.reminder_enabled || !cfg.system_notifications {
+        return Ok(0);
+    }
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let last = services::config::get(conn, "lastReminderNotifyDate")?.unwrap_or_default();
+    if last == today {
+        return Ok(0);
+    }
+    let rs = services::reminder::list_reminders(conn)?;
+    let overdue = rs.iter().filter(|r| r.kind == "overdue").count();
+    let soon = rs.iter().filter(|r| r.kind == "due_soon").count();
+    if overdue + soon == 0 {
+        return Ok(0);
+    }
+    use tauri_plugin_notification::NotificationExt;
+    let body = format!("超期 {overdue} 项 · 临期 {soon} 项，请及时处理");
+    let _ = app.notification().builder().title("行迹 · 任务提醒").body(body).show();
+    services::config::set(conn, "lastReminderNotifyDate", &today)?;
+    Ok((overdue + soon) as i64)
+}
+
+#[command(rename_all = "camelCase")]
+pub fn notify_reminders(app: AppHandle, state: State<Db>) -> CmdResult<i64> {
+    let guard = lock(&state);
+    from_result(send_reminder_notifications(&app, &guard))
+}
