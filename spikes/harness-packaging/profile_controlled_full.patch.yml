@@ -1,0 +1,63 @@
+# DECISION-001 受控 profile 完整 patch 栈（sdk-minimal 基座）
+# 供 S4c 真实载体集成使用：pi-ai 供应商 + MCP 桥接 + 禁用 Shell/文件工具 + 收紧沙箱
+- insert:
+    # 1) OpenAI 兼容模型供应商（sdk-minimal 只有 DeepSeek Messages adapter，须自插 pi-ai）
+    - id: llm-pi-ai
+      name: '@deepseek-ai/dsh-llm-pi-ai'
+      config:
+        providers:
+          mock:
+            apiKeyEnv: MOCK_API_KEY
+            api: openai-completions
+            baseURL: http://127.0.0.1:8787/v1
+            models:
+              - id: mock-model
+    # 2) MCP 桥接：业务工具（Rust 侧权限层）。streamable-http 连主进程；
+    #    stdio 变体见文件底部注释。
+    - id: mcp-business
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: business
+        transport: streamable-http
+        url: http://127.0.0.1:9317/mcp
+        headers:
+          Authorization: !!js '`Bearer ${process.env.XINGJI_MCP_TOKEN}`'
+        failOnStartupError: false   # 生产建议 true（fail-closed）
+
+# 3) 禁用默认 Shell（sdk-minimal 的行 id 是 persistent-*/terminal-*，不是 tool-bash）
+- id: persistent-bash
+  disabled: true
+- id: persistent-pwsh
+  disabled: true
+- id: terminal-bash
+  disabled: true
+- id: terminal-pwsh
+  disabled: true
+
+# 4) 禁用本地文件工具（含 read_image）：一切文件读取必须走 MCP 业务工具 + Rust 权限层
+- id: tool-fs
+  disabled: true
+
+# 5) 沙箱收紧为 read-only（对 DSH 原生工具生效；MCP 工具在 Rust 侧自行受控）
+- id: sandbox-policy
+  config:
+    mode: read-only
+    workspaceRoot: !!js process.cwd()
+
+# 6) initialize 时等待 MCP 首次工具发现（sdk-minimal 默认 startupWaitMs=0，不等待）
+- id: sdk-jsonrpc-server
+  config:
+    maxTokensAsSuccess: false
+    startupWaitMs: 5000
+
+# 说明：stdio 变体（DSH 拉起独立 Rust MCP 子进程）：
+#
+# - id: mcp-business
+#   name: '@deepseek-ai/dsh-mcp-client'
+#   config:
+#     serverName: business
+#     transport: stdio
+#     command: /Applications/Xingji.app/Contents/Resources/xingji-mcp-server
+#     args: ['--grants-db', '<path>']
+#     env: {}
+#     failOnStartupError: true

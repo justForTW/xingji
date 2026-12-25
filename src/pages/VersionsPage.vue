@@ -206,6 +206,23 @@ async function onCancelSummary(summary: AiChangeSummary) {
   }
 }
 
+/** 从当前任务/文档/当前版本带入引用上下文打开 AI 对话。 */
+function askAi() {
+  if (taskId.value == null) return
+  const t = tasksStore.tasks.find((x) => x.id === taskId.value)
+  const v = versionsStore.versions.find((x) => x.isCurrent) ?? versionsStore.versions[0]
+  const query: Record<string, string> = { taskId: String(taskId.value) }
+  if (t) {
+    query.taskCode = t.code
+    query.taskTitle = t.title
+  }
+  if (v) {
+    query.versionId = String(v.id)
+    query.versionLabel = v.label ?? ''
+  }
+  router.push({ name: 'chat', query })
+}
+
 function gotoFiles() {
   router.push({ name: 'files' })
 }
@@ -306,7 +323,10 @@ async function refreshAfterDocChange(keepDocId: number) {
       <h1>版本中心</h1>
       <p>追溯文档演变、识别关键稿件并恢复历史内容</p>
     </div>
-    <button class="primary" :disabled="documentId == null" @click="openMark">＋ 标记关键版本</button>
+    <div class="heading-actions">
+      <button type="button" :disabled="taskId == null" @click="askAi">AI 对话</button>
+      <button class="primary" :disabled="documentId == null" @click="openMark">＋ 标记关键版本</button>
+    </div>
   </div>
 
   <div class="toolbar panel" style="margin-bottom: 12px">
@@ -456,6 +476,11 @@ async function refreshAfterDocChange(keepDocId: number) {
 </template>
 
 <style scoped>
+.heading-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .docheader {
   padding: 15px 16px;
   border-bottom: 1px solid #e6ebe7;

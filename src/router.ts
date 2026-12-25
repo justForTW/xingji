@@ -52,8 +52,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/chat',
     name: 'chat',
-    component: Placeholder,
-    meta: { title: 'AI 对话', nav: 'chat', phase: 'S4', desc: 'DeepSeek Harness 智能体 · 跨目录检索、材料分析、写作辅助。' },
+    component: () => import('./pages/ChatPage.vue'),
+    meta: { title: 'AI 对话', nav: 'chat' },
   },
   {
     path: '/models',

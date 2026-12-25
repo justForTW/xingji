@@ -75,6 +75,8 @@ const originalSections = computed(() => {
   if (!c) return []
   return SECTION_DEFS.map((def) => ({ ...def, items: (c[def.key] as PeriodItem[]) ?? [] }))
 })
+const detailNotes = computed(() => selected.value?.contentJson?.notes ?? '')
+const originalNotes = computed(() => selected.value?.originalJson?.notes ?? '')
 const isEdited = computed(() => {
   const s = selected.value
   if (!s || !s.originalJson || !s.contentJson) return false
@@ -89,6 +91,7 @@ interface EditForm {
   modifications: PeriodItem[]
   risks: PeriodItem[]
   nextPlan: PeriodItem[]
+  notes: string
 }
 const editOpen = ref(false)
 const editSaving = ref(false)
@@ -100,6 +103,7 @@ const editForm = reactive<EditForm>({
   modifications: [],
   risks: [],
   nextPlan: [],
+  notes: '',
 })
 const originalOpen = ref(false)
 
@@ -264,6 +268,7 @@ function openEdit() {
   editForm.modifications = cloneItems(c.modifications ?? [])
   editForm.risks = cloneItems(c.risks ?? [])
   editForm.nextPlan = cloneItems(c.nextPlan ?? [])
+  editForm.notes = c.notes ?? ''
   editError.value = ''
   editOpen.value = true
 }
@@ -293,6 +298,7 @@ function buildEditContent(): PeriodContent {
     modifications: clean(editForm.modifications),
     risks: clean(editForm.risks),
     nextPlan: clean(editForm.nextPlan),
+    notes: editForm.notes.trim() || null,
   }
 }
 
@@ -528,6 +534,10 @@ async function saveEdit() {
               </li>
             </ul>
           </div>
+          <div v-if="detailNotes" class="notesbox">
+            <h4>人工备注</h4>
+            <p>{{ detailNotes }}</p>
+          </div>
           <div class="notice" style="margin-top: 12px">
             事实清单（重点进展 / 成果清单 / 修改要点）由本地数据生成并附来源定位；概览、风险与下期计划为模型推断（标记「推断」），无证据不编造。点击来源标签可跳转到对应任务、工作文件或文档版本。
           </div>
@@ -568,6 +578,14 @@ async function saveEdit() {
           </div>
         </div>
       </div>
+      <label class="fld">
+        人工备注（不覆盖 AI 原文）
+        <textarea
+          v-model="editForm.notes"
+          rows="3"
+          placeholder="补充人工判断、背景说明或后续跟进事项；将随草稿一起保存，AI 原文保持不变"
+        ></textarea>
+      </label>
       <div v-if="editError" class="notice warn">{{ editError }}</div>
     </div>
     <template #actions>
@@ -603,7 +621,11 @@ async function saveEdit() {
           </li>
         </ul>
       </div>
-      <div class="notice">AI 原文在人工编辑后保持不变，可随时对照；编辑仅更新草稿内容。</div>
+      <div v-if="originalNotes" class="notesbox">
+        <h4>备注</h4>
+        <p>{{ originalNotes }}</p>
+      </div>
+      <div class="notice">AI 原文在人工编辑后保持不变，可随时对照；编辑仅更新草稿内容（含人工备注 notes）。</div>
     </template>
   </AppModal>
 </template>

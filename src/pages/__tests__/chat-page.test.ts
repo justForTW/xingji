@@ -1,0 +1,295 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { resetMockDb } from '@/api/mock'
+import ChatPage from '@/pages/ChatPage.vue'
+import { useChatStore } from '@/stores/chat'
+
+// 删除会话/撤销授权使用 confirm 二次确认：测试中直接放行
+vi.mock('@/components/confirm', () => ({
+  confirm: vi.fn(async () => true),
+}))
+
+function makeRouter() {
+  const Stub = { template: '<div />' }
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: Stub },
+      { path: '/chat', name: 'chat', component: ChatPage },
+      { path: '/task/:id', name: 'task', component: Stub },
+      { path: '/board', name: 'board', component: Stub },
+      { path: '/files', name: 'files', component: Stub },
+      { path: '/versions', name: 'versions', component: Stub },
+      { path: '/models', name: 'models', component: Stub },
+      { path: '/summary', name: 'summary', component: Stub },
+      { path: '/settings', name: 'settings', component: Stub },
+      { path: '/archive', name: 'archive', component: Stub },
+      { path: '/projects', name: 'projects', component: Stub },
+    ],
+  })
+}
+
+async function mountPage(query = '') {
+  const router = makeRouter()
+  await router.push(`/chat${query}`)
+  await router.isReady()
+  const wrapper = mount(ChatPage, { global: { plugins: [router] }, attachTo: document.body })
+  for (let i = 0; i < 6; i++) await flushPromises()
+  return { wrapper, router }
+}
+
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function findDomButton(root: ParentNode, label: string): HTMLButtonElement | undefined {
+  return [...root.querySelectorAll('button')].find(
+    (b) => (b.textContent ?? '').trim() === label,
+  ) as HTMLButtonElement | undefined
+}
+
+async function sendMessage(wrapper: ReturnType<typeof mount>, content: string) {
+  await wrapper.find('textarea[aria-label="输入问题"]').setValue(content)
+  const sendBtn = wrapper.findAll('button').find((b) => b.text() === '发送 ↑')!
+  expect(sendBtn).toBeTruthy()
+  await sendBtn.trigger('click')
+}
+
+beforeEach(() => {
+  resetMockDb()
+  setActivePinia(createPinia())
+  document.body.innerHTML = ''
+})
+
+describe('ChatPage AI 对话', () => {
+  it('渲染会话列表、种子消息、工具调用与引用卡片；引用可跳转版本/文件页签', async () => {
+    const { wrapper, router } = await mountPage()
+    const text = wrapper.text()
+    expect(text).toContain('AI 对话')
+    expect(text).toContain('＋ 新建会话')
+    expect(text).toContain('AICoding材料跨目录检索')
+    expect(text).toContain('只读访问 4 个授权目录')
+    expect(text).toContain('汇总本周AI Coding推广方案修改了哪些内容')
+    expect(text).toContain('根据已授权工作目录中的版本记录与材料')
+    expect(text).toContain('read_version')
+    expect(text).toContain('关于AICoding技术侧推广方案的报告 · V0.4')
+    expect(text).toContain('文件：智能研发工作台方案.pptx')
+
+    const refs = wrapper.findAll('.ref')
+    expect(refs).toHaveLength(2)
+    // 版本引用 → 任务详情 · 文档版本页签
+    await refs[0].trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/task/1')
+    expect(router.currentRoute.value.query.tab).toBe('文档版本')
+    // 文件引用 → 任务详情 · 工作文件页签
+    await refs[1].trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/task/1')
+    expect(router.currentRoute.value.query.tab).toBe('工作文件')
+    wrapper.unmount()
+  })
+
+  it('发送消息：事件级流式更新工具调用/引用/回答，完成后自动刷新', async () => {
+    const { wrapper } = await mountPage()
+    const store = useChatStore()
+    await sendMessage(wrapper, '汇总本周AI Coding推广方案修改了哪些内容')
+
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.text()).toContain('已按范围（全部授权目录）')
+      },
+      { timeout: 5000, interval: 60 },
+    )
+
+    expect(store.running).toBe(false)
+    expect(store.messages).toHaveLength(4)
+    const ai = store.messages[store.messages.length - 1]
+    expect(ai.role).toBe('assistant')
+    expect(ai.status).toBe('已完成')
+    expect(ai.citations.length).toBeGreaterThanOrEqual(3)
+    expect(ai.toolCalls.some((t) => t.tool === 'query_tasks')).toBe(true)
+
+    const text = wrapper.text()
+    expect(text).toContain('W-026')
+    expect(text).toContain('read_version')
+    expect(text).toContain('成果：AICoding技术侧推广方案（汇报稿）')
+    expect(wrapper.find('.liveerror').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('停止生成后显示已停止；重新生成复用同一问题并完成', async () => {
+    const { wrapper } = await mountPage()
+    const store = useChatStore()
+    const question = '汇总本周AI Coding推广方案修改了哪些内容'
+    await sendMessage(wrapper, question)
+
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.findAll('button').some((b) => b.text() === '停止')).toBe(true)
+      },
+      { timeout: 2000, interval: 40 },
+    )
+    const stopBtn = wrapper.findAll('button').find((b) => b.text() === '停止')!
+    await stopBtn.trigger('click')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.text()).toContain('已停止')
+      },
+      { timeout: 2000, interval: 40 },
+    )
+    expect(store.messages.filter((m) => m.role === 'user')).toHaveLength(2) // 种子 1 + 本次 1
+    expect(store.messages[store.messages.length - 1].status).toBe('已停止')
+
+    // 重新生成：不追加用户消息，追加新的助手消息
+    const regenBtn = wrapper.findAll('button').find((b) => b.text() === '重新生成')!
+    expect(regenBtn.attributes('disabled')).toBeUndefined()
+    await regenBtn.trigger('click')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.text()).toContain('已按范围（全部授权目录）')
+      },
+      { timeout: 5000, interval: 60 },
+    )
+    expect(store.messages.filter((m) => m.role === 'user')).toHaveLength(2)
+    expect(store.messages[store.messages.length - 1].status).toBe('已完成')
+    wrapper.unmount()
+  })
+
+  it('授权目录管理：新增/撤销即时生效；未授权目录发送被拒绝并提示', async () => {
+    const { wrapper } = await mountPage()
+    const store = useChatStore()
+
+    // 打开授权目录管理
+    const manageBtn = wrapper.findAll('button').find((b) => b.text() === '管理授权目录')!
+    await manageBtn.trigger('click')
+    await flushPromises()
+    expect(document.querySelector('.dialog')?.textContent ?? '').toContain('默认只读')
+
+    // 新增授权
+    const grantInput = document.querySelector('.dialog input') as HTMLInputElement
+    setNativeValue(grantInput, '~/Work/新目录')
+    findDomButton(document.body, '添加授权')!.click()
+    await flushPromises()
+    await flushPromises()
+    expect(store.grants).toHaveLength(5)
+    expect(document.querySelector('.dialog')?.textContent ?? '').toContain('~/Work/新目录')
+
+    // 撤销刚新增的授权
+    const items = [...document.querySelectorAll('.dialog .grantitem')]
+    const newItem = items.find((el) => (el.textContent ?? '').includes('~/Work/新目录'))!
+    ;(newItem.querySelector('button') as HTMLButtonElement).click()
+    await flushPromises()
+    await flushPromises()
+    expect(store.grants).toHaveLength(4)
+    expect(document.querySelector('.dialog')?.textContent ?? '').not.toContain('~/Work/新目录')
+
+    // 完成关闭弹窗
+    findDomButton(document.body, '完成')!.click()
+    await flushPromises()
+
+    // 指定目录范围输入未授权目录并发送 → 拒绝
+    await wrapper.find('select[aria-label="对话范围"]').setValue('paths')
+    await flushPromises()
+    await wrapper.find('input.pathinput').setValue('~/Work/未授权目录')
+    const addScopeBtn = wrapper.findAll('button').find((b) => b.text() === '加入范围')!
+    await addScopeBtn.trigger('click')
+    await flushPromises()
+    await sendMessage(wrapper, '请总结这个目录里的材料')
+
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.text()).toContain('已拒绝执行')
+      },
+      { timeout: 3000, interval: 50 },
+    )
+    const text = wrapper.text()
+    expect(text).toContain('未获授权或授权已撤销')
+    expect(wrapper.find('.liveerror').exists()).toBe(true)
+    const last = store.messages[store.messages.length - 1]
+    expect(last.status).toBe('失败')
+    expect(last.citations).toHaveLength(0)
+    expect(last.toolCalls[0].resultStatus).toBe('已拒绝')
+    wrapper.unmount()
+  })
+
+  it('会话新建 / 重命名 / 删除', async () => {
+    const { wrapper } = await mountPage()
+    const store = useChatStore()
+
+    const newBtn = wrapper.findAll('button').find((b) => b.text() === '＋ 新建会话')!
+    await newBtn.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(store.sessions).toHaveLength(2)
+    expect(store.sessions.some((s) => s.title === '新会话')).toBe(true)
+
+    // 重命名当前会话
+    const renameBtn = wrapper.find('.sessionrow.active .sessacts button')
+    await renameBtn.trigger('click')
+    await flushPromises()
+    const renameInput = document.querySelector('.dialog input') as HTMLInputElement
+    setNativeValue(renameInput, '对话改名')
+    findDomButton(document.body, '保存')!.click()
+    await flushPromises()
+    await flushPromises()
+    expect(store.sessions.some((s) => s.title === '对话改名')).toBe(true)
+    expect(wrapper.text()).toContain('对话改名')
+
+    // 删除当前会话
+    const delBtns = wrapper.findAll('.sessionrow.active .sessacts button')
+    await delBtns[1].trigger('click')
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+    expect(store.sessions).toHaveLength(1)
+    expect(store.sessions[0].title).toBe('AICoding材料跨目录检索')
+    expect(wrapper.text()).toContain('AICoding材料跨目录检索')
+    wrapper.unmount()
+  })
+
+  it('从任务/版本带入引用上下文：新建带范围会话、预填问题并可发送', async () => {
+    const { wrapper } = await mountPage(
+      '?taskId=1&taskCode=W-026&taskTitle=AICoding技术侧推广方案&versionId=4&versionLabel=V0.4',
+    )
+    const store = useChatStore()
+
+    expect(wrapper.text()).toContain('带入引用上下文：任务 W-026「AICoding技术侧推广方案」 · 版本 V0.4')
+    const ta = wrapper.find('textarea[aria-label="输入问题"]').element as HTMLTextAreaElement
+    expect(ta.value).toContain('W-026')
+    expect(ta.value).toContain('V0.4')
+
+    expect(store.sessions).toHaveLength(2)
+    const active = store.sessions.find((s) => s.id === store.activeSessionId)
+    expect(active?.title).toBe('关于 W-026 的对话')
+    expect(active?.scope).toEqual({ kind: 'tasks', taskIds: [1] })
+    // 任务范围 chip 选中 W-026
+    expect(wrapper.find('.scoperow .chip.active').text()).toBe('W-026')
+
+    // 直接发送预填问题 → 回答限定在该任务范围
+    const sendBtn = wrapper.findAll('button').find((b) => b.text() === '发送 ↑')!
+    await sendBtn.trigger('click')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.text()).toContain('已按范围（任务：W-026）')
+      },
+      { timeout: 5000, interval: 60 },
+    )
+    const last = store.messages[store.messages.length - 1]
+    expect(last.status).toBe('已完成')
+    expect(last.citations.length).toBeGreaterThan(0)
+    expect(last.citations.every((c) => c.taskId === 1)).toBe(true)
+    wrapper.unmount()
+  })
+})

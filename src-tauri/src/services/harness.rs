@@ -1,5 +1,6 @@
 use crate::error::{AppError, Result};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +11,7 @@ use std::sync::Arc;
 pub enum CarrierEvent {
     Status(String),
     ToolCall { id: String, tool: String, args: Value },
+    ToolResult { call_id: String, is_error: bool, text: String },
     Message { role: String, content: String },
     Citation { file_id: Option<i64>, version_id: Option<i64>, locator: String },
     Error(String),
@@ -26,9 +28,11 @@ pub trait Carrier: Send {
     fn tool_result(&mut self, call_id: &str, result: Value) -> Result<()>;
     /// 终止本轮（真实载体=杀子进程）。
     fn cancel(&mut self);
+    /// 工具是否由适配器本地执行（mock=true）；真实载体经 MCP 由 DSH 执行（false）。
+    fn executes_tools_locally(&self) -> bool;
 }
 
-/// 解析 newline-delimited JSON-RPC 帧为规范事件（session.event / session.status）。
+/// 解析规范化（mock/测试）协议帧。
 pub fn parse_frame(line: &str) -> Result<Option<CarrierEvent>> {
     let line = line.trim();
     if line.is_empty() {
@@ -75,30 +79,115 @@ pub fn parse_frame(line: &str) -> Result<Option<CarrierEvent>> {
     }
 }
 
-/// Rust 直连 npm-vendor 载体：子进程 JSON-RPC stdio。路径可配置（生产作 sidecar 资源）。
-/// 真实协议帧映射/MCP 工具桥接的细节在集成阶段对齐 spike；此处实现启动/往返/停止/失败关闭骨架。
+/// 从 assistant/message 的 data 中提取文本（data.message.content[] 或 data.content[]）。
+fn message_text(data: &Value) -> String {
+    let content = data
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .or_else(|| data.get("content"));
+    content_text(content)
+}
+
+fn content_text(content: Option<&Value>) -> String {
+    match content.and_then(|c| c.as_array()) {
+        Some(blocks) => blocks
+            .iter()
+            .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join(""),
+        None => String::new(),
+    }
+}
+
+/// 解析真实 DSH JSON-RPC 帧（session.event 的 assistant/message、tool/call、tool/result、turn/end；
+/// session.status）。对齐 spikes/harness SDK 协议。
+pub fn parse_dsh_frame(line: &str) -> Result<Option<CarrierEvent>> {
+    let line = line.trim();
+    if line.is_empty() {
+        return Ok(None);
+    }
+    let v: Value = serde_json::from_str(line)
+        .map_err(|e| AppError::Internal(format!("协议帧解析失败：{e}")))?;
+    let method = v.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    match method {
+        "session.event" => {
+            let ev = match v.get("params").and_then(|p| p.get("event")) {
+                Some(e) => e,
+                None => return Ok(None),
+            };
+            let ty = ev.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            let data = ev.get("data").cloned().unwrap_or_else(|| json!({}));
+            Ok(match ty {
+                "assistant/message" => Some(CarrierEvent::Message {
+                    role: "assistant".to_string(),
+                    content: message_text(&data),
+                }),
+                "tool/call" => Some(CarrierEvent::ToolCall {
+                    id: data.get("callId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    tool: data.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    args: data.get("arguments").cloned().unwrap_or_else(|| json!({})),
+                }),
+                "tool/result" => {
+                    let msg = data.get("message").cloned().unwrap_or_else(|| json!({}));
+                    Some(CarrierEvent::ToolResult {
+                        call_id: msg.get("callId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        is_error: msg.get("isError").and_then(|x| x.as_bool()).unwrap_or(false),
+                        text: content_text(msg.get("content")),
+                    })
+                }
+                _ => None, // turn/end、agent/inbox/spliced 等：等待 session.status idle
+            })
+        }
+        "session.status" => {
+            let status = v
+                .get("params")
+                .and_then(|p| p.get("status"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("");
+            Ok(Some(CarrierEvent::Status(status.to_string())))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// 真实载体启动配置。
+pub struct CarrierConfig {
+    pub wrapper_path: String,
+    pub profile: String,
+    pub home: String,
+    pub cwd: String,
+    pub provider: String,
+    pub model: String,
+    pub max_tokens: i64,
+    pub patches: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// Rust 直连 npm-vendor 载体：子进程 newline-delimited JSON-RPC stdio。
+/// initialize → session/query → 读 session.event/session.status 至 idle；cancel=杀子进程；失败关闭。
 pub struct ProcessCarrier {
-    wrapper_path: String,
-    profile: String,
-    home: String,
+    config: CarrierConfig,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stdout: Option<BufReader<ChildStdout>>,
     next_id: u64,
     cancelled: Arc<AtomicBool>,
+    last_text: String,
+    call_tools: HashMap<String, String>,
 }
 
 impl ProcessCarrier {
-    pub fn new(wrapper_path: String, profile: String, home: String, cancelled: Arc<AtomicBool>) -> Self {
+    pub fn new(config: CarrierConfig, cancelled: Arc<AtomicBool>) -> Self {
         ProcessCarrier {
-            wrapper_path,
-            profile,
-            home,
+            config,
             child: None,
             stdin: None,
             stdout: None,
             next_id: 1,
             cancelled,
+            last_text: String::new(),
+            call_tools: HashMap::new(),
         }
     }
 
@@ -117,14 +206,48 @@ impl ProcessCarrier {
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
         Ok(id)
     }
+
+    /// 读到指定 id 的响应；期间的通知帧忽略。EOF/错误 → 失败关闭。
+    fn read_response(&mut self, id: u64) -> Result<Value> {
+        loop {
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Err(AppError::Internal("已取消".into()));
+            }
+            let mut line = String::new();
+            let reader = self.stdout.as_mut().ok_or_else(|| AppError::Internal("无 stdout".into()))?;
+            let n = reader.read_line(&mut line).map_err(AppError::Io)?;
+            if n == 0 {
+                return Err(AppError::Internal("载体提前退出（失败关闭）".into()));
+            }
+            let v: Value = match serde_json::from_str(line.trim()) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            if v.get("id").and_then(|i| i.as_u64()) == Some(id) {
+                if let Some(err) = v.get("error") {
+                    return Err(AppError::Internal(format!("载体返回错误（失败关闭）：{err}")));
+                }
+                return Ok(v.get("result").cloned().unwrap_or_else(|| json!({})));
+            }
+        }
+    }
 }
 
 impl Carrier for ProcessCarrier {
     fn boot(&mut self) -> Result<()> {
-        let mut child = Command::new(&self.wrapper_path)
-            .arg("--profile")
-            .arg(&self.profile)
-            .env("DSH_HOME", &self.home)
+        let mut cmd = Command::new(&self.config.wrapper_path);
+        cmd.arg("--profile").arg(&self.config.profile);
+        for p in &self.config.patches {
+            cmd.arg("--patch").arg(p);
+        }
+        cmd.env("DSH_HOME", &self.config.home);
+        for (k, v) in &self.config.env {
+            cmd.env(k, v);
+        }
+        if !self.config.cwd.is_empty() {
+            cmd.current_dir(&self.config.cwd);
+        }
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -133,20 +256,29 @@ impl Carrier for ProcessCarrier {
         self.stdin = child.stdin.take();
         self.stdout = child.stdout.take().map(BufReader::new);
         self.child = Some(child);
-        // initialize（provider/model 等由受控 profile + 环境变量提供）
-        self.request("initialize", json!({ "capabilities": {} }))?;
-        // 读到首个响应/事件即视为 boot 成功；EOF/错误 → 失败关闭
-        let mut line = String::new();
-        let reader = self.stdout.as_mut().ok_or_else(|| AppError::Internal("无 stdout".into()))?;
-        match reader.read_line(&mut line) {
-            Ok(0) => Err(AppError::Internal("载体 boot 即退出（失败关闭）".into())),
-            Ok(_) => Ok(()),
-            Err(e) => Err(AppError::Internal(format!("载体 boot 读取失败（失败关闭）：{e}"))),
-        }
+
+        let id = self.request(
+            "initialize",
+            json!({
+                "cwd": self.config.cwd,
+                "provider": self.config.provider,
+                "model": self.config.model,
+                "maxTokens": self.config.max_tokens,
+            }),
+        )?;
+        self.read_response(id)?;
+        Ok(())
     }
 
     fn prompt(&mut self, session_id: &str, input: &str) -> Result<()> {
-        self.request("session/prompt", json!({ "sessionId": session_id, "input": input }))?;
+        let id = self.request(
+            "session/query",
+            json!({
+                "sessionId": session_id,
+                "contentBlocks": [{ "type": "text", "text": input }],
+            }),
+        )?;
+        self.read_response(id)?;
         Ok(())
     }
 
@@ -164,19 +296,33 @@ impl Carrier for ProcessCarrier {
             if n == 0 {
                 return Ok(None); // EOF：本轮结束
             }
-            if let Some(ev) = parse_frame(&line)? {
-                return Ok(Some(ev));
+            if let Some(ev) = parse_dsh_frame(&line)? {
+                match ev {
+                    CarrierEvent::Status(ref s) if s == "idle" => {
+                        return Ok(Some(CarrierEvent::Done { final_response: self.last_text.clone() }));
+                    }
+                    CarrierEvent::Message { ref content, .. } => {
+                        self.last_text = content.clone();
+                        return Ok(Some(ev));
+                    }
+                    CarrierEvent::ToolCall { ref id, ref tool, .. } => {
+                        self.call_tools.insert(id.clone(), tool.clone());
+                        return Ok(Some(ev));
+                    }
+                    CarrierEvent::ToolResult { ref call_id, .. } => {
+                        // 关联工具名（供引用推导/记录）
+                        let _ = self.call_tools.get(call_id);
+                        return Ok(Some(ev));
+                    }
+                    other => return Ok(Some(other)),
+                }
             }
         }
     }
 
-    fn tool_result(&mut self, call_id: &str, result: Value) -> Result<()> {
-        // 工具结果回灌（真实 MCP 桥接在集成阶段对齐）
-        self.send(json!({
-            "jsonrpc": "2.0",
-            "method": "session/tool-result",
-            "params": { "callId": call_id, "result": result },
-        }))
+    fn tool_result(&mut self, _call_id: &str, _result: Value) -> Result<()> {
+        // 真实载体：工具经 MCP 由 DSH 执行，结果自动回灌模型；适配器无需回灌。
+        Ok(())
     }
 
     fn cancel(&mut self) {
@@ -184,6 +330,10 @@ impl Carrier for ProcessCarrier {
         if let Some(child) = self.child.as_mut() {
             let _ = child.kill();
         }
+    }
+
+    fn executes_tools_locally(&self) -> bool {
+        false
     }
 }
 

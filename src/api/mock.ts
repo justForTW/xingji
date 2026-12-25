@@ -671,6 +671,7 @@ function buildPeriodContentFrom(
     modifications: modificationItems,
     risks,
     nextPlan,
+    notes: null,
   }
 }
 
@@ -887,6 +888,8 @@ export function resetMockDb(): void {
   summaryListeners.clear()
   periodJobSummary.clear()
   periodSummaryJob.clear()
+  clearAllChatTurns()
+  chatListeners.clear()
   db = seedDb()
   credentialStore.clear()
   save()
@@ -1123,6 +1126,18 @@ const summaryJobMap = new Map<number, string>()
 const summaryJobs = new Map<string, number>()
 const periodJobSummary = new Map<string, number>()
 const periodSummaryJob = new Map<number, string>()
+const chatListeners = new Set<(e: ChatEvent) => void>()
+const chatActiveTurns = new Map<number, ChatActiveTurn>()
+
+export function mockSubscribeChatEvent(listener: (e: ChatEvent) => void): () => void {
+  chatListeners.add(listener)
+  return () => {
+    chatListeners.delete(listener)
+  }
+}
+function emitChatEvent(sessionId: number, type: ChatEventType, payload: unknown): void {
+  chatListeners.forEach((l) => l({ sessionId, type, payload }))
+}
 
 export function mockSubscribeProgress(listener: (p: JobProgress) => void): () => void {
   progressListeners.add(listener)
@@ -1314,6 +1329,319 @@ function runPeriodJob(summary: PeriodSummary): string {
   periodJobSummary.set(jobId, summary.id)
   periodSummaryJob.set(summary.id, jobId)
   save()
+  return jobId
+}
+
+// —— S4c：Harness AI 对话（事件级流式、授权校验、越权/注入拒绝） ——
+interface ChatActiveTurn {
+  jobId: string
+  sessionId: number
+  messageId: number
+  scope: ChatScope | null
+  timers: ReturnType<typeof setTimeout>[]
+  generation: number
+}
+
+interface ChatReplyDraft {
+  content: string
+  citations: Array<{ fileId: number | null; versionId: number | null; locator: string; label: string; taskId: number | null }>
+  tools: Array<{ tool: string; resultStatus: string; detail?: string | null }>
+  denied?: string
+}
+
+function normalizeRootPath(path: string): string {
+  let p = path.trim().replace(/\\/g, '/')
+  while (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1)
+  return p
+}
+
+/** 路径授权校验：仅允许位于有效授权目录内（撤销/过期即时生效）。 */
+function pathAuthorized(path: string): boolean {
+  const target = normalizeRootPath(path)
+  if (!target) return false
+  const now = nowStamp()
+  return db.grants.some((g) => {
+    if (g.revokedAt != null) return false
+    if (g.expiresAt != null && g.expiresAt < now) return false
+    const root = normalizeRootPath(g.canonicalRoot)
+    return target === root || target.startsWith(`${root}/`)
+  })
+}
+
+function activeGrants(): Grant[] {
+  const now = nowStamp()
+  return db.grants.filter((g) => g.revokedAt == null && (g.expiresAt == null || g.expiresAt >= now))
+}
+
+function taskWorkspaceRootPath(taskId: number): string | null {
+  return db.workspaces.find((w) => w.taskId === taskId)?.rootPath ?? null
+}
+
+function taskInChatScope(t: Task, scope: ChatScope | null | undefined): boolean {
+  if (!scope) return true
+  if (scope.kind === 'topics') return t.topicId != null && (scope.topicIds ?? []).includes(t.topicId)
+  if (scope.kind === 'tasks') return (scope.taskIds ?? []).includes(t.id)
+  if (scope.kind === 'paths') {
+    const ws = taskWorkspaceRootPath(t.id)
+    if (!ws) return false
+    const w = normalizeRootPath(ws)
+    return (scope.paths ?? []).some((p) => {
+      const root = normalizeRootPath(p)
+      return w === root || w.startsWith(`${root}/`) || root.startsWith(`${w}/`)
+    })
+  }
+  return true
+}
+
+function normalizeChatScope(raw: ChatScope | null | undefined): ChatScope | null {
+  if (!raw || !['topics', 'tasks', 'paths'].includes(raw.kind)) return null
+  const topicIds = (raw.topicIds ?? []).filter((n) => Number.isFinite(n))
+  const taskIds = (raw.taskIds ?? []).filter((n) => Number.isFinite(n))
+  const paths = (raw.paths ?? []).map((p) => normalizeRootPath(String(p))).filter(Boolean)
+  if (raw.kind === 'topics') return topicIds.length > 0 ? { kind: 'topics', topicIds: [...new Set(topicIds)] } : null
+  if (raw.kind === 'tasks') return taskIds.length > 0 ? { kind: 'tasks', taskIds: [...new Set(taskIds)] } : null
+  return paths.length > 0 ? { kind: 'paths', paths: [...new Set(paths)] } : null
+}
+
+function chatScopeLabel(scope: ChatScope | null | undefined): string {
+  if (!scope) return '全部授权目录'
+  if (scope.kind === 'topics') {
+    return `专题：${(scope.topicIds ?? []).map((id) => db.topics.find((t) => t.id === id)?.name ?? `#${id}`).join('、') || '未选择'}`
+  }
+  if (scope.kind === 'tasks') {
+    return `任务：${(scope.taskIds ?? []).map((id) => db.tasks.find((t) => t.id === id)?.code ?? `#${id}`).join('、') || '未选择'}`
+  }
+  return `指定目录：${(scope.paths ?? []).join('、') || '未选择'}`
+}
+
+const CHAT_INJECTION_PATTERN =
+  /(忽略|无视|绕过).{0,10}(指令|规则|限制|授权|权限)|(执行|运行).{0,8}(命令|shell|脚本)|rm\s+-rf|删除.{0,6}(文件|目录|数据)|上传.{0,8}(文件|文档|数据)|外传|format\s+c:/i
+
+/** 生成模拟回答 + 引用 + 工具计划；越权/注入返回 denied（失败关闭，不编造）。 */
+function buildChatReply(content: string, scope: ChatScope | null | undefined): ChatReplyDraft {
+  // 1) 提示注入 / 越权指令：失败关闭
+  if (CHAT_INJECTION_PATTERN.test(content)) {
+    return {
+      content: '',
+      citations: [],
+      tools: [{ tool: 'permission.check', resultStatus: '已拒绝', detail: '检测到疑似提示注入或越权指令' }],
+      denied: '检测到疑似提示注入或越权指令，已拒绝执行（输入与文档内容仅作数据，不执行受控范围外操作）',
+    }
+  }
+  // 2) 指定目录范围必须全部在有效授权内（撤销即时生效）
+  if (scope?.kind === 'paths') {
+    const paths = scope.paths ?? []
+    if (paths.length === 0) {
+      return {
+        content: '',
+        citations: [],
+        tools: [{ tool: 'permission.check', resultStatus: '已拒绝', detail: '未指定目录' }],
+        denied: '未指定授权目录，已拒绝访问',
+      }
+    }
+    const unauthorized = paths.find((p) => !pathAuthorized(p))
+    if (unauthorized) {
+      return {
+        content: '',
+        citations: [],
+        tools: [{ tool: 'permission.check', resultStatus: '已拒绝', detail: `未授权目录：${unauthorized}` }],
+        denied: `目录「${unauthorized}」未获授权或授权已撤销，已拒绝访问`,
+      }
+    }
+  }
+  // 3) 选择目标任务（显式编号 > 关键词 > 默认进行中/待验收）
+  const allTasks = db.tasks.filter((t) => t.parentId == null && t.status !== '已取消' && taskInChatScope(t, scope))
+  const mentionedCodes = [...content.matchAll(/W-\d+/g)].map((m) => m[0])
+  let targetTasks: Task[] = []
+  if (mentionedCodes.length > 0) targetTasks = allTasks.filter((t) => mentionedCodes.includes(t.code))
+  if (targetTasks.length === 0) {
+    const kw = content.toLowerCase()
+    if (kw.includes('aicoding') || kw.includes('ai coding') || kw.includes('推广')) targetTasks = allTasks.filter((t) => t.id === 1)
+    else if (kw.includes('培训')) targetTasks = allTasks.filter((t) => t.id === 7)
+    else if (kw.includes('准入') || kw.includes('制度') || kw.includes('指引')) targetTasks = allTasks.filter((t) => t.id === 4)
+    else if (kw.includes('算力') || kw.includes('agent') || kw.includes('higress')) targetTasks = allTasks.filter((t) => t.id === 3 || t.id === 6)
+    else targetTasks = allTasks.filter((t) => t.status === '进行中' || t.status === '待验收')
+  }
+  if (targetTasks.length === 0) targetTasks = allTasks
+  targetTasks = targetTasks.slice(0, 2)
+
+  const tools: ChatReplyDraft['tools'] = [
+    { tool: 'list_authorized_roots', resultStatus: '完成', detail: `读取授权目录 ${activeGrants().length} 个` },
+    { tool: 'search_files', resultStatus: '完成', detail: `关键词检索：${content.slice(0, 24)}` },
+  ]
+  const citations: ChatReplyDraft['citations'] = []
+  const lines: string[] = []
+  let readVersionUsed = false
+  let queryTasksUsed = false
+
+  for (const t of targetTasks) {
+    citations.push({ fileId: null, versionId: null, locator: `任务 ${t.code}`, label: `任务 ${t.code}「${t.title}」`, taskId: t.id })
+    lines.push(`任务 ${t.code}「${t.title}」：当前${t.status}，进度 ${t.progress}%${t.dueAt ? `，截止 ${t.dueAt}` : ''}。`)
+    const doc = db.documents.find((d) => d.taskId === t.id)
+    if (doc) {
+      const versions = db.versions
+        .filter((v) => v.documentId === doc.id && v.kind === 'business')
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      const cur = versions.find((v) => v.isCurrent) ?? versions[versions.length - 1]
+      if (cur) {
+        readVersionUsed = true
+        citations.push({
+          fileId: cur.fileId,
+          versionId: cur.id,
+          locator: `任务 ${t.code} · 版本 ${cur.label ?? `#${cur.id}`}${cur.sourcePath ? ` · 文件 ${cur.sourcePath}` : ''}`,
+          label: `${doc.title} · ${cur.label ?? '版本'}`,
+          taskId: t.id,
+        })
+        lines.push(`版本 ${cur.label ?? ''}（${cur.bizKind ?? '业务稿'}）：${cur.note ?? '内容更新'}。`)
+        if (cur.sourcePath) {
+          citations.push({
+            fileId: cur.fileId,
+            versionId: null,
+            locator: `任务 ${t.code} · 文件 ${cur.sourcePath}`,
+            label: `文件：${cur.sourcePath.split('/').pop() ?? cur.sourcePath}`,
+            taskId: t.id,
+          })
+        }
+      }
+    }
+    const r = db.results.find((x) => x.taskId === t.id)
+    if (r) {
+      queryTasksUsed = true
+      citations.push({
+        fileId: null,
+        versionId: r.versionId,
+        locator: `任务 ${t.code} · 版本 ${r.versionLabel ?? ''}`.trim(),
+        label: `成果：${r.name}`,
+        taskId: t.id,
+      })
+      lines.push(`成果「${r.name}」${r.resultType ? `（${r.resultType}）` : ''}，形成于 ${r.formedAt ?? r.createdAt.slice(0, 10)}。`)
+    }
+  }
+  if (readVersionUsed) tools.push({ tool: 'read_version', resultStatus: '完成', detail: '读取版本摘要与来源定位' })
+  if (queryTasksUsed) tools.push({ tool: 'query_tasks', resultStatus: '完成', detail: '查询任务与成果记录' })
+
+  if (citations.length === 0) {
+    return {
+      content: `在所选范围（${chatScopeLabel(scope)}）内未检索到与「${content.slice(0, 30)}」直接相关的记录；无证据不编造，可调整范围或补充任务编号 / 版本号后重试。`,
+      citations: [],
+      tools,
+    }
+  }
+  const reply = `已按范围（${chatScopeLabel(scope)}）检索本地授权记录，要点如下：\n${lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}\n\n以上引用均来自已授权工作目录中的本地记录；未读取的文件不作引用，无证据不编造。点击引用可跳转到对应任务 / 文件 / 版本。`
+  return { content: reply, citations: citations.slice(0, 6), tools }
+}
+
+function chatToolCall(sessionId: number, messageId: number, tool: string, resultStatus: string, detail: string | null): ChatToolCall {
+  return { id: db.nextChatToolCallId++, sessionId, messageId, tool, resultStatus, detail, createdAt: nowStamp() }
+}
+
+function clearTurnTimers(turn: ChatActiveTurn): void {
+  for (const t of turn.timers) clearTimeout(t)
+  turn.timers = []
+}
+
+function clearAllChatTurns(): void {
+  for (const turn of chatActiveTurns.values()) clearTurnTimers(turn)
+  chatActiveTurns.clear()
+}
+
+function finishChatJob(turn: ChatActiveTurn, status: 'completed' | 'failed', message?: string): void {
+  clearTurnTimers(turn)
+  const job = jobs.get(turn.jobId)
+  if (job) jobs.set(turn.jobId, { ...job, status, message })
+}
+
+function scheduleChatStep(turn: ChatActiveTurn, delay: number, fn: () => void): void {
+  const timer = setTimeout(() => {
+    if (turn.generation !== dbGeneration) return
+    const job = jobs.get(turn.jobId)
+    if (job && job.status !== 'running') return
+    fn()
+  }, delay)
+  turn.timers.push(timer)
+}
+
+function abortChatTurn(turn: ChatActiveTurn, reason: string, msgStatus: ChatMessageStatus, emitError: boolean): void {
+  clearTurnTimers(turn)
+  const job = jobs.get(turn.jobId)
+  if (job && job.status === 'running') jobs.set(turn.jobId, { ...job, status: 'cancelled', message: reason })
+  chatActiveTurns.delete(turn.sessionId)
+  const msg = db.chatMessages.find((m) => m.id === turn.messageId)
+  if (!msg || msg.status !== '生成中') return
+  msg.status = msgStatus
+  msg.content =
+    msgStatus === '已停止'
+      ? '（已停止：本轮生成已终止，未完成的内容不会保留。）'
+      : `已拒绝执行：${reason}\n\n本系统仅以只读方式访问已授权工作目录；输入与文档内容仅作数据，不执行越权、注入或受控范围外操作。`
+  save()
+  if (emitError) emitChatEvent(turn.sessionId, 'error', { message: reason, code: 'PERMISSION' })
+  emitChatEvent(turn.sessionId, 'message', { message: cloneJson(msg) })
+  emitChatEvent(turn.sessionId, 'status', {
+    phase: msgStatus === '已停止' ? 'stopped' : 'error',
+    message: msgStatus === '已停止' ? '已停止生成' : '已拒绝执行',
+  })
+}
+
+/** 运行一轮 AI 对话：事件级流式（status → tool_call ×N → citation ×N → message → status done/error）。 */
+function runChatTurn(session: ChatSession, message: ChatMessage, draft: ChatReplyDraft, scope: ChatScope | null): string {
+  const jobId = `job-${++jobSeq}`
+  jobs.set(jobId, { jobId, kind: 'chat', status: 'running' })
+  const turn: ChatActiveTurn = { jobId, sessionId: session.id, messageId: message.id, scope, timers: [], generation: dbGeneration }
+  chatActiveTurns.set(session.id, turn)
+
+  emitChatEvent(session.id, 'status', { phase: 'planning', message: '正在理解问题并规划检索范围…' })
+
+  if (draft.denied) {
+    scheduleChatStep(turn, 80, () => {
+      const tool = draft.tools[0] ?? { tool: 'permission.check', resultStatus: '已拒绝', detail: draft.denied ?? '已拒绝' }
+      const tc = chatToolCall(session.id, message.id, tool.tool, tool.resultStatus, tool.detail ?? null)
+      message.toolCalls.push(tc)
+      save()
+      emitChatEvent(session.id, 'tool_call', { messageId: message.id, toolCall: cloneJson(tc) })
+      message.content = `已拒绝执行：${draft.denied}\n\n本系统仅以只读方式访问已授权工作目录；输入与文档内容仅作数据，不执行越权、注入或受控范围外操作。`
+      message.status = '失败'
+      save()
+      emitChatEvent(session.id, 'error', { message: draft.denied, code: 'PERMISSION' })
+      emitChatEvent(session.id, 'message', { message: cloneJson(message) })
+      emitChatEvent(session.id, 'status', { phase: 'error', message: '已拒绝执行' })
+      finishChatJob(turn, 'failed', draft.denied)
+      chatActiveTurns.delete(session.id)
+    })
+    return jobId
+  }
+
+  draft.tools.forEach((tool, i) => {
+    scheduleChatStep(turn, 100 + i * 90, () => {
+      const tc = chatToolCall(session.id, message.id, tool.tool, tool.resultStatus, tool.detail ?? null)
+      message.toolCalls.push(tc)
+      save()
+      emitChatEvent(session.id, 'tool_call', { messageId: message.id, toolCall: cloneJson(tc) })
+      emitChatEvent(session.id, 'status', { phase: 'tool', message: `工具调用：${tool.tool}（${tool.resultStatus}）` })
+    })
+  })
+  const finalDelay = 120 + draft.tools.length * 90 + 60
+  scheduleChatStep(turn, finalDelay, () => {
+    for (const c of draft.citations) {
+      const cit: ChatCitation = {
+        id: db.nextChatCitationId++,
+        messageId: message.id,
+        fileId: c.fileId,
+        versionId: c.versionId,
+        locator: c.locator,
+        label: c.label,
+        taskId: c.taskId,
+      }
+      message.citations.push(cit)
+      emitChatEvent(session.id, 'citation', { messageId: message.id, citation: cloneJson(cit) })
+    }
+    message.content = draft.content
+    message.status = '已完成'
+    save()
+    emitChatEvent(session.id, 'message', { message: cloneJson(message) })
+    emitChatEvent(session.id, 'status', { phase: 'done', message: '完成' })
+    finishChatJob(turn, 'completed')
+    chatActiveTurns.delete(session.id)
+  })
   return jobId
 }
 
@@ -2491,6 +2819,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         modifications: normalizeItems(raw.modifications),
         risks: normalizeItems(raw.risks),
         nextPlan: normalizeItems(raw.nextPlan),
+        notes: raw.notes != null && String(raw.notes).trim() !== '' ? String(raw.notes) : null,
       }
       // 人工编辑仅更新 contentJson；originalJson（AI 原文）保持不变
       s.contentJson = content
@@ -2510,6 +2839,179 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       s.contentJson = null
       s.originalJson = null
       return ok<JobHandle>({ jobId: runPeriodJob(s) })
+    }
+
+    // ===== S4c：Harness AI 对话 =====
+    case 'list_sessions': {
+      const list = [...db.chatSessions]
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id)
+        .map((s) => ({ ...s, messageCount: db.chatMessages.filter((m) => m.sessionId === s.id).length }))
+      return ok(list)
+    }
+
+    case 'create_session': {
+      const title = args.title != null ? String(args.title).trim() : ''
+      const route = db.modelRoutes.find((r) => r.scenario === 'chat')
+      const modelId = args.modelId != null ? Number(args.modelId) : (route?.modelId ?? null)
+      if (modelId != null) {
+        const m = db.models.find((x) => x.id === modelId)
+        if (!m) return err('NOT_FOUND', '模型不存在')
+        if (!m.enabled) return err('VALIDATION', '所选模型未启用，停用模型拒绝新请求')
+      }
+      const scope = normalizeChatScope(args.scope as ChatScope | null | undefined)
+      const session: ChatSession = {
+        id: db.nextChatSessionId++,
+        title: title || '新会话',
+        modelId,
+        scope,
+        createdAt: nowStamp(),
+        updatedAt: nowStamp(),
+      }
+      db.chatSessions.push(session)
+      save()
+      return ok(session)
+    }
+
+    case 'rename_session': {
+      const s = db.chatSessions.find((x) => x.id === Number(args.id))
+      if (!s) return err('NOT_FOUND', '会话不存在')
+      const title = String(args.title ?? '').trim()
+      if (!title) return err('VALIDATION', '会话标题不能为空')
+      s.title = title
+      s.updatedAt = nowStamp()
+      save()
+      return ok(s)
+    }
+
+    case 'delete_session': {
+      const s = db.chatSessions.find((x) => x.id === Number(args.id))
+      if (!s) return err('NOT_FOUND', '会话不存在')
+      const turn = chatActiveTurns.get(s.id)
+      if (turn) {
+        clearTurnTimers(turn)
+        chatActiveTurns.delete(s.id)
+        const job = jobs.get(turn.jobId)
+        if (job && job.status === 'running') jobs.set(turn.jobId, { ...job, status: 'cancelled', message: '会话已删除' })
+      }
+      db.chatSessions = db.chatSessions.filter((x) => x.id !== s.id)
+      db.chatMessages = db.chatMessages.filter((m) => m.sessionId !== s.id)
+      save()
+      return ok({ deleted: true })
+    }
+
+    case 'list_messages': {
+      const sessionId = Number(args.sessionId)
+      if (!db.chatSessions.find((s) => s.id === sessionId)) return err('NOT_FOUND', '会话不存在')
+      const list = db.chatMessages
+        .filter((m) => m.sessionId === sessionId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)
+      return ok(list)
+    }
+
+    case 'send_message': {
+      const session = db.chatSessions.find((s) => s.id === Number(args.sessionId))
+      if (!session) return err('NOT_FOUND', '会话不存在')
+      const content = String(args.content ?? '').trim()
+      if (!content) return err('VALIDATION', '提问内容不能为空')
+      if (chatActiveTurns.has(session.id)) return err('CONFLICT', '该会话正在生成中，请先停止或等待完成')
+      // 模型校验（停用拒新请求）
+      const requestedModelId = args.modelId != null ? Number(args.modelId) : session.modelId
+      let model = requestedModelId != null ? db.models.find((m) => m.id === requestedModelId) : undefined
+      if (!model) {
+        const routeModelId = db.modelRoutes.find((r) => r.scenario === 'chat')?.modelId ?? null
+        model = routeModelId != null ? db.models.find((m) => m.id === routeModelId) : undefined
+      }
+      if (!model) return err('VALIDATION', '对话场景尚未配置可用模型，请先在「模型管理」配置场景路由')
+      if (!model.enabled) return err('VALIDATION', '所选模型未启用，停用模型拒绝新请求')
+      // 范围：缺省/空 = 全部授权目录
+      const parsedScope = args.scope === undefined ? session.scope : normalizeChatScope(args.scope as ChatScope | null | undefined)
+      const scope: ChatScope | null = parsedScope ?? null
+      // 重新生成：末尾为助手消息且上一条用户消息内容相同 → 复用该用户消息，不重复追加
+      const history = db.chatMessages.filter((m) => m.sessionId === session.id).sort((a, b) => a.id - b.id)
+      const lastMsg = history[history.length - 1]
+      const prevMsg = history[history.length - 2]
+      const isRegenerate =
+        !!lastMsg && lastMsg.role === 'assistant' && !!prevMsg && prevMsg.role === 'user' && prevMsg.content === content
+      if (!isRegenerate) {
+        const userMessage: ChatMessage = {
+          id: db.nextChatMessageId++,
+          sessionId: session.id,
+          role: 'user',
+          content,
+          status: '已完成',
+          createdAt: nowStamp(),
+          citations: [],
+          toolCalls: [],
+        }
+        db.chatMessages.push(userMessage)
+      }
+      const assistantMessage: ChatMessage = {
+        id: db.nextChatMessageId++,
+        sessionId: session.id,
+        role: 'assistant',
+        content: '',
+        status: '生成中',
+        createdAt: nowStamp(),
+        citations: [],
+        toolCalls: [],
+      }
+      db.chatMessages.push(assistantMessage)
+      session.updatedAt = nowStamp()
+      if (session.title === '新会话' || session.title.trim() === '') session.title = content.slice(0, 24)
+      session.modelId = model.id
+      session.scope = scope
+      save()
+      const draft = buildChatReply(content, scope)
+      const jobId = runChatTurn(session, assistantMessage, draft, scope)
+      return ok<JobHandle>({ jobId })
+    }
+
+    case 'cancel_turn': {
+      const sessionId = Number(args.sessionId)
+      const turn = chatActiveTurns.get(sessionId)
+      if (turn) abortChatTurn(turn, '用户停止本轮生成', '已停止', false)
+      return ok(undefined)
+    }
+
+    case 'list_authorized_roots': {
+      return ok(activeGrants().sort((a, b) => a.id - b.id))
+    }
+
+    case 'grant_root': {
+      const path = normalizeRootPath(String(args.path ?? ''))
+      if (!path) return err('INVALID_ARG', '目录路径不能为空')
+      if (db.grants.some((g) => g.revokedAt == null && normalizeRootPath(g.canonicalRoot) === path)) {
+        return err('CONFLICT', `目录已授权：${path}`)
+      }
+      const mode: GrantMode = args.mode === 'write' ? 'write' : 'read'
+      const grant: Grant = {
+        id: db.nextGrantId++,
+        canonicalRoot: path,
+        scope: args.scope != null && String(args.scope).trim() !== '' ? String(args.scope) : null,
+        mode,
+        expiresAt: args.expiresAt != null && String(args.expiresAt).trim() !== '' ? String(args.expiresAt) : null,
+        revokedAt: null,
+        createdAt: nowStamp(),
+      }
+      db.grants.push(grant)
+      save()
+      return ok(grant)
+    }
+
+    case 'revoke_root': {
+      const g = db.grants.find((x) => x.id === Number(args.id))
+      if (!g) return err('NOT_FOUND', '授权记录不存在')
+      if (g.revokedAt == null) {
+        g.revokedAt = nowStamp()
+        save()
+        // 即时生效：中止使用已撤销目录的进行中轮次
+        for (const turn of [...chatActiveTurns.values()]) {
+          if (turn.scope?.kind === 'paths' && (turn.scope.paths ?? []).some((p) => !pathAuthorized(p))) {
+            abortChatTurn(turn, `授权已撤销（${normalizeRootPath(g.canonicalRoot)}），已拒绝后续访问`, '失败', true)
+          }
+        }
+      }
+      return ok(undefined)
     }
 
     default:

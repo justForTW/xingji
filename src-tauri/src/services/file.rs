@@ -99,6 +99,20 @@ pub(crate) fn file_abs_path(conn: &Connection, file_id: i64) -> Result<PathBuf> 
     Ok(Path::new(&root).join(rel))
 }
 
+/// 由绝对路径反查 physical_file id（供引用推导）。
+pub(crate) fn file_id_by_abs_path(conn: &Connection, abs: &Path) -> Result<Option<i64>> {
+    let s = abs.to_string_lossy().into_owned();
+    let r = conn
+        .query_row(
+            "SELECT pf.id FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
+             WHERE (w.root_path || '/' || pf.relative_path) = ?1",
+            [s],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?;
+    Ok(r)
+}
+
 fn walk_dir(
     root: &Path,
     dir: &Path,

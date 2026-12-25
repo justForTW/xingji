@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { GroupSuggestion, PhysicalFile } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
@@ -23,6 +24,7 @@ const FOLDERS: FolderItem[] = [
 
 const tasksStore = useTasksStore()
 const filesStore = useFilesStore()
+const router = useRouter()
 const tauri = isTauri()
 
 const taskId = ref<number | null>(null)
@@ -71,6 +73,18 @@ watch(query, () => {
   timer = setTimeout(refresh, 250)
 })
 watch(folder, () => void refresh())
+
+/** 从当前任务（目录）带入引用上下文打开 AI 对话。 */
+function askAi() {
+  if (taskId.value == null) return
+  const t = tasksStore.detail?.task ?? tasksStore.tasks.find((x) => x.id === taskId.value)
+  const query: Record<string, string> = { taskId: String(taskId.value) }
+  if (t) {
+    query.taskCode = t.code
+    query.taskTitle = t.title
+  }
+  router.push({ name: 'chat', query })
+}
 
 async function onScan() {
   if (taskId.value == null) return
@@ -223,7 +237,10 @@ async function ungroupFile(f: PhysicalFile) {
       <h1>文件中心</h1>
       <p>按任务浏览本地工作材料、文档及归档位置</p>
     </div>
-    <button class="primary" @click="openBind">＋ 关联文件夹</button>
+    <div class="heading-actions">
+      <button type="button" @click="askAi">AI 对话</button>
+      <button class="primary" @click="openBind">＋ 关联文件夹</button>
+    </div>
   </div>
 
   <div class="toolbar panel" style="margin-bottom: 12px">
@@ -326,6 +343,11 @@ async function ungroupFile(f: PhysicalFile) {
 </template>
 
 <style scoped>
+.heading-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .subgrid {
   display: grid;
   grid-template-columns: 200px 1fr;

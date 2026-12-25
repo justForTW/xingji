@@ -137,7 +137,7 @@ describe('SummaryPage 工作总结页', () => {
     wrapper.unmount()
   })
 
-  it('编辑草稿保存后保留 AI 原文，可查看 AI 原文对照', async () => {
+  it('编辑草稿保存后保留 AI 原文，可查看 AI 原文对照（含人工备注 notes）', async () => {
     const { wrapper } = await mountPage()
     const store = usePeriodSummariesStore()
 
@@ -145,9 +145,13 @@ describe('SummaryPage 工作总结页', () => {
     await editBtn.trigger('click')
     await flushPromises()
 
-    const overviewArea = document.querySelector('.dialog textarea') as HTMLTextAreaElement
+    const areas = document.querySelectorAll('.dialog textarea')
+    const overviewArea = areas[0] as HTMLTextAreaElement
     expect(overviewArea).toBeTruthy()
     setNativeValue(overviewArea, '人工编辑后的概览')
+    // 最后一个 textarea 为「人工备注」
+    const notesArea = areas[areas.length - 1] as HTMLTextAreaElement
+    setNativeValue(notesArea, '人工备注：重点关注 W-028 验收')
     await flushPromises()
 
     const saveBtn = findButton(document.body, '保存草稿')
@@ -159,19 +163,26 @@ describe('SummaryPage 工作总结页', () => {
 
     const updated = store.list.find((s) => s.id === 2)
     expect(updated?.contentJson?.overview.text).toBe('人工编辑后的概览')
+    expect(updated?.contentJson?.notes).toBe('人工备注：重点关注 W-028 验收')
     expect(updated?.originalJson?.overview.text).toContain('本期（2026-12-01 至 2026-12-31')
+    // 人工备注不覆盖 AI 原文（originalJson 无 notes）
+    expect(updated?.originalJson?.notes ?? null).toBeNull()
 
     const detailText = wrapper.find('.detailpanel').text()
     expect(detailText).toContain('人工编辑后的概览')
     expect(detailText).toContain('已人工编辑')
+    expect(detailText).toContain('人工备注')
+    expect(detailText).toContain('人工备注：重点关注 W-028 验收')
 
     // 查看 AI 原文
     const originalBtn = wrapper.findAll('button').find((b) => b.text() === '查看 AI 原文')!
     await originalBtn.trigger('click')
     await flushPromises()
-    const bodyText = document.body.textContent ?? ''
-    expect(bodyText).toContain('AI 原文（originalJson）')
-    expect(bodyText).toContain('本期（2026-12-01 至 2026-12-31')
+    const dialogText = document.querySelector('.dialog')?.textContent ?? ''
+    expect(dialogText).toContain('AI 原文（originalJson）')
+    expect(dialogText).toContain('本期（2026-12-01 至 2026-12-31')
+    expect(dialogText).not.toContain('人工编辑后的概览')
+    expect(dialogText).not.toContain('人工备注：重点关注 W-028 验收')
     wrapper.unmount()
   })
 })

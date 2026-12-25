@@ -439,6 +439,13 @@ async function openSummaryById(id: number) {
   }
 }
 
+/** 从任务带入引用上下文打开 AI 对话。 */
+function askAi() {
+  const t = detail.value?.task
+  if (!t) return
+  router.push({ name: 'chat', query: { taskId: String(t.id), taskCode: t.code, taskTitle: t.title } })
+}
+
 async function onRetrySummary(summary: AiChangeSummary) {
   summaryModal.busy = true
   try {
@@ -486,7 +493,10 @@ async function onCancelSummary(summary: AiChangeSummary) {
         <h1>{{ detail.task.title }}</h1>
         <p>{{ detail.task.code }}　/　{{ topicName }}</p>
       </div>
-      <button @click="router.push('/board')">返回任务</button>
+      <div class="heading-actions">
+        <button type="button" @click="askAi">AI 对话</button>
+        <button type="button" @click="router.push('/board')">返回任务</button>
+      </div>
     </div>
 
     <div class="panel">
@@ -933,6 +943,11 @@ async function onCancelSummary(summary: AiChangeSummary) {
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 14px;
+}
+.heading-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .acthead h3 {
   margin: 0;

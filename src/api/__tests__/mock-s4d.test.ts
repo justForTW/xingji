@@ -229,6 +229,7 @@ describe('S4d mock —— 草稿编辑（保留 AI 原文）', () => {
         { text: '   ', locator: null, inferred: false },
       ],
       risks: [...base.risks, { text: '人工补充风险：验收排期偏紧', locator: '任务 W-028', inferred: true }],
+      notes: '人工备注：重点关注 W-028 验收',
     }
     const res = await invoke<PeriodSummary>('update_period_summary', { id: 1, content: edited })
     expect(res.ok).toBe(true)
@@ -236,6 +237,9 @@ describe('S4d mock —— 草稿编辑（保留 AI 原文）', () => {
       expect(res.data.contentJson?.overview.text).toBe('人工修订后的概览')
       expect(res.data.contentJson?.keyProgress).toHaveLength(base.keyProgress.length + 1)
       expect(res.data.contentJson?.risks).toHaveLength(base.risks.length + 1)
+      // 独立人工备注持久化于 contentJson，不覆盖 AI 原文
+      expect(res.data.contentJson?.notes).toBe('人工备注：重点关注 W-028 验收')
+      expect(res.data.originalJson?.notes ?? null).toBeNull()
       // 空文本条目被丢弃
       expect(res.data.contentJson?.keyProgress.every((it) => it.text.trim() !== '')).toBe(true)
       // AI 原文保持不变
