@@ -124,6 +124,16 @@ pub fn run() {
             commands::get_period_summary,
             commands::update_period_summary,
             commands::retry_period_summary,
+            commands::list_sessions,
+            commands::create_session,
+            commands::rename_session,
+            commands::delete_session,
+            commands::list_messages,
+            commands::send_message,
+            commands::cancel_turn,
+            commands::list_authorized_roots,
+            commands::grant_root,
+            commands::revoke_root,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

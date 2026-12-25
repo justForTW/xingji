@@ -1,0 +1,177 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { resetMockDb } from '@/api/mock'
+import SummaryPage from '@/pages/SummaryPage.vue'
+import { usePeriodSummariesStore } from '@/stores/periodSummaries'
+
+function makeRouter() {
+  const Stub = { template: '<div />' }
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: Stub },
+      { path: '/summary', name: 'summary', component: SummaryPage },
+      { path: '/task/:id', name: 'task', component: Stub },
+      { path: '/models', name: 'models', component: Stub },
+      { path: '/files', name: 'files', component: Stub },
+      { path: '/versions', name: 'versions', component: Stub },
+      { path: '/board', name: 'board', component: Stub },
+      { path: '/archive', name: 'archive', component: Stub },
+    ],
+  })
+}
+
+async function mountPage() {
+  const router = makeRouter()
+  await router.push('/summary')
+  await router.isReady()
+  const wrapper = mount(SummaryPage, { global: { plugins: [router] }, attachTo: document.body })
+  await flushPromises()
+  await flushPromises()
+  await flushPromises()
+  await flushPromises()
+  return { wrapper, router }
+}
+
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function findButton(root: ParentNode, label: string): HTMLButtonElement | undefined {
+  return [...root.querySelectorAll('button')].find(
+    (b) => (b.textContent ?? '').trim() === label,
+  ) as HTMLButtonElement | undefined
+}
+
+beforeEach(() => {
+  resetMockDb()
+  setActivePinia(createPinia())
+  document.body.innerHTML = ''
+})
+
+describe('SummaryPage 工作总结页', () => {
+  it('渲染周期选择器、历史列表与选中总结的草稿（含推断/来源标记）', async () => {
+    const { wrapper } = await mountPage()
+    const text = wrapper.text()
+    expect(text).toContain('工作总结')
+    expect(text).toContain('生成周期总结')
+    expect(text).toContain('历史总结')
+    expect(text).toContain('重点任务进展')
+    expect(text).toContain('成果清单')
+    expect(text).toContain('版本 / 修改要点')
+    expect(text).toContain('问题与风险')
+    expect(text).toContain('下期计划建议')
+    expect(text).toContain('推断')
+    expect(text).toContain('来源')
+
+    // 历史列表 3 条：月 / 周 / 季度
+    expect(wrapper.findAll('.histitem')).toHaveLength(3)
+
+    // 默认选中最新（月总结）
+    const detailText = wrapper.find('.detailpanel').text()
+    expect(detailText).toContain('2026-12-01 ~ 2026-12-31')
+    expect(detailText).toContain('本期（2026-12-01 至 2026-12-31')
+    expect(detailText).toContain('本期概览')
+
+    // 切换到周总结
+    const weekItem = wrapper.findAll('.histitem').find((el) => el.text().includes('周总结'))!
+    await weekItem.trigger('click')
+    await flushPromises()
+    const weekText = wrapper.find('.detailpanel').text()
+    expect(weekText).toContain('2026-12-21 ~ 2026-12-27')
+    expect(weekText).toContain('本期（2026-12-21 至 2026-12-27')
+    wrapper.unmount()
+  })
+
+  it('来源定位可跳转：任务→任务详情；含版本→文档版本页签', async () => {
+    const { wrapper, router } = await mountPage()
+    const chips = wrapper.findAll('.detailpanel .srcchip')
+    expect(chips.length).toBeGreaterThan(0)
+
+    // 第一条来源：重点进展（进行中且截止最近 → W-030，任务 id 5）
+    expect(chips[0].attributes('title')).toContain('W-030')
+    await chips[0].trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/task/5')
+
+    // 含「版本」的来源 → 文档版本页签
+    const versionChip = wrapper
+      .findAll('.detailpanel .srcchip')
+      .find((b) => (b.attributes('title') ?? '').includes('版本'))
+    expect(versionChip).toBeTruthy()
+    await versionChip!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toMatch(/^\/task\/\d+$/)
+    expect(router.currentRoute.value.query.tab).toBe('文档版本')
+    wrapper.unmount()
+  })
+
+  it('选择自定义起止并生成：job 进度→完成后自动选中新总结', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.find('input[aria-label="起始日期"]').setValue('2026-12-14')
+    await wrapper.find('input[aria-label="结束日期"]').setValue('2026-12-20')
+
+    const genBtn = wrapper.findAll('button').find((b) => b.text() === '生成周期总结')!
+    expect(genBtn.attributes('disabled')).toBeUndefined()
+    await genBtn.trigger('click')
+
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.find('.detailpanel').text()).toContain('2026-12-14 ~ 2026-12-20')
+      },
+      { timeout: 4000, interval: 50 },
+    )
+
+    const store = usePeriodSummariesStore()
+    expect(store.list).toHaveLength(4)
+    expect(store.job?.status).toBe('completed')
+    const detailText = wrapper.find('.detailpanel').text()
+    expect(detailText).toContain('已完成')
+    expect(detailText).toContain('本期（2026-12-14 至 2026-12-20')
+    wrapper.unmount()
+  })
+
+  it('编辑草稿保存后保留 AI 原文，可查看 AI 原文对照', async () => {
+    const { wrapper } = await mountPage()
+    const store = usePeriodSummariesStore()
+
+    const editBtn = wrapper.findAll('button').find((b) => b.text() === '编辑草稿')!
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    const overviewArea = document.querySelector('.dialog textarea') as HTMLTextAreaElement
+    expect(overviewArea).toBeTruthy()
+    setNativeValue(overviewArea, '人工编辑后的概览')
+    await flushPromises()
+
+    const saveBtn = findButton(document.body, '保存草稿')
+    expect(saveBtn).toBeTruthy()
+    saveBtn!.click()
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+
+    const updated = store.list.find((s) => s.id === 2)
+    expect(updated?.contentJson?.overview.text).toBe('人工编辑后的概览')
+    expect(updated?.originalJson?.overview.text).toContain('本期（2026-12-01 至 2026-12-31')
+
+    const detailText = wrapper.find('.detailpanel').text()
+    expect(detailText).toContain('人工编辑后的概览')
+    expect(detailText).toContain('已人工编辑')
+
+    // 查看 AI 原文
+    const originalBtn = wrapper.findAll('button').find((b) => b.text() === '查看 AI 原文')!
+    await originalBtn.trigger('click')
+    await flushPromises()
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).toContain('AI 原文（originalJson）')
+    expect(bodyText).toContain('本期（2026-12-01 至 2026-12-31')
+    wrapper.unmount()
+  })
+})

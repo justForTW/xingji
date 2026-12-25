@@ -3,12 +3,11 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type {
   PeriodContent,
-  PeriodContentItem,
+  PeriodItem,
   PeriodKind,
   PeriodScope,
-  PeriodSourceRef,
   PeriodSummary,
-  SummaryStatus,
+  PeriodSummaryStatus,
 } from '@/api/types'
 import { errorMessage } from '@/api/client'
 import { useTopicsStore } from '@/stores/topics'
@@ -20,14 +19,14 @@ import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
 
-type SectionKey = 'progress' | 'results' | 'changes' | 'risks' | 'nextPlans'
+type SectionKey = 'keyProgress' | 'results' | 'modifications' | 'risks' | 'nextPlan'
 
 const SECTION_DEFS: Array<{ key: SectionKey; label: string; empty: string }> = [
-  { key: 'progress', label: '重点任务进展', empty: '本期暂无任务进展记录' },
+  { key: 'keyProgress', label: '重点任务进展', empty: '本期暂无任务进展记录' },
   { key: 'results', label: '成果清单', empty: '本期暂无成果归档记录' },
-  { key: 'changes', label: '版本 / 修改要点', empty: '本期暂无版本变更记录' },
+  { key: 'modifications', label: '版本 / 修改要点', empty: '本期暂无版本变更记录' },
   { key: 'risks', label: '问题与风险', empty: '本期未识别到明确风险' },
-  { key: 'nextPlans', label: '下期计划建议', empty: '本期暂无待推进任务' },
+  { key: 'nextPlan', label: '下期计划建议', empty: '本期暂无待推进任务' },
 ]
 
 const STATUS_CLASS: Record<string, string> = {
@@ -35,7 +34,6 @@ const STATUS_CLASS: Record<string, string> = {
   分析中: 'high',
   已完成: '',
   失败: 'urgent',
-  跳过: 'cancel',
 }
 
 const router = useRouter()
@@ -65,21 +63,18 @@ const historyList = computed(() =>
 )
 
 // 详情计算（避免模板空值访问）
-const detailOverview = computed(() => selected.value?.contentJson?.overview ?? '')
+const detailOverview = computed<PeriodItem | null>(() => selected.value?.contentJson?.overview ?? null)
 const detailSections = computed(() => {
   const c = selected.value?.contentJson
   if (!c) return []
-  return SECTION_DEFS.map((def) => ({ ...def, items: (c[def.key] as PeriodContentItem[]) ?? [] }))
+  return SECTION_DEFS.map((def) => ({ ...def, items: (c[def.key] as PeriodItem[]) ?? [] }))
 })
-const detailNotes = computed(() => selected.value?.contentJson?.notes ?? '')
-const detailLimitations = computed(() => selected.value?.contentJson?.limitations ?? [])
-const originalOverview = computed(() => selected.value?.originalJson?.overview ?? '')
+const originalOverview = computed<PeriodItem | null>(() => selected.value?.originalJson?.overview ?? null)
 const originalSections = computed(() => {
   const c = selected.value?.originalJson
   if (!c) return []
-  return SECTION_DEFS.map((def) => ({ ...def, items: (c[def.key] as PeriodContentItem[]) ?? [] }))
+  return SECTION_DEFS.map((def) => ({ ...def, items: (c[def.key] as PeriodItem[]) ?? [] }))
 })
-const originalNotes = computed(() => selected.value?.originalJson?.notes ?? '')
 const isEdited = computed(() => {
   const s = selected.value
   if (!s || !s.originalJson || !s.contentJson) return false
@@ -88,27 +83,23 @@ const isEdited = computed(() => {
 
 // 编辑草稿
 interface EditForm {
-  overview: string
-  progress: PeriodContentItem[]
-  results: PeriodContentItem[]
-  changes: PeriodContentItem[]
-  risks: PeriodContentItem[]
-  nextPlans: PeriodContentItem[]
-  notes: string
-  limitations: string[]
+  overviewText: string
+  keyProgress: PeriodItem[]
+  results: PeriodItem[]
+  modifications: PeriodItem[]
+  risks: PeriodItem[]
+  nextPlan: PeriodItem[]
 }
 const editOpen = ref(false)
 const editSaving = ref(false)
 const editError = ref('')
 const editForm = reactive<EditForm>({
-  overview: '',
-  progress: [],
+  overviewText: '',
+  keyProgress: [],
   results: [],
-  changes: [],
+  modifications: [],
   risks: [],
-  nextPlans: [],
-  notes: '',
-  limitations: [],
+  nextPlan: [],
 })
 const originalOpen = ref(false)
 
@@ -186,10 +177,9 @@ async function generate() {
     toast('起始日期不能晚于结束日期', 'error')
     return
   }
-  const scope: PeriodScope | null =
-    scopeTopicIds.value.length > 0 || scopeTaskIds.value.length > 0
-      ? { topicIds: [...scopeTopicIds.value], taskIds: [...scopeTaskIds.value] }
-      : null
+  const scope: PeriodScope = {}
+  if (scopeTopicIds.value.length > 0) scope.topicIds = [...scopeTopicIds.value]
+  if (scopeTaskIds.value.length > 0) scope.taskIds = [...scopeTaskIds.value]
   try {
     const info = await store.enqueue({ periodKind: periodKind.value, start: start.value, end: end.value, scope })
     await store.fetchList()
@@ -217,85 +207,99 @@ async function retrySummary(summary: PeriodSummary) {
   }
 }
 
-function statusClass(s: SummaryStatus): string {
+function statusClass(s: PeriodSummaryStatus): string {
   return STATUS_CLASS[s] ?? ''
 }
 
-function scopeLabel(scope: PeriodScope | null): string {
-  if (!scope) return '全部授权范围'
+function modelNameOf(modelId: number | null): string {
+  if (modelId == null) return '未记录'
+  return modelsStore.models.find((m) => m.id === modelId)?.name ?? `模型 #${modelId}`
+}
+
+function scopeLabel(scope: PeriodScope | null | undefined): string {
   const parts: string[] = []
-  if (scope.topicIds && scope.topicIds.length > 0) {
+  if (scope?.topicIds && scope.topicIds.length > 0) {
     parts.push(`专题：${scope.topicIds.map((id) => topicsStore.topics.find((t) => t.id === id)?.name ?? `#${id}`).join('、')}`)
   }
-  if (scope.taskIds && scope.taskIds.length > 0) {
+  if (scope?.taskIds && scope.taskIds.length > 0) {
     parts.push(`任务：${scope.taskIds.map((id) => tasksStore.tasks.find((t) => t.id === id)?.code ?? `#${id}`).join('、')}`)
   }
   return parts.length > 0 ? parts.join('；') : '全部授权范围'
 }
 
-function sourceTypeLabel(t: PeriodSourceRef['type']): string {
-  const map: Record<string, string> = { task: '任务', file: '文件', version: '版本', result: '成果', activity: '记录' }
-  return map[t] ?? '来源'
+/**
+ * 解析 locator 来源定位并跳转：约定含任务编号 W-###（或任务标题）；
+ * 含「版本 Vx」→ 文档版本页签；含「文件 路径」→ 工作文件页签；否则 → 任务详情。
+ */
+function resolveLocator(locator: string | null): { taskId: number; tab?: string } | null {
+  if (!locator) return null
+  let task = tasksStore.tasks.find((t) => locator.includes(t.code))
+  if (!task) task = tasksStore.tasks.find((t) => locator.includes(t.title))
+  if (!task) return null
+  let tab: string | undefined
+  if (locator.includes('版本') || /V\d+(\.\d+)?/.test(locator)) tab = '文档版本'
+  else if (locator.includes('文件') || /\.(docx?|xlsx?|pptx?|pdf|txt)\b/i.test(locator)) tab = '工作文件'
+  return { taskId: task.id, tab }
 }
 
-/** 引用跳转：任务→任务详情；文件→工作文件页签；版本→文档版本页签；成果→任务详情成果区；记录→办理记录页签。 */
-function jumpSource(src: PeriodSourceRef) {
-  if (src.taskId == null) {
-    toast('该引用未关联任务，无法跳转', 'info')
+function jumpLocator(locator: string | null) {
+  const target = resolveLocator(locator)
+  if (!target) {
+    toast(locator ? `无法从来源定位跳转：${locator}` : '该条目无来源定位', 'info')
     return
   }
-  const tab =
-    src.type === 'file' ? '工作文件' : src.type === 'version' ? '文档版本' : src.type === 'activity' ? '办理记录' : undefined
-  router.push({ name: 'task', params: { id: String(src.taskId) }, query: tab ? { tab } : {} })
+  router.push({ name: 'task', params: { id: String(target.taskId) }, query: target.tab ? { tab: target.tab } : {} })
 }
 
-function cloneItems(items: PeriodContentItem[]): PeriodContentItem[] {
-  return items.map((it) => ({ text: it.text, sources: it.sources.map((s) => ({ ...s })) }))
+function cloneItems(items: PeriodItem[]): PeriodItem[] {
+  return items.map((it) => ({ text: it.text, locator: it.locator, inferred: it.inferred }))
 }
 
 function openEdit() {
   const c = selected.value?.contentJson
   if (!c) return
-  editForm.overview = c.overview
-  editForm.progress = cloneItems(c.progress ?? [])
+  editForm.overviewText = c.overview.text
+  editForm.keyProgress = cloneItems(c.keyProgress ?? [])
   editForm.results = cloneItems(c.results ?? [])
-  editForm.changes = cloneItems(c.changes ?? [])
+  editForm.modifications = cloneItems(c.modifications ?? [])
   editForm.risks = cloneItems(c.risks ?? [])
-  editForm.nextPlans = cloneItems(c.nextPlans ?? [])
-  editForm.notes = c.notes ?? ''
-  editForm.limitations = [...(c.limitations ?? [])]
+  editForm.nextPlan = cloneItems(c.nextPlan ?? [])
   editError.value = ''
   editOpen.value = true
 }
 
 function addItem(key: SectionKey) {
-  editForm[key].push({ text: '', sources: [] })
+  // 人工新增条目：事实清单 inferred=false；风险/下期计划属推断性内容 inferred=true；无来源定位
+  editForm[key].push({ text: '', locator: null, inferred: key === 'risks' || key === 'nextPlan' })
 }
 function removeItem(key: SectionKey, index: number) {
   editForm[key].splice(index, 1)
 }
 
 function buildEditContent(): PeriodContent {
-  const clean = (items: PeriodContentItem[]): PeriodContentItem[] =>
+  const baseOverview = selected.value?.contentJson?.overview
+  const clean = (items: PeriodItem[]): PeriodItem[] =>
     items
       .filter((it) => it.text.trim() !== '')
-      .map((it) => ({ text: it.text.trim(), sources: it.sources }))
+      .map((it) => ({ text: it.text.trim(), locator: it.locator, inferred: it.inferred }))
   return {
-    overview: editForm.overview.trim(),
-    progress: clean(editForm.progress),
+    overview: {
+      text: editForm.overviewText.trim(),
+      locator: baseOverview?.locator ?? null,
+      inferred: baseOverview?.inferred ?? true,
+    },
+    keyProgress: clean(editForm.keyProgress),
     results: clean(editForm.results),
-    changes: clean(editForm.changes),
+    modifications: clean(editForm.modifications),
     risks: clean(editForm.risks),
-    nextPlans: clean(editForm.nextPlans),
-    notes: editForm.notes.trim() || null,
-    limitations: editForm.limitations,
+    nextPlan: clean(editForm.nextPlan),
   }
 }
 
 async function saveEdit() {
   const s = selected.value
   if (!s) return
-  if (!editForm.overview.trim()) {
+  if (!editForm.overviewText.trim()) {
     editError.value = '请填写本期概览'
     return
   }
@@ -420,11 +424,11 @@ async function saveEdit() {
           <span class="tag" :class="statusClass(s.status)">{{ s.status }}</span>
         </div>
         <small class="muted">{{ s.start }} ~ {{ s.end }}</small>
-        <small class="muted block">生成于 {{ s.createdAt.slice(0, 16) }} · {{ s.modelName ?? '模型未记录' }}</small>
+        <small class="muted block">生成于 {{ s.createdAt.slice(0, 16) }} · {{ modelNameOf(s.modelId) }}</small>
         <div class="histactions">
           <button type="button" class="ghost op" @click.stop="selectedId = s.id">查看</button>
           <button
-            v-if="s.status === '失败' || s.status === '跳过'"
+            v-if="s.status === '失败'"
             type="button"
             class="ghost op"
             :disabled="store.running"
@@ -448,8 +452,8 @@ async function saveEdit() {
             </div>
             <small class="muted">{{ selected.start }} ~ {{ selected.end }} · {{ scopeLabel(selected.scopeJson) }}</small>
             <small class="muted block">
-              模型：{{ selected.modelName ?? (selected.modelId != null ? `#${selected.modelId}` : '未记录') }} · 生成于
-              {{ selected.createdAt }} · 提示词 {{ selected.promptVersion }}
+              模型：{{ modelNameOf(selected.modelId) }} · 生成于 {{ selected.createdAt }} · 提示词
+              {{ selected.promptVersion }}
             </small>
           </div>
           <div class="dactions">
@@ -462,7 +466,7 @@ async function saveEdit() {
             </button>
             <button v-if="selected.originalJson" type="button" @click="originalOpen = true">查看 AI 原文</button>
             <button
-              v-if="selected.status === '失败' || selected.status === '跳过'"
+              v-if="selected.status === '失败'"
               type="button"
               class="primary"
               :disabled="store.running"
@@ -481,19 +485,23 @@ async function saveEdit() {
           </div>
         </div>
 
-        <div v-if="selected.status === '分析中' || selected.status === '待处理'" class="notice" style="margin: 0 18px 14px">
+        <div
+          v-if="selected.status === '分析中' || selected.status === '待处理'"
+          class="notice"
+          style="margin: 0 18px 14px"
+        >
           {{ selected.status === '分析中' ? '模型正在聚合生成周期总结，完成后自动刷新草稿…' : '尚未开始分析。' }}
         </div>
         <div v-else-if="selected.status === '失败'" class="notice warn" style="margin: 0 18px 14px">
           {{ selected.error || '生成失败，可重试。' }}
         </div>
-        <div v-else-if="selected.status === '跳过'" class="notice warn" style="margin: 0 18px 14px">
-          {{ selected.error || '已跳过。' }}
-        </div>
         <div v-else-if="selected.contentJson" class="draftbody">
-          <div class="ov">
-            <h4>本期概览</h4>
-            <p>{{ detailOverview }}</p>
+          <div v-if="detailOverview" class="ov">
+            <h4>
+              本期概览
+              <span v-if="detailOverview.inferred" class="tag high">推断</span>
+            </h4>
+            <p>{{ detailOverview.text }}</p>
           </div>
           <div v-for="sec in detailSections" :key="sec.key" class="secblock">
             <h4>
@@ -503,32 +511,27 @@ async function saveEdit() {
             <div v-if="sec.items.length === 0" class="muted">{{ sec.empty }}</div>
             <ul v-else class="itemlist">
               <li v-for="(it, i) in sec.items" :key="i">
-                <span class="itemtext">{{ it.text }}</span>
-                <span v-if="it.sources.length" class="srcs">
-                  <button
-                    v-for="(src, si) in it.sources"
-                    :key="si"
-                    type="button"
-                    class="srcchip"
-                    :title="src.locator ?? ''"
-                    @click="jumpSource(src)"
-                  >
-                    <span class="srctype">{{ sourceTypeLabel(src.type) }}</span>{{ src.label }}
-                  </button>
+                <span class="itemtext">
+                  {{ it.text }}
+                  <span v-if="it.inferred" class="tag high" style="margin-left: 6px">推断</span>
                 </span>
+                <button
+                  v-if="it.locator"
+                  type="button"
+                  class="srcchip"
+                  :title="`跳转到：${it.locator}`"
+                  @click="jumpLocator(it.locator)"
+                >
+                  <span class="srctype">来源</span>
+                  <span class="loc-text">{{ it.locator }}</span>
+                </button>
               </li>
             </ul>
           </div>
-          <div v-if="detailNotes" class="notesbox">
-            <h4>人工补充备注</h4>
-            <p>{{ detailNotes }}</p>
+          <div class="notice" style="margin-top: 12px">
+            事实清单（重点进展 / 成果清单 / 修改要点）由本地数据生成并附来源定位；概览、风险与下期计划为模型推断（标记「推断」），无证据不编造。点击来源标签可跳转到对应任务、工作文件或文档版本。
           </div>
-          <div v-if="detailLimitations.length" class="notice" style="margin-top: 12px">
-            {{ detailLimitations.join('；') }}
-          </div>
-          <div class="notice" style="margin-top: 10px">
-            草稿不自动发布/归档；点击来源标签可跳转到对应任务、工作文件或文档版本。
-          </div>
+          <div class="notice" style="margin-top: 10px">草稿不自动发布 / 归档；可人工编辑并保留 AI 原文对照。</div>
         </div>
       </template>
       <EmptyState
@@ -545,7 +548,7 @@ async function saveEdit() {
       <small class="muted">编辑仅更新草稿内容（contentJson），AI 原文（originalJson）保持不变，可随时对照。</small>
       <label class="fld">
         本期概览
-        <textarea v-model="editForm.overview" rows="3" placeholder="本期概览"></textarea>
+        <textarea v-model="editForm.overviewText" rows="3" placeholder="本期概览"></textarea>
       </label>
       <div v-for="sec in SECTION_DEFS" :key="sec.key" class="editsec">
         <div class="editsechead">
@@ -556,20 +559,15 @@ async function saveEdit() {
         <div v-for="(it, i) in editForm[sec.key]" :key="i" class="edititem">
           <textarea v-model="it.text" rows="2" :placeholder="`${sec.label}条目内容`"></textarea>
           <div class="edititemfoot">
-            <span v-if="it.sources.length" class="srcs">
-              <span v-for="(src, si) in it.sources" :key="si" class="srcchip static">
-                <span class="srctype">{{ sourceTypeLabel(src.type) }}</span>{{ src.label }}
-              </span>
+            <span class="edittags">
+              <span v-if="it.inferred" class="tag high">推断</span>
+              <span v-if="it.locator" class="muted loc-muted" :title="it.locator">{{ it.locator }}</span>
+              <span v-else class="muted">无来源定位（人工新增）</span>
             </span>
-            <span v-else class="muted">无来源定位（人工新增）</span>
             <button type="button" class="ghost danger-text" @click="removeItem(sec.key, i)">删除</button>
           </div>
         </div>
       </div>
-      <label class="fld">
-        人工补充备注（不覆盖 AI 原文）
-        <textarea v-model="editForm.notes" rows="3" placeholder="补充人工判断、背景说明或后续跟进事项"></textarea>
-      </label>
       <div v-if="editError" class="notice warn">{{ editError }}</div>
     </div>
     <template #actions>
@@ -582,18 +580,29 @@ async function saveEdit() {
   <!-- AI 原文 -->
   <AppModal :open="originalOpen" title="AI 原文（originalJson）" @close="originalOpen = false">
     <template v-if="selected">
-      <div class="field"><label>生成模型</label><div>{{ selected.modelName ?? '—' }}</div></div>
+      <div class="field"><label>生成模型</label><div>{{ modelNameOf(selected.modelId) }}</div></div>
       <div class="field"><label>生成时间</label><div>{{ selected.createdAt }}</div></div>
       <div class="field"><label>提示词版本</label><div>{{ selected.promptVersion }}</div></div>
-      <div class="ov"><h4>本期概览</h4><p>{{ originalOverview }}</p></div>
+      <div v-if="originalOverview" class="ov">
+        <h4>本期概览 <span v-if="originalOverview.inferred" class="tag high">推断</span></h4>
+        <p>{{ originalOverview.text }}</p>
+      </div>
       <div v-for="sec in originalSections" :key="sec.key" class="secblock">
         <h4>{{ sec.label }}</h4>
         <div v-if="sec.items.length === 0" class="muted">无</div>
         <ul v-else class="itemlist">
-          <li v-for="(it, i) in sec.items" :key="i"><span class="itemtext">{{ it.text }}</span></li>
+          <li v-for="(it, i) in sec.items" :key="i">
+            <span class="itemtext">
+              {{ it.text }}
+              <span v-if="it.inferred" class="tag high" style="margin-left: 6px">推断</span>
+            </span>
+            <span v-if="it.locator" class="srcchip static">
+              <span class="srctype">来源</span>
+              <span class="loc-text">{{ it.locator }}</span>
+            </span>
+          </li>
         </ul>
       </div>
-      <div v-if="originalNotes" class="notesbox"><h4>备注</h4><p>{{ originalNotes }}</p></div>
       <div class="notice">AI 原文在人工编辑后保持不变，可随时对照；编辑仅更新草稿内容。</div>
     </template>
   </AppModal>
@@ -718,11 +727,13 @@ async function saveEdit() {
   margin-bottom: 14px;
 }
 .ov h4,
-.secblock h4,
-.notesbox h4 {
+.secblock h4 {
   margin: 0 0 8px;
   font-size: 14px;
   color: #142d25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .ov p {
   margin: 0;
@@ -736,19 +747,13 @@ async function saveEdit() {
   margin: 0;
   padding-left: 18px;
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 .itemlist li {
   color: #33423c;
 }
 .itemtext {
   display: block;
-}
-.srcs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 4px;
 }
 .srcchip {
   display: inline-flex;
@@ -761,7 +766,7 @@ async function saveEdit() {
   border: 1px solid transparent;
   color: #2f6152;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  margin-top: 4px;
   text-align: left;
 }
 .srcchip:hover {
@@ -778,21 +783,18 @@ async function saveEdit() {
   border-radius: 3px;
   background: #236d60;
   color: #fff;
+  flex: none;
 }
 .srcchip.static .srctype {
   background: #82948a;
 }
-.notesbox {
-  margin-top: 6px;
-  padding: 12px 14px;
-  background: #f6faf8;
-  border: 1px solid #e0e7e2;
-  border-radius: 9px;
-}
-.notesbox p {
-  margin: 0;
-  white-space: pre-wrap;
-  color: #33423c;
+.loc-text {
+  display: inline-block;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 .notice.warn {
   background: #fdf1e3;
@@ -835,6 +837,20 @@ async function saveEdit() {
   gap: 8px;
   justify-content: space-between;
   margin-top: 4px;
+}
+.edittags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.loc-muted {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+  display: inline-block;
 }
 .danger-text {
   color: #a83d35;

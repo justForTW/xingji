@@ -24,10 +24,9 @@ import type {
   ModelRoute,
   ModelScenario,
   PeriodContent,
-  PeriodContentItem,
+  PeriodItem,
   PeriodKind,
   PeriodScope,
-  PeriodSourceRef,
   PeriodSummary,
   PhysicalFile,
   Priority,
@@ -535,13 +534,16 @@ function scopeText(src: PeriodSourceData, scope: PeriodScope | null | undefined)
 
 const TASK_STATUS_ORDER: Record<string, number> = { 进行中: 0, 待验收: 1, 待办: 2, 已完成: 3, 已取消: 4 }
 
-/** 基于授权范围内任务/办理记录/版本变更/成果聚合生成结构化周期总结（模拟，不编造无证据结论）。 */
+/** 基于授权范围内任务/办理记录/版本变更/成果聚合生成结构化周期总结（模拟，不编造无证据结论）。
+ *  - 事实清单（keyProgress/results/modifications）：inferred=false，附 locator 来源定位；
+ *  - overview / risks / nextPlan：来自模型推断，inferred=true；
+ *  - locator 约定包含任务编号 `W-###`（及「版本 Vx」「文件 路径」），供前端引用跳转。 */
 function buildPeriodContentFrom(
   src: PeriodSourceData,
   _kind: PeriodKind,
   start: string,
   end: string,
-  scope?: PeriodScope | null,
+  scope: PeriodScope = {},
 ): PeriodContent {
   const taskInScopeById = (taskId: number): boolean => {
     const t = src.tasks.find((x) => x.id === taskId)
@@ -553,7 +555,7 @@ function buildPeriodContentFrom(
     return src.topics.find((x) => x.id === t.topicId)?.name ?? '未分类'
   }
   const allTasks = src.tasks.filter((t) => t.parentId == null && t.status !== '已取消' && taskMatchesScope(t, scope))
-  const pickedTaskIds = new Set(scope?.taskIds ?? [])
+  const pickedTaskIds = new Set(scope.taskIds ?? [])
   const relevantTasks = allTasks.filter(
     (t) =>
       pickedTaskIds.has(t.id) ||
@@ -570,11 +572,15 @@ function buildPeriodContentFrom(
   )
 
   const hasData = relevantTasks.length + results.length + changedVersions.length + activities.length > 0
-  const overview = hasData
-    ? `本期（${start} 至 ${end}，${scopeText(src, scope)}）共涉及 ${relevantTasks.length} 项任务、${results.length} 项成果、${changedVersions.length} 次版本变更、${activities.length} 条办理记录。`
-    : `本期（${start} 至 ${end}，${scopeText(src, scope)}）授权范围内暂无任务、成果、版本变更与办理记录；无证据不编造，未生成推断性结论。`
+  const overview: PeriodItem = {
+    text: hasData
+      ? `本期（${start} 至 ${end}，${scopeText(src, scope)}）共涉及 ${relevantTasks.length} 项任务、${results.length} 项成果、${changedVersions.length} 次版本变更、${activities.length} 条办理记录。`
+      : `本期（${start} 至 ${end}，${scopeText(src, scope)}）授权范围内暂无任务、成果、版本变更与办理记录；无证据不编造，未生成推断性结论。`,
+    locator: null,
+    inferred: true,
+  }
 
-  const progress: PeriodContentItem[] = [...relevantTasks]
+  const keyProgress: PeriodItem[] = [...relevantTasks]
     .sort(
       (a, b) =>
         (TASK_STATUS_ORDER[a.status] ?? 9) - (TASK_STATUS_ORDER[b.status] ?? 9) ||
@@ -583,84 +589,52 @@ function buildPeriodContentFrom(
     .slice(0, 5)
     .map((t) => ({
       text: `${t.code}「${t.title}」（${topicNameOfTask(t.id)}）：当前${t.status}，进度 ${t.progress}%${t.dueAt ? `，截止 ${t.dueAt}` : ''}。`,
-      sources: [{ type: 'task', label: `${t.code} ${t.title}`, taskId: t.id, locator: `任务 ${t.code}` }],
+      locator: `任务 ${t.code}`,
+      inferred: false,
     }))
 
-  const resultItems: PeriodContentItem[] = results.slice(0, 6).map((r) => {
+  const resultItems: PeriodItem[] = results.slice(0, 6).map((r) => {
     const task = src.tasks.find((t) => t.id === r.taskId)
     const v = src.versions.find((x) => x.id === r.versionId)
-    const doc = src.documents.find((d) => d.id === v?.documentId)
-    const sources: PeriodSourceRef[] = [
-      {
-        type: 'result',
-        label: r.name,
-        resultId: r.id,
-        taskId: r.taskId,
-        locator: `${r.documentTitle} · ${r.versionLabel ?? ''}`.trim(),
-      },
-      {
-        type: 'version',
-        label: `${r.documentTitle} ${r.versionLabel ?? ''}`.trim(),
-        taskId: r.taskId,
-        documentId: doc?.id ?? null,
-        versionId: r.versionId,
-        locator: `${r.documentTitle} · ${r.versionLabel ?? ''}`.trim(),
-      },
-    ]
-    if (v?.sourcePath) {
-      sources.push({
-        type: 'file',
-        label: v.sourcePath.split('/').pop() ?? v.sourcePath,
-        taskId: r.taskId,
-        locator: v.sourcePath,
-      })
-    }
+    const locatorParts: string[] = []
+    if (task) locatorParts.push(`任务 ${task.code}`)
+    if (r.versionLabel) locatorParts.push(`版本 ${r.versionLabel}`)
+    if (v?.sourcePath) locatorParts.push(`文件 ${v.sourcePath}`)
     return {
       text: `${task?.code ?? '任务'}「${r.name}」${r.resultType ? `（${r.resultType}）` : ''}，形成于 ${r.formedAt ?? datePart(r.createdAt)}${r.purpose ? `，用途：${r.purpose}` : ''}。`,
-      sources,
+      locator: locatorParts.join(' · ') || null,
+      inferred: false,
     }
   })
 
-  const changeItems: PeriodContentItem[] = [...changedVersions]
+  const modificationItems: PeriodItem[] = [...changedVersions]
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(0, 8)
     .map((v) => {
       const doc = src.documents.find((d) => d.id === v.documentId)
       const task = doc?.taskId != null ? src.tasks.find((t) => t.id === doc.taskId) : undefined
-      const sources: PeriodSourceRef[] = [
-        {
-          type: 'version',
-          label: `${doc?.title ?? '文档'} ${v.label ?? ''}`.trim(),
-          taskId: task?.id ?? null,
-          documentId: doc?.id ?? null,
-          versionId: v.id,
-          locator: `${doc?.title ?? '文档'} · ${v.label ?? `#${v.id}`}`,
-        },
-      ]
-      if (v.sourcePath) {
-        sources.push({
-          type: 'file',
-          label: v.sourcePath.split('/').pop() ?? v.sourcePath,
-          taskId: task?.id ?? null,
-          locator: v.sourcePath,
-        })
-      }
+      const locatorParts: string[] = []
+      if (task) locatorParts.push(`任务 ${task.code}`)
+      locatorParts.push(`版本 ${v.label ?? `#${v.id}`}`)
+      if (v.sourcePath) locatorParts.push(`文件 ${v.sourcePath}`)
       return {
         text: `${task?.code ?? '任务'}「${doc?.title ?? '文档'}」${v.label ?? `#${v.id}`}（${v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿')}）：${v.note ?? '内容更新'}${v.restoredFrom ? '（恢复版本）' : ''}。`,
-        sources,
+        locator: locatorParts.join(' · '),
+        inferred: false,
       }
     })
 
-  const risks: PeriodContentItem[] = relevantTasks
+  const risks: PeriodItem[] = relevantTasks
     .filter((t) => t.dueAt != null && t.dueAt <= end && t.status !== '已完成' && t.status !== '已取消')
     .sort((a, b) => (a.dueAt ?? '').localeCompare(b.dueAt ?? ''))
     .slice(0, 5)
     .map((t) => ({
       text: `${t.code}「${t.title}」截止 ${t.dueAt}，截至期末仍为「${t.status}」，存在逾期或压期风险。`,
-      sources: [{ type: 'task', label: `${t.code} ${t.title}`, taskId: t.id, locator: `任务 ${t.code}` }],
+      locator: `任务 ${t.code}`,
+      inferred: true,
     }))
 
-  const nextPlans: PeriodContentItem[] = relevantTasks
+  const nextPlan: PeriodItem[] = relevantTasks
     .filter((t) => t.status !== '已完成' && t.status !== '已取消')
     .sort((a, b) => (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'))
     .slice(0, 5)
@@ -668,31 +642,30 @@ function buildPeriodContentFrom(
       text: `下期推进 ${t.code}「${t.title}」（当前${t.status}${t.dueAt ? `，截止 ${t.dueAt}` : ''}）${
         t.status === '待验收' ? '，尽快完成验收确认' : t.status === '进行中' ? '，形成阶段稿并推进验收' : '，尽快启动办理'
       }。`,
-      sources: [{ type: 'task', label: `${t.code} ${t.title}`, taskId: t.id, locator: `任务 ${t.code}` }],
+      locator: `任务 ${t.code}`,
+      inferred: true,
     }))
 
   return {
     overview,
-    progress,
+    keyProgress,
     results: resultItems,
-    changes: changeItems,
+    modifications: modificationItems,
     risks,
-    nextPlans,
-    notes: null,
-    limitations: ['浏览器演示为模拟聚合，基于本地示例数据与授权范围生成；未读取真实文件正文；每条结论均附来源定位，无证据不编造。'],
+    nextPlan,
   }
 }
 
 function seedPeriodSummaries(src: PeriodSourceData, modelId: number | null): PeriodSummary[] {
-  const weekContent = buildPeriodContentFrom(src, 'week', '2026-12-21', '2026-12-27', null)
-  const monthContent = buildPeriodContentFrom(src, 'month', '2026-12-01', '2026-12-31', null)
+  const weekContent = buildPeriodContentFrom(src, 'week', '2026-12-21', '2026-12-27', {})
+  const monthContent = buildPeriodContentFrom(src, 'month', '2026-12-01', '2026-12-31', {})
   return [
     {
       id: 1,
       periodKind: 'week',
       start: '2026-12-21',
       end: '2026-12-27',
-      scopeJson: null,
+      scopeJson: {},
       modelId,
       promptVersion: 'v1',
       status: '已完成',
@@ -706,7 +679,7 @@ function seedPeriodSummaries(src: PeriodSourceData, modelId: number | null): Per
       periodKind: 'month',
       start: '2026-12-01',
       end: '2026-12-31',
-      scopeJson: null,
+      scopeJson: {},
       modelId,
       promptVersion: 'v1',
       status: '已完成',
@@ -720,7 +693,7 @@ function seedPeriodSummaries(src: PeriodSourceData, modelId: number | null): Per
       periodKind: 'quarter',
       start: '2026-10-01',
       end: '2026-12-31',
-      scopeJson: null,
+      scopeJson: {},
       modelId,
       promptVersion: 'v1',
       status: '失败',
@@ -1205,20 +1178,25 @@ function autoEnqueueSummary(documentId: number, fromVersionId: number, toVersion
 }
 
 // —— S4d：周期工作总结作业辅助 ——
-function enrichPeriodSummary(s: PeriodSummary): PeriodSummary {
-  const model = s.modelId != null ? db.models.find((m) => m.id === s.modelId) : undefined
-  return { ...s, modelName: model?.name ?? null }
+/** 归一化 scope：空数组/缺省一律折叠为 {}（空 = 全部授权范围），保证幂等键稳定。 */
+function normalizePeriodScope(raw: PeriodScope | null | undefined): PeriodScope {
+  const scope: PeriodScope = {}
+  const topicIds = (raw?.topicIds ?? []).filter((n) => Number.isFinite(n))
+  const taskIds = (raw?.taskIds ?? []).filter((n) => Number.isFinite(n))
+  if (topicIds.length > 0) scope.topicIds = [...new Set(topicIds)]
+  if (taskIds.length > 0) scope.taskIds = [...new Set(taskIds)]
+  return scope
 }
 
 function periodSummaryKey(
   periodKind: PeriodKind,
   start: string,
   end: string,
-  scope: PeriodScope | null,
+  scope: PeriodScope,
   modelId: number | null,
   promptVersion: string,
 ): string {
-  return JSON.stringify({ periodKind, start, end, scope: scope ?? null, modelId, promptVersion })
+  return JSON.stringify({ periodKind, start, end, scope, modelId, promptVersion })
 }
 
 /** 启动（或重跑）周期总结作业：待处理/分析中 → 已完成，生成 contentJson + originalJson。 */
@@ -1286,7 +1264,12 @@ function publicModel(m: Model): Model {
 // —— 命令分发 ——
 export function mockInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<CmdResult<T>> {
   const res = run(cmd, args) as CmdResult<T>
-  return Promise.resolve(res)
+  if (!res.ok) return Promise.resolve(res)
+  // 模拟 IPC 序列化：返回值深拷贝，避免页面 store 与 mock 内部数据共享引用导致响应式不触发。
+  const data = res.data === undefined ? undefined : cloneJson(res.data)
+  const out: CmdResult<T> =
+    res.message !== undefined ? { ok: true, data: data as T, message: res.message } : { ok: true, data: data as T }
+  return Promise.resolve(out)
 }
 
 function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
@@ -2316,10 +2299,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       }
       if (start > end) return err('VALIDATION', '起始日期不能晚于结束日期')
       const rawScope = args.scope as PeriodScope | null | undefined
-      const scope: PeriodScope | null =
-        rawScope && ((rawScope.topicIds?.length ?? 0) > 0 || (rawScope.taskIds?.length ?? 0) > 0)
-          ? { topicIds: rawScope.topicIds ?? [], taskIds: rawScope.taskIds ?? [] }
-          : null
+      const scope = normalizePeriodScope(rawScope)
       // 周期总结场景须有可用模型（未配置则功能关闭并提示）
       const route = db.modelRoutes.find((r) => r.scenario === 'period_summary')
       const model = route?.modelId != null ? db.models.find((m) => m.id === route.modelId) : undefined
@@ -2369,13 +2349,13 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const kind = args.periodKind as PeriodKind | undefined
       let list = db.periodSummaries.filter((s) => !kind || s.periodKind === kind)
       list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id)
-      return ok(list.map(enrichPeriodSummary))
+      return ok(list)
     }
 
     case 'get_period_summary': {
       const s = db.periodSummaries.find((x) => x.id === Number(args.id))
       if (!s) return err('NOT_FOUND', '周期总结不存在')
-      return ok(enrichPeriodSummary(s))
+      return ok(s)
     }
 
     case 'update_period_summary': {
@@ -2384,31 +2364,41 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       if (!s.originalJson) return err('VALIDATION', '尚未生成 AI 草稿，无法编辑')
       const raw = args.content as Partial<PeriodContent> | undefined
       if (!raw || typeof raw !== 'object') return err('INVALID_ARG', 'content 须为对象')
-      const normalizeItems = (items: unknown): PeriodContentItem[] =>
+      const normalizeItems = (items: unknown): PeriodItem[] =>
         Array.isArray(items)
-          ? (items as PeriodContentItem[])
+          ? (items as PeriodItem[])
               .filter((it) => it && typeof it.text === 'string' && it.text.trim() !== '')
               .map((it) => ({
                 text: it.text.trim(),
-                sources: Array.isArray(it.sources) ? it.sources : [],
+                locator: it.locator != null && String(it.locator).trim() !== '' ? String(it.locator) : null,
+                inferred: Boolean(it.inferred),
               }))
           : []
+      const rawOverview = raw.overview as PeriodItem | string | undefined
+      const overview: PeriodItem =
+        rawOverview && typeof rawOverview === 'object' && typeof rawOverview.text === 'string'
+          ? {
+              text: rawOverview.text.trim(),
+              locator: rawOverview.locator != null && String(rawOverview.locator).trim() !== '' ? String(rawOverview.locator) : null,
+              inferred: Boolean(rawOverview.inferred),
+            }
+          : {
+              text: typeof rawOverview === 'string' ? rawOverview.trim() : (s.contentJson?.overview.text ?? ''),
+              locator: s.contentJson?.overview.locator ?? null,
+              inferred: s.contentJson?.overview.inferred ?? true,
+            }
       const content: PeriodContent = {
-        overview: typeof raw.overview === 'string' ? raw.overview : (s.contentJson?.overview ?? ''),
-        progress: normalizeItems(raw.progress),
+        overview,
+        keyProgress: normalizeItems(raw.keyProgress),
         results: normalizeItems(raw.results),
-        changes: normalizeItems(raw.changes),
+        modifications: normalizeItems(raw.modifications),
         risks: normalizeItems(raw.risks),
-        nextPlans: normalizeItems(raw.nextPlans),
-        notes: raw.notes != null && String(raw.notes).trim() !== '' ? String(raw.notes) : null,
-        limitations: Array.isArray(raw.limitations)
-          ? (raw.limitations as string[])
-          : (s.contentJson?.limitations ?? []),
+        nextPlan: normalizeItems(raw.nextPlan),
       }
       // 人工编辑仅更新 contentJson；originalJson（AI 原文）保持不变
       s.contentJson = content
       save()
-      return ok(enrichPeriodSummary(s))
+      return ok(s)
     }
 
     case 'retry_period_summary': {

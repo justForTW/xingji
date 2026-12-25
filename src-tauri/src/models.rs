@@ -751,3 +751,68 @@ pub struct PeriodSummary {
     pub error: Option<String>,
     pub created_at: String,
 }
+
+// ===== S4c：Harness 对话与权限（契约 S4 §5）=====
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Grant {
+    pub id: i64,
+    pub canonical_root: String,
+    pub scope: Option<String>,
+    pub mode: String,
+    pub expires_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: i64,
+    pub title: Option<String>,
+    pub model_id: Option<i64>,
+    pub scope_id: Option<i64>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Citation {
+    pub id: i64,
+    pub message_id: i64,
+    pub file_id: Option<i64>,
+    pub version_id: Option<i64>,
+    pub locator: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCall {
+    pub id: i64,
+    pub session_id: i64,
+    pub message_id: Option<i64>,
+    pub tool: String,
+    pub result_status: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: i64,
+    pub session_id: i64,
+    pub role: String,
+    pub content: Option<String>,
+    pub status: Option<String>,
+    pub created_at: String,
+    pub citations: Vec<Citation>,
+    pub tool_calls: Vec<ToolCall>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatJob {
+    pub job_id: i64,
+    pub session_id: i64,
+}

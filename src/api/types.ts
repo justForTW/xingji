@@ -557,44 +557,31 @@ export interface EnqueueSummaryInput {
   toVersionId: number
 }
 
-// ===== S4d：周期工作总结（CONTRACT-S4.md §4；SCOPE-CHANGE-001） =====
+// ===== S4d：周期工作总结（CONTRACT-S4.md §4；DTO 与后端对齐，camelCase） =====
 
 export type PeriodKind = 'week' | 'month' | 'quarter' | 'halfyear' | 'year'
+export type PeriodSummaryStatus = '待处理' | '分析中' | '已完成' | '失败'
 
 export interface PeriodScope {
   topicIds?: number[]
   taskIds?: number[]
 }
 
-export type PeriodSourceType = 'task' | 'file' | 'version' | 'result' | 'activity'
-
-/** 来源定位：每条结论可跳转到任务 / 工作文件 / 文档版本 / 成果 / 办理记录。 */
-export interface PeriodSourceRef {
-  type: PeriodSourceType
-  label: string
-  taskId?: number | null
-  documentId?: number | null
-  versionId?: number | null
-  resultId?: number | null
-  locator?: string | null
-}
-
-export interface PeriodContentItem {
+/** 周期总结条目：事实清单（keyProgress/results/modifications）inferred=false 附来源定位；overview/risks/nextPlan 来自模型 inferred=true。 */
+export interface PeriodItem {
   text: string
-  sources: PeriodSourceRef[]
+  locator: string | null
+  inferred: boolean
 }
 
-/** content_json / original_json：概览 + 重点进展 + 成果清单 + 修改要点 + 问题风险 + 下期计划；每条附来源定位。 */
+/** contentJson / originalJson 结构（严格对齐后端 DTO）。 */
 export interface PeriodContent {
-  overview: string
-  progress: PeriodContentItem[]
-  results: PeriodContentItem[]
-  changes: PeriodContentItem[]
-  risks: PeriodContentItem[]
-  nextPlans: PeriodContentItem[]
-  /** 人工补充备注（update 时写入，不覆盖 AI 原文 originalJson）。 */
-  notes?: string | null
-  limitations?: string[]
+  overview: PeriodItem
+  keyProgress: PeriodItem[]
+  results: PeriodItem[]
+  modifications: PeriodItem[]
+  risks: PeriodItem[]
+  nextPlan: PeriodItem[]
 }
 
 export interface PeriodSummary {
@@ -602,23 +589,21 @@ export interface PeriodSummary {
   periodKind: PeriodKind
   start: string
   end: string
-  scopeJson: PeriodScope | null
+  scopeJson: PeriodScope
   modelId: number | null
   promptVersion: string
-  status: SummaryStatus
+  status: PeriodSummaryStatus
   contentJson: PeriodContent | null
   originalJson: PeriodContent | null
   error: string | null
   createdAt: string
-  // 展示扩展（可选）
-  modelName?: string | null
 }
 
 export interface EnqueuePeriodSummaryInput {
   periodKind: PeriodKind
   start: string
   end: string
-  scope?: PeriodScope | null
+  scope?: PeriodScope
 }
 
 export interface UpdatePeriodSummaryInput {

@@ -2,11 +2,12 @@ use crate::contract::{from_result, CmdResult};
 use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
-    Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CreateTaskInput, DeleteResult,
-    Diagnostics, Document, EnqueueResult, GroupSuggestion, JobId, JobInfo, ListTasksInput, Metrics,
-    Model, ModelRoute, OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Progress, ProgressEvent,
-    RestoreResult, RouteConfig, SaveModelInput, Task, TaskDetail, TaskResult, TestResult, Topic,
-    UpdateTaskInput, VerifyResult, Version, WatchStatus, Workspace,
+    Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, ChatJob, CreateTaskInput,
+    DeleteResult, Diagnostics, Document, EnqueueResult, Grant, GroupSuggestion, JobId, JobInfo,
+    ListTasksInput, Message, Metrics, Model, ModelRoute, OpenPathResult, PeriodScope, PeriodSummary,
+    PhysicalFile, Progress, ProgressEvent, RestoreResult, RouteConfig, SaveModelInput, Session, Task,
+    TaskDetail, TaskResult, TestResult, Topic, UpdateTaskInput, VerifyResult, Version, WatchStatus,
+    Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -953,4 +954,119 @@ pub fn retry_period_summary(
         }
         Err(e) => CmdResult::err(&e),
     }
+}
+
+// ===== S4c：Harness 对话与权限 =====
+
+#[command(rename_all = "camelCase")]
+pub fn list_sessions(state: State<Db>) -> CmdResult<Vec<Session>> {
+    handle(&state, services::chat::list_sessions)
+}
+
+#[command(rename_all = "camelCase")]
+pub fn create_session(
+    state: State<Db>,
+    title: Option<String>,
+    model_id: Option<i64>,
+    scope: Option<i64>,
+) -> CmdResult<Session> {
+    handle(&state, |c| services::chat::create_session(c, title.as_deref(), model_id, scope))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn rename_session(state: State<Db>, id: i64, title: String) -> CmdResult<Session> {
+    handle(&state, |c| services::chat::rename_session(c, id, &title))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn delete_session(state: State<Db>, id: i64) -> CmdResult<DeleteResult> {
+    handle(&state, |c| services::chat::delete_session(c, id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_messages(state: State<Db>, session_id: i64) -> CmdResult<Vec<Message>> {
+    handle(&state, |c| services::chat::list_messages(c, session_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn send_message(
+    app: AppHandle,
+    state: State<Db>,
+    db_path: State<DbPath>,
+    session_id: i64,
+    content: String,
+    scope: Option<serde_json::Value>,
+    model_id: Option<i64>,
+) -> CmdResult<ChatJob> {
+    let guard = lock(&state);
+    let prepared = services::chat::prepare_turn(&guard, session_id);
+    let wrapper = services::config::get(&guard, "dshWrapperPath").ok().flatten().unwrap_or_default();
+    let data_dir = services::config::get(&guard, services::config::KEY_DATA_DIR).ok().flatten().unwrap_or_default();
+    if let Some(mid) = model_id {
+        let _ = guard.execute("UPDATE ai_session SET model_id=?1 WHERE id=?2", rusqlite::params![mid, session_id]);
+    }
+    let _ = scope;
+    drop(guard);
+    match prepared {
+        Ok((job, flag)) => {
+            let dbp = db_path.0.clone();
+            let home = format!("{data_dir}/dsh-home");
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                let conn = match crate::db::open(std::path::Path::new(&dbp)) {
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+                let mut carrier = services::harness::ProcessCarrier::new(
+                    wrapper,
+                    "sdk-minimal".to_string(),
+                    home,
+                    flag.clone(),
+                );
+                let emit = move |ty: &str, payload: serde_json::Value| {
+                    use tauri::Emitter;
+                    let _ = app2.emit(
+                        "chat://event",
+                        serde_json::json!({ "sessionId": session_id, "type": ty, "payload": payload }),
+                    );
+                };
+                let _ = services::chat::run_turn(&conn, session_id, &content, &mut carrier, &emit, &flag);
+                services::chat::finish_turn(&conn, job.job_id, session_id);
+            });
+            CmdResult::ok(job)
+        }
+        Err(e) => CmdResult::err(&e),
+    }
+}
+
+#[command(rename_all = "camelCase")]
+pub fn cancel_turn(session_id: i64) -> CmdResult<OpenPathResult> {
+    services::chat::cancel_turn(session_id);
+    CmdResult::ok(OpenPathResult {})
+}
+
+#[command(rename_all = "camelCase")]
+pub fn list_authorized_roots(state: State<Db>) -> CmdResult<Vec<Grant>> {
+    handle(&state, services::permission::list_authorized_roots)
+}
+
+#[command(rename_all = "camelCase")]
+pub fn grant_root(
+    state: State<Db>,
+    path: String,
+    scope: Option<String>,
+    mode: Option<String>,
+    expires_at: Option<String>,
+) -> CmdResult<Grant> {
+    handle(&state, |c| {
+        services::permission::grant_root(c, &path, scope.as_deref(), mode.as_deref(), expires_at.as_deref())
+    })
+}
+
+#[command(rename_all = "camelCase")]
+pub fn revoke_root(state: State<Db>, id: i64) -> CmdResult<OpenPathResult> {
+    handle(&state, |c| {
+        services::permission::revoke_root(c, id)?;
+        Ok(OpenPathResult {})
+    })
 }
