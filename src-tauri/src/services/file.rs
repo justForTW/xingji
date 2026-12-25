@@ -186,7 +186,7 @@ pub fn scan_workspace_sync(
         if let Some(doc) = doc_id {
             if old_hash.as_deref() != Some(hash.as_str()) {
                 cas::store_blob(conn, &snapshot_dir, abs_path, &hash, size)?;
-                version::record_snapshot(conn, doc, file_id, &hash, "scan")?;
+                version::record_snapshot(conn, doc, Some(file_id), &hash, "scan")?;
                 snapshotted += 1;
             }
         }

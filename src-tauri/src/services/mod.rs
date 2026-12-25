@@ -1,6 +1,8 @@
 pub mod config;
+pub mod file;
 pub mod task;
 pub mod topic;
+pub mod version;
 pub mod workspace;
 
 use crate::error::AppError;

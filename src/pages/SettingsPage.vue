@@ -11,10 +11,21 @@ const tauri = isTauri()
 const rootInput = ref('')
 const saving = ref(false)
 
+const versionAutoSave = ref(true)
+const retentionDays = ref(90)
+const capacityMb = ref(1024)
+const ignoreRules = ref('')
+const savingVersion = ref(false)
+
 onMounted(async () => {
   try {
     await configStore.fetchConfig()
-    rootInput.value = configStore.config?.rootPath ?? ''
+    const c = configStore.config
+    rootInput.value = c?.rootPath ?? ''
+    versionAutoSave.value = c?.versionAutoSave ?? true
+    retentionDays.value = c?.retentionDays ?? 90
+    capacityMb.value = c?.capacityMb ?? 1024
+    ignoreRules.value = (c?.ignoreRules ?? []).join(', ')
   } catch (e) {
     toast(errorMessage(e), 'error')
   }
@@ -39,6 +50,27 @@ async function saveRoot() {
     toast(errorMessage(e), 'error')
   } finally {
     saving.value = false
+  }
+}
+
+async function saveVersionConfig() {
+  savingVersion.value = true
+  try {
+    const rules = ignoreRules.value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    await configStore.setVersionConfig({
+      versionAutoSave: versionAutoSave.value,
+      retentionDays: retentionDays.value,
+      capacityMb: capacityMb.value,
+      ignoreRules: rules,
+    })
+    toast('版本策略已保存', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    savingVersion.value = false
   }
 }
 </script>

@@ -340,19 +340,42 @@ async function removeSubtask(id: number) {
       </div>
 
       <!-- 工作文件 -->
-      <div v-else-if="activeTab === '工作文件'">
-        <EmptyState
-          title="工作文件中心将在 S2 提供"
-          hint="届时可读取任务关联本地目录内的材料、文档与归档位置。"
-        />
+      <div v-else-if="activeTab === '工作文件'" class="filetab">
+        <div v-if="detail.workspace" class="subgrid">
+          <FolderTree :folders="FILE_FOLDERS" :active="fileFolder" @select="fileFolder = $event" />
+          <div class="minw">
+            <div class="toolbar">
+              <span class="pathblock"><b>{{ fileFolder === '全部' ? '全部文件' : fileFolder }}</b></span>
+            </div>
+            <FileTable
+              :files="files.files"
+              :base-path="detail.workspace.rootPath"
+              @open="openWorkFile"
+              @locate="locateWorkFile"
+              @versions="onVersionRestore"
+            />
+          </div>
+        </div>
+        <EmptyState v-else title="未绑定本地目录" hint="请先在文件中心关联工作文件夹" />
       </div>
 
       <!-- 文档版本 -->
-      <div v-else-if="activeTab === '文档版本'">
-        <EmptyState
-          title="文档版本管理将在 S2 提供"
-          hint="届时可追溯文档演变、识别关键稿件并恢复历史内容。"
-        />
+      <div v-else-if="activeTab === '文档版本'" class="filetab">
+        <div v-if="files.documents.length" class="doctabs">
+          <div class="toolbar">
+            <label class="muted">逻辑文档</label>
+            <select v-model.number="docId">
+              <option v-for="d in files.documents" :key="d.id" :value="d.id">{{ d.title }}</option>
+            </select>
+          </div>
+          <VersionTable
+            v-if="docId != null"
+            :versions="versions.versions"
+            @detail="onVersionDetail"
+            @restore="onVersionRestore"
+          />
+        </div>
+        <EmptyState v-else title="暂无逻辑文档" hint="在文件中心将工作文件归组为逻辑文档" />
       </div>
 
       <!-- 办理记录 -->
@@ -469,6 +492,28 @@ async function removeSubtask(id: number) {
   display: block;
   font-size: 25px;
   color: #235e4a;
+}
+.filetab .subgrid {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  min-height: 400px;
+}
+.filetab .minw {
+  min-width: 0;
+}
+.filetab .doctabs {
+  padding: 16px;
+}
+.pathblock {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .filetab .subgrid {
+    grid-template-columns: 1fr;
+  }
 }
 .timeline {
   border-left: 2px solid #cee2d8;

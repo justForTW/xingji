@@ -1,0 +1,354 @@
+use crate::cas;
+use crate::error::{AppError, Result};
+use crate::models::{CleanupResult, Progress, RestoreResult, Version, VersionKind};
+use crate::services::{config, file};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::path::{Path, PathBuf};
+
+const VERSION_SELECT: &str = "SELECT v.id, v.document_id, v.file_id, v.blob_hash, v.label, v.kind, \
+    v.note, v.trigger, v.created_at, v.protected, v.restored_from, \
+    COALESCE(s.size, 0) AS size, \
+    (w.root_path || '/' || pf.relative_path) AS source_path, \
+    CASE WHEN d.current_version_id = v.id THEN 1 ELSE 0 END AS is_current \
+    FROM version v \
+    LEFT JOIN snapshot_blob s ON s.hash = v.blob_hash \
+    LEFT JOIN physical_file pf ON pf.id = v.file_id \
+    LEFT JOIN workspace w ON w.id = pf.workspace_id \
+    LEFT JOIN document d ON d.id = v.document_id";
+
+fn version_from_row(row: &Row) -> rusqlite::Result<Version> {
+    let kind = VersionKind::parse(&row.get::<_, String>(5)?).map_err(super::to_sqlite_err)?;
+    Ok(Version {
+        id: row.get(0)?,
+        document_id: row.get(1)?,
+        file_id: row.get(2)?,
+        blob_hash: row.get(3)?,
+        label: row.get(4)?,
+        kind,
+        note: row.get(6)?,
+        trigger: row.get(7)?,
+        created_at: row.get(8)?,
+        protected: row.get::<_, i64>(9)? != 0,
+        restored_from: row.get(10)?,
+        size: row.get(11)?,
+        source_path: row.get(12)?,
+        is_current: row.get::<_, i64>(13)? != 0,
+    })
+}
+
+pub(crate) fn version_by_id(conn: &Connection, id: i64) -> Result<Version> {
+    let sql = format!("{VERSION_SELECT} WHERE v.id = ?1");
+    conn.query_row(&sql, [id], version_from_row)
+        .map_err(|e| super::map_query_error(e, "版本"))
+}
+
+/// 记录一个 kind=snapshot 的版本并置为文档当前版本。
+pub fn record_snapshot(
+    conn: &Connection,
+    document_id: i64,
+    file_id: Option<i64>,
+    blob_hash: &str,
+    trigger: &str,
+) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO version(document_id, file_id, blob_hash, kind, trigger, protected) \
+         VALUES (?1, ?2, ?3, 'snapshot', ?4, 0)",
+        params![document_id, file_id, blob_hash, trigger],
+    )?;
+    let vid = conn.last_insert_rowid();
+    conn.execute(
+        "UPDATE document SET current_version_id = ?1 WHERE id = ?2",
+        params![vid, document_id],
+    )?;
+    Ok(vid)
+}
+
+pub fn list_versions(conn: &Connection, document_id: i64, kind: Option<&str>) -> Result<Vec<Version>> {
+    let mut sql = format!("{VERSION_SELECT} WHERE v.document_id = ?1");
+    let mut vals: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(document_id)];
+    if let Some(k) = kind {
+        let k = k.trim();
+        if !k.is_empty() {
+            sql.push_str(" AND v.kind = ?");
+            vals.push(Box::new(k.to_string()));
+        }
+    }
+    sql.push_str(" ORDER BY v.created_at DESC, v.id DESC");
+    let refs: Vec<&dyn rusqlite::ToSql> =
+        vals.iter().map(|v| v.as_ref() as &dyn rusqlite::ToSql).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(refs.as_slice(), version_from_row)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 标记关键版本（kind=business，protected=true）。bizKind 存入 trigger 列。
+#[allow(clippy::too_many_arguments)]
+pub fn mark_version(
+    conn: &Connection,
+    document_id: i64,
+    file_id: Option<i64>,
+    version_id: Option<i64>,
+    label: &str,
+    note: Option<&str>,
+    biz_kind: Option<&str>,
+) -> Result<Version> {
+    if label.trim().is_empty() {
+        return Err(AppError::Validation("版本标签不能为空".into()));
+    }
+    let dup: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM version WHERE document_id = ?1 AND label = ?2)",
+        (document_id, label.trim()),
+        |r| r.get(0),
+    )?;
+    if dup {
+        return Err(AppError::Conflict(format!("标签「{}」已存在", label.trim())));
+    }
+    // 解析快照来源：当前文件 或 已有版本
+    let (resolved_file_id, blob_hash) = match (file_id, version_id) {
+        (Some(fid), _) => {
+            file::physical_file_by_id(conn, fid)?;
+            let abs = file::file_abs_path(conn, fid)?;
+            if !abs.exists() {
+                return Err(AppError::NotFound("文件已不存在，无法建立关键版本".into()));
+            }
+            let cur_hash = cas::hash_file(&abs)?;
+            let snapshot_dir = config::get(conn, config::KEY_SNAPSHOT_DIR)?.unwrap_or_default();
+            let size = std::fs::metadata(&abs)?.len() as i64;
+            cas::store_blob(conn, &snapshot_dir, &abs, &cur_hash, size)?;
+            (Some(fid), cur_hash)
+        }
+        (None, Some(vid)) => {
+            let v = version_by_id(conn, vid)?;
+            (v.file_id, v.blob_hash)
+        }
+        (None, None) => return Err(AppError::InvalidArg("须提供 fileId 或 versionId".into())),
+    };
+    conn.execute(
+        "INSERT INTO version(document_id, file_id, blob_hash, label, kind, note, trigger, protected) \
+         VALUES (?1, ?2, ?3, ?4, 'business', ?5, ?6, 1)",
+        params![
+            document_id,
+            resolved_file_id,
+            blob_hash,
+            label.trim(),
+            note,
+            biz_kind
+        ],
+    )?;
+    let vid = conn.last_insert_rowid();
+    conn.execute(
+        "UPDATE document SET current_version_id = ?1 WHERE id = ?2",
+        params![vid, document_id],
+    )?;
+    version_by_id(conn, vid)
+}
+
+/// 安全恢复：overwrite 先存当前快照→临时文件原子替换→哈希校验；save_as 直接另存。
+pub fn restore_version(
+    conn: &Connection,
+    version_id: i64,
+    mode: &str,
+    target_path: Option<&str>,
+) -> Result<RestoreResult> {
+    let v = version_by_id(conn, version_id)?;
+    let doc_id = v.document_id;
+    let blob_hash = v.blob_hash.clone();
+    let atomic = mode == "overwrite";
+
+    let target = match mode {
+        "overwrite" => match target_path {
+            Some(tp) => PathBuf::from(tp),
+            None => match v.file_id {
+                Some(fid) => file::file_abs_path(conn, fid)?,
+                None => return Err(AppError::InvalidArg("overwrite 需提供 targetPath".into())),
+            },
+        },
+        "save_as" => match target_path {
+            Some(tp) => PathBuf::from(tp),
+            None => match v.file_id {
+                Some(fid) => with_suffix(&file::file_abs_path(conn, fid)?, "恢复"),
+                None => return Err(AppError::InvalidArg("save_as 需提供 targetPath".into())),
+            },
+        },
+        _ => return Err(AppError::InvalidArg("mode 应为 save_as 或 overwrite".into())),
+    };
+
+    let snapshot_dir = config::get(conn, config::KEY_SNAPSHOT_DIR)?.unwrap_or_default();
+    // overwrite：先把当前内容存为快照（失败不覆盖原文件）
+    if atomic && target.exists() {
+        let cur_hash = cas::hash_file(&target)?;
+        let size = std::fs::metadata(&target)?.len() as i64;
+        cas::store_blob(conn, &snapshot_dir, &target, &cur_hash, size)?;
+        let fid = file_id_by_abs(conn, &target, v.file_id)?;
+        record_snapshot(conn, doc_id, fid, &cur_hash, "before-restore")?;
+    }
+
+    // 写 blob（temp + 可选原子替换 + 哈希校验）
+    cas::materialize_blob(conn, &blob_hash, &target, atomic)?;
+
+    // 生成恢复记录（历史不覆盖）
+    let restored_file_id = file_id_by_abs(conn, &target, v.file_id)?;
+    conn.execute(
+        "INSERT INTO version(document_id, file_id, blob_hash, kind, trigger, restored_from, protected) \
+         VALUES (?1, ?2, ?3, 'snapshot', 'restore', ?4, 0)",
+        params![doc_id, restored_file_id, blob_hash, version_id],
+    )?;
+    let nv = conn.last_insert_rowid();
+    conn.execute(
+        "UPDATE document SET current_version_id = ?1 WHERE id = ?2",
+        params![nv, doc_id],
+    )?;
+
+    Ok(RestoreResult {
+        new_version_id: nv,
+        path: target.to_string_lossy().into_owned(),
+        hash: blob_hash,
+    })
+}
+
+fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = if ext.is_empty() {
+        format!("{stem}（{suffix}）")
+    } else {
+        format!("{stem}（{suffix}）.{ext}")
+    };
+    p.with_file_name(name)
+}
+
+fn file_id_by_abs(conn: &Connection, abs: &Path, fallback: Option<i64>) -> Result<Option<i64>> {
+    let canon = match std::fs::canonicalize(abs) {
+        Ok(c) => c,
+        Err(_) => return Ok(fallback),
+    };
+    let s = canon.to_string_lossy().into_owned();
+    let r = conn
+        .query_row(
+            "SELECT pf.id FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
+             WHERE (w.root_path || '/' || pf.relative_path) = ?1",
+            [s],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?;
+    Ok(r.or(fallback))
+}
+
+fn delete_orphan_blob(conn: &Connection, hash: &str) -> Result<bool> {
+    let referenced: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM version WHERE blob_hash = ?1)",
+        [hash],
+        |r| r.get(0),
+    )?;
+    if referenced {
+        return Ok(false);
+    }
+    let storage: Option<String> = cas::blob_storage_path(conn, hash)?;
+    if let Some(p) = storage {
+        let _ = std::fs::remove_file(&p);
+    }
+    conn.execute("DELETE FROM snapshot_blob WHERE hash = ?1", [hash])?;
+    Ok(true)
+}
+
+/// 保留清理：删除过期/超容量的普通快照，保护 business/protected/当前/归档结果引用。
+pub fn cleanup_snapshots_sync(
+    conn: &Connection,
+    progress: &mut dyn FnMut(Progress),
+    _cancelled: &dyn Fn() -> bool,
+) -> Result<CleanupResult> {
+    let retention = config::get(conn, config::KEY_RETENTION_DAYS)?
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(30);
+    let capacity_mb = config::get(conn, config::KEY_CAPACITY_MB)?
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(1024);
+    let before: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(size), 0) FROM snapshot_blob",
+        [],
+        |r| r.get(0),
+    )?;
+
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(retention))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+
+    progress(Progress::new("cleaning", 0, 0, "清理过期快照"));
+    let removed_versions = conn.execute(
+        "DELETE FROM version WHERE kind = 'snapshot' AND protected = 0 \
+         AND id NOT IN (SELECT current_version_id FROM document WHERE current_version_id IS NOT NULL) \
+         AND id NOT IN (SELECT version_id FROM result) \
+         AND created_at < ?1",
+        [&cutoff],
+    )? as i64;
+
+    // 清理无引用的孤儿 blob
+    let orphans: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT hash FROM snapshot_blob WHERE hash NOT IN (SELECT blob_hash FROM version)",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut removed_blobs = 0i64;
+    for hash in orphans {
+        if delete_orphan_blob(conn, &hash)? {
+            removed_blobs += 1;
+        }
+    }
+
+    // 容量清理：仍超容量则按最旧普通快照清理（protected/current/归档结果不动）
+    let limit = capacity_mb * 1024 * 1024;
+    let mut total: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(size), 0) FROM snapshot_blob",
+        [],
+        |r| r.get(0),
+    )?;
+    let mut guard = 0;
+    while total > limit && guard < 1_000_000 {
+        guard += 1;
+        let vid: Option<i64> = conn
+            .query_row(
+                "SELECT v.id FROM version v WHERE v.kind = 'snapshot' AND v.protected = 0 \
+                 AND v.id NOT IN (SELECT current_version_id FROM document WHERE current_version_id IS NOT NULL) \
+                 AND v.id NOT IN (SELECT version_id FROM result) \
+                 ORDER BY v.created_at ASC, v.id ASC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = vid else { break };
+        let hash: String =
+            conn.query_row("SELECT blob_hash FROM version WHERE id = ?1", [id], |r| r.get(0))?;
+        conn.execute("DELETE FROM version WHERE id = ?1", [id])?;
+        if delete_orphan_blob(conn, &hash)? {
+            removed_blobs += 1;
+        }
+        total = conn.query_row(
+            "SELECT COALESCE(SUM(size), 0) FROM snapshot_blob",
+            [],
+            |r| r.get(0),
+        )?;
+    }
+
+    let after: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(size), 0) FROM snapshot_blob",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(CleanupResult {
+        removed_versions,
+        removed_blobs,
+        freed_bytes: before.saturating_sub(after),
+    })
+}
