@@ -51,6 +51,8 @@ fn auto_version_for_new_and_modified_ungrouped_file() {
     let doc = pf.document_id.expect("未归组文件应自动获得单文件文档");
     let v1 = version::list_versions(&conn, doc, None).unwrap();
     assert_eq!(v1.len(), 1, "初始版本");
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    assert_eq!(v1[0].label, Some(format!("{today}_v1")), "自动版本应按 日期_v1 命名");
     // 文档标题=文件名
     let title: String = conn.query_row("SELECT title FROM document WHERE id=?1", [doc], |r| r.get(0)).unwrap();
     assert_eq!(title, "note.txt");
@@ -61,6 +63,7 @@ fn auto_version_for_new_and_modified_ungrouped_file() {
     assert!(r2.updated >= 1 && r2.snapshotted >= 1);
     let v2 = version::list_versions(&conn, doc, None).unwrap();
     assert_eq!(v2.len(), 2, "修改应追加版本链");
+    assert_eq!(v2[0].label, Some(format!("{today}_v2")), "再次修改应为 日期_v2");
     assert_eq!(version::list_versions(&conn, doc, None).unwrap()[0].file_id, Some(fid));
 }
 

@@ -229,7 +229,8 @@ pub fn scan_workspace_sync(
                 }
             };
             cas::store_blob(conn, &snapshot_dir, abs_path, &hash, size)?;
-            version::record_snapshot(conn, doc, Some(file_id), &hash, "scan")?;
+            let label = version::next_auto_label(conn, doc)?;
+            version::record_snapshot(conn, doc, Some(file_id), &hash, "scan", Some(&label))?;
             snapshotted += 1;
         }
     }

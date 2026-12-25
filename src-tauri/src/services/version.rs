@@ -50,11 +50,12 @@ pub fn record_snapshot(
     file_id: Option<i64>,
     blob_hash: &str,
     trigger: &str,
+    label: Option<&str>,
 ) -> Result<i64> {
     conn.execute(
-        "INSERT INTO version(document_id, file_id, blob_hash, kind, trigger, protected) \
-         VALUES (?1, ?2, ?3, 'snapshot', ?4, 0)",
-        params![document_id, file_id, blob_hash, trigger],
+        "INSERT INTO version(document_id, file_id, blob_hash, label, kind, trigger, protected) \
+         VALUES (?1, ?2, ?3, ?4, 'snapshot', ?5, 0)",
+        params![document_id, file_id, blob_hash, label, trigger],
     )?;
     let vid = conn.last_insert_rowid();
     conn.execute(
@@ -65,6 +66,30 @@ pub fn record_snapshot(
     crate::services::summary::maybe_auto_enqueue(conn, document_id, vid);
     let _ = crate::services::search::index_version(conn, vid);
     Ok(vid)
+}
+
+/// 自动版本命名：`YYYY-MM-DD_vN`（该文档内 N 递增、与历史标签不冲突）。
+/// 用于文件保存后的自动版本，便于用户按日期与序号识别每次保存。
+pub fn next_auto_label(conn: &Connection, document_id: i64) -> Result<String> {
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let mut stmt = conn.prepare(
+        "SELECT label FROM version WHERE document_id = ?1 AND label IS NOT NULL",
+    )?;
+    let labels: Vec<String> = stmt
+        .query_map([document_id], |r| r.get::<_, String>(0))?
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut max_n: i64 = 0;
+    for l in &labels {
+        if let Some((_, n)) = l.rsplit_once("_v") {
+            if let Ok(v) = n.parse::<i64>() {
+                if v > max_n {
+                    max_n = v;
+                }
+            }
+        }
+    }
+    Ok(format!("{date}_v{}", max_n + 1))
 }
 
 pub fn list_versions(conn: &Connection, document_id: i64, kind: Option<&str>) -> Result<Vec<Version>> {
@@ -200,7 +225,7 @@ pub fn restore_version(
         let size = std::fs::metadata(&target)?.len() as i64;
         cas::store_blob(conn, &snapshot_dir, &target, &cur_hash, size)?;
         let fid = file_id_by_abs(conn, &target, v.file_id)?;
-        record_snapshot(conn, doc_id, fid, &cur_hash, "before-restore")?;
+        record_snapshot(conn, doc_id, fid, &cur_hash, "before-restore", None)?;
     }
 
     // 写 blob（temp + 可选原子替换 + 哈希校验）
