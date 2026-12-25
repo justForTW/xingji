@@ -768,14 +768,25 @@ pub struct Grant {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatScope {
+    pub kind: String,
+    pub topic_ids: Option<Vec<i64>>,
+    pub task_ids: Option<Vec<i64>>,
+    pub paths: Option<Vec<String>>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: i64,
-    pub title: Option<String>,
+    pub title: String,
     pub model_id: Option<i64>,
-    pub scope_id: Option<i64>,
+    pub scope: Option<ChatScope>,
     pub created_at: String,
+    pub updated_at: String,
+    pub message_count: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -786,6 +797,8 @@ pub struct Citation {
     pub file_id: Option<i64>,
     pub version_id: Option<i64>,
     pub locator: Option<String>,
+    pub task_id: Option<i64>,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -796,6 +809,7 @@ pub struct ToolCall {
     pub message_id: Option<i64>,
     pub tool: String,
     pub result_status: Option<String>,
+    pub detail: Option<String>,
     pub created_at: String,
 }
 

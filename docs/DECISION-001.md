@@ -19,9 +19,10 @@ S4 AI 对话保留 **固定版本 DeepSeek Harness + Python SDK sidecar（子进
 自定义工具在 DSH Node 进程内执行；业务逻辑在 Rust 侧。采用 **MCP 桥接**：Rust 业务服务暴露受控只读 MCP server（目录浏览/文件搜索/文件读取解析/任务查询/版本读取/AI总结查询），DSH 经 mcp-client 连接。每次工具调用经 Rust 独立权限层校验（access_grant、规范化路径、符号链接/穿越拦截、撤销即时生效）——不依赖 DSH 审批机制（NFR-08）。禁用任意 Shell/联网/任意写入/外部插件自动安装。
 
 ## 阻塞项与缓解
-- **A（高）macOS 签名 bug**：pip 运行时单文件 exe ad-hoc 签名，内嵌 .node 为 DeepSeek Developer ID + Hardened Runtime，macOS 库校验拒绝 dlopen。
-  - **已消除（2026-12-25，task-6 验证通过）**：采用 **npm-vendor 载体**——ad-hoc 签名标准 Node + `@deepseek-ai/dsh@0.3.0-rc.2` npm 闭包 + wrapper，端到端会话验证通过（final_response 正常返回，无签名错误），无需预装桌面应用。详见 spikes/harness-packaging/CONCLUSIONS.md。
-  - 打包：node-vendor（按平台）+ npm 闭包 + wrapper 作 Tauri sidecar 资源；正式分发对 app bundle 做 Developer ID 签名+公证。Windows 须 S4 复验（签名 bug 为 macOS 特有）。
+- **A（高）pip 运行时载体缺陷**：真因是 pip 的 pkg 单文件 exe（pkg-SEA）无法加载其自带原生插件（与签名无关；同字节 .node 在常规 Node 正常）；早期"签名 Team-ID"诊断已纠正。disable-library-validation entitlement 重签实测无效。
+  - **已消除（2026-12-25，task-6 验证通过）**：弃用 pip pkg-SEA，采用 **npm-vendor 载体**——固定 Node v24.22.3 + `@deepseek-ai/dsh@0.3.0-rc.2` npm 闭包 + wrapper，端到端会话验证通过，无需预装桌面应用。受控 profile patch 栈（pi-ai + MCP 桥接 + 禁 shell/fs）已备好（spikes/harness-packaging/profile_controlled_full.patch.yml）。详见 spikes/harness-packaging/CONCLUSIONS.md（含证据链与签名规则）。
+  - 签名规则（macOS 27 实测）：进程与其加载的所有 .node 须同 Team/一致签名；开发=ad-hoc，正式发布=产品 Developer ID 统一重签（Hardened Runtime 须随签 allow-jit 等 JIT entitlement，否则 CodeRange 崩溃）。
+  - 打包：node-vendor（按平台）+ npm 闭包 + wrapper 作 Tauri sidecar 资源；npm 闭包 744M 需发布瘦身（删非目标平台预编译，归 S5）；Windows 须 S5 复验。
 - **B（中）无 token 级流式**：UI 采用事件级进度（工具调用进度 + 完整消息），不做打字机效果；FR-40「流式回复」以事件级进度+分段呈现满足，验收口径据此调整。
 - **C（中）无内建停止**：停止=终止子进程；会话 checkpoint 已缓解丢失，UI 明示「停止将结束本轮」。
 

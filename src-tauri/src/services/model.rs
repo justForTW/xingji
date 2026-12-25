@@ -95,6 +95,15 @@ pub fn list_models(conn: &Connection) -> Result<Vec<Model>> {
     Ok(out)
 }
 
+/// 校验模型启用（模型与供应商均启用），否则 VALIDATION。
+pub fn ensure_enabled(conn: &Connection, model_id: i64) -> Result<()> {
+    let m = load_model(conn, model_id)?;
+    if !m.enabled || !m.provider_enabled {
+        return Err(AppError::Validation("模型已停用，拒绝新请求".into()));
+    }
+    Ok(())
+}
+
 /// 出站白名单：仅 http/https 且主机非空（端点须为已注册服务商地址）。
 fn validate_base_url(url: &str) -> Result<()> {
     let u = url.trim();

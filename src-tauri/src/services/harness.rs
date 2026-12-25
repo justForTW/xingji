@@ -123,11 +123,19 @@ pub fn parse_dsh_frame(line: &str) -> Result<Option<CarrierEvent>> {
                     role: "assistant".to_string(),
                     content: message_text(&data),
                 }),
-                "tool/call" => Some(CarrierEvent::ToolCall {
-                    id: data.get("callId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    tool: data.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    args: data.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                }),
+                "tool/call" => {
+                    // 真实协议 arguments 为 JSON 字符串，需解析
+                    let args_raw = data.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                    let args = match args_raw.as_str() {
+                        Some(s) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
+                        None => args_raw,
+                    };
+                    Some(CarrierEvent::ToolCall {
+                        id: data.get("callId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        tool: data.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        args,
+                    })
+                }
                 "tool/result" => {
                     let msg = data.get("message").cloned().unwrap_or_else(|| json!({}));
                     Some(CarrierEvent::ToolResult {
