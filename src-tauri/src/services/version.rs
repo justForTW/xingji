@@ -160,29 +160,26 @@ pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<Gener
         }
         s
     };
-    let mut target = dir.join(make_name(&safe_label, None));
-    if target.exists() {
-        if let Ok(h) = cas::hash_file(&target) {
-            if h != v.blob_hash {
-                let mut n = 2;
-                loop {
-                    let cand = dir.join(make_name(&safe_label, Some(n)));
-                    if !cand.exists() {
-                        target = cand;
-                        break;
-                    }
+    // 排他写入：同名同内容复用；同名不同内容/已被占用 → 依次尝试 `_2`/`_3`…，绝不覆盖已有副本。
+    let target = {
+        let mut n: i64 = 1;
+        loop {
+            let cand = dir.join(make_name(&safe_label, if n == 1 { None } else { Some(n) }));
+            if matches!(cas::hash_file(&cand), Ok(h) if h == v.blob_hash) {
+                break cand;
+            }
+            match cas::materialize_blob(conn, &v.blob_hash, &cand, false) {
+                Ok(()) => break cand,
+                Err(AppError::Conflict(_)) => {
                     n += 1;
+                    if n > 10_000 {
+                        return Err(AppError::Internal("无法为生成副本分配唯一文件名".into()));
+                    }
                 }
+                Err(e) => return Err(e),
             }
         }
-    }
-    let need_write = match cas::hash_file(&target) {
-        Ok(h) => h != v.blob_hash,
-        Err(_) => true,
     };
-    if need_write {
-        cas::materialize_blob(conn, &v.blob_hash, &target, false)?;
-    }
     // 预登记副本为生成副本（generated_copy=1, document_id=NULL），使结尾 scan 跳过自动版本化（任意手动标签均适用）
     let copy_rel = target
         .strip_prefix(Path::new(&root))
@@ -376,84 +373,302 @@ pub fn set_version_key(conn: &Connection, version_id: i64, key: bool) -> Result<
     version_by_id(conn, version_id)
 }
 
-/// 安全恢复：overwrite 先存当前快照→临时文件原子替换→哈希校验；save_as 直接另存。
+/// 安全恢复：
+/// - `overwrite`：先把当前内容存为快照 → 临时文件校验后原子替换目标 → 校验哈希，再登记恢复版本；
+/// - `save_as`：**绝不覆盖已有文件**。默认名 `stem（恢复-<版本号>）.ext`（如 `报告（恢复-V0.2）.docx`），
+///   冲突依次追加 `-2`/`-3`…；显式 targetPath 已存在 → VALIDATION；重复恢复同版本也会得到新路径。
 pub fn restore_version(
     conn: &Connection,
     version_id: i64,
     mode: &str,
     target_path: Option<&str>,
 ) -> Result<RestoreResult> {
+    match mode {
+        "overwrite" => restore_overwrite(conn, version_id, target_path),
+        "save_as" => restore_save_as(conn, version_id, target_path),
+        _ => Err(AppError::InvalidArg("mode 应为 save_as 或 overwrite".into())),
+    }
+}
+
+/// overwrite：先保留当前快照，再原子替换目标；成功后同步 physical_file.hash 与 source=RESTORED。
+fn restore_overwrite(
+    conn: &Connection,
+    version_id: i64,
+    target_path: Option<&str>,
+) -> Result<RestoreResult> {
     let v = version_by_id(conn, version_id)?;
-    let doc_id = v.document_id;
     let blob_hash = v.blob_hash.clone();
-    let atomic = mode == "overwrite";
-
-    let target = match mode {
-        "overwrite" => match target_path {
-            Some(tp) => PathBuf::from(tp),
-            None => match v.file_id {
-                Some(fid) => file::file_abs_path(conn, fid)?,
-                None => return Err(AppError::InvalidArg("overwrite 需提供 targetPath".into())),
-            },
-        },
-        "save_as" => match target_path {
-            Some(tp) => PathBuf::from(tp),
-            None => match v.file_id {
-                Some(fid) => with_suffix(&file::file_abs_path(conn, fid)?, "恢复"),
-                None => return Err(AppError::InvalidArg("save_as 需提供 targetPath".into())),
-            },
-        },
-        _ => return Err(AppError::InvalidArg("mode 应为 save_as 或 overwrite".into())),
-    };
-
     let snapshot_dir = config::get(conn, config::KEY_SNAPSHOT_DIR)?.unwrap_or_default();
+    let target = match target_path {
+        Some(tp) => PathBuf::from(tp),
+        None => match v.file_id {
+            Some(fid) => file::file_abs_path(conn, fid)?,
+            None => return Err(AppError::InvalidArg("overwrite 需提供 targetPath".into())),
+        },
+    };
     // overwrite：先把当前内容存为快照（失败不覆盖原文件）
-    if atomic && target.exists() {
+    if target.exists() {
         let cur_hash = cas::hash_file(&target)?;
         let size = std::fs::metadata(&target)?.len() as i64;
         cas::store_blob(conn, &snapshot_dir, &target, &cur_hash, size)?;
         let fid = file_id_by_abs(conn, &target, v.file_id)?;
-        record_snapshot(conn, doc_id, fid, &cur_hash, "before-restore", None)?;
+        record_snapshot(conn, v.document_id, fid, &cur_hash, "before-restore", None)?;
     }
+    // 写 blob（temp + 哈希校验 + 原子 rename 替换；失败时原文件保持可用）
+    cas::materialize_blob(conn, &blob_hash, &target, true)?;
+    let actual_fid = file_id_by_abs(conn, &target, None)?;
+    if let Some(fid) = actual_fid {
+        let (size, mtime) = match std::fs::metadata(&target) {
+            Ok(m) => (m.len() as i64, mtime_of(&m)),
+            Err(_) => (0, None),
+        };
+        // 恢复成功后让 physical_file.hash 与磁盘内容一致：下次扫描不会把恢复误判为「新修改」再补自动快照。
+        conn.execute(
+            "UPDATE physical_file SET hash=?1, size=?2, mtime=?3, state='active', source='RESTORED' WHERE id=?4",
+            params![blob_hash, size, mtime, fid],
+        )?;
+    }
+    let restored_file_id = actual_fid.or(v.file_id);
+    insert_restore_version(conn, &v, restored_file_id, &blob_hash, &target)
+}
 
-    // 写 blob（temp + 可选原子替换 + 哈希校验）
-    cas::materialize_blob(conn, &blob_hash, &target, atomic)?;
+/// save_as：排他另存，不覆盖任何已有文件；默认名按版本号唯一，冲突追加 -2/-3…。
+/// 目标在工作区内时登记为 USER_SAVE_AS 的 physical_file（同一逻辑文档），避免下次扫描误当新文件。
+fn restore_save_as(
+    conn: &Connection,
+    version_id: i64,
+    target_path: Option<&str>,
+) -> Result<RestoreResult> {
+    let v = version_by_id(conn, version_id)?;
+    let blob_hash = v.blob_hash.clone();
+    let source_abs = match v.file_id {
+        Some(fid) => file::file_abs_path(conn, fid)?,
+        None => return Err(AppError::InvalidArg("save_as 需提供 targetPath".into())),
+    };
+    let target = if let Some(tp) = target_path {
+        // 显式 targetPath 已存在 → 清晰校验错误（绝不静默覆盖）
+        let p = PathBuf::from(tp);
+        if path_exists(&p) {
+            return Err(AppError::Validation(format!(
+                "目标文件已存在，另存不会覆盖已有文件：{}",
+                p.display()
+            )));
+        }
+        match cas::materialize_blob(conn, &blob_hash, &p, false) {
+            Ok(()) => p,
+            Err(AppError::Conflict(_)) => {
+                return Err(AppError::Validation(format!(
+                    "目标文件已存在，另存不会覆盖已有文件：{}",
+                    p.display()
+                )));
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        // 默认唯一名：`stem（恢复-<版本号>）.ext`；已占用（磁盘或已登记的工作区文件）→ -2/-3…
+        let tag = restore_version_tag(&v);
+        let mut n: u32 = 1;
+        loop {
+            let cand = restore_save_as_path(&source_abs, &tag, n);
+            if path_exists(&cand) || physical_file_for_abs(conn, &cand)?.is_some() {
+                n += 1;
+                if n > 10_000 {
+                    return Err(AppError::Internal("无法为恢复副本分配唯一文件名".into()));
+                }
+                continue;
+            }
+            match cas::materialize_blob(conn, &blob_hash, &cand, false) {
+                Ok(()) => break cand,
+                Err(AppError::Conflict(_)) => {
+                    n += 1;
+                    if n > 10_000 {
+                        return Err(AppError::Internal("无法为恢复副本分配唯一文件名".into()));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    };
 
-    // 生成恢复记录（历史不覆盖）
-    let restored_file_id = file_id_by_abs(conn, &target, v.file_id)?;
+    // 恢复副本登记为 USER_SAVE_AS（若目标在工作区内）：归属同一逻辑文档，后续编辑仍可自动版本化。
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let restored_file_id = register_restored_file(&tx, &v, &target, &blob_hash)?;
+    let res = insert_restore_version(
+        &tx,
+        &v,
+        restored_file_id.or(v.file_id),
+        &blob_hash,
+        &target,
+    )?;
+    tx.commit()?;
+    Ok(res)
+}
+
+/// 生成恢复版本记录并设为文档当前版本。
+fn insert_restore_version(
+    conn: &Connection,
+    v: &Version,
+    restored_file_id: Option<i64>,
+    blob_hash: &str,
+    target: &Path,
+) -> Result<RestoreResult> {
     conn.execute(
         "INSERT INTO version(document_id, file_id, blob_hash, kind, trigger, restored_from, protected) \
          VALUES (?1, ?2, ?3, 'snapshot', 'restore', ?4, 0)",
-        params![doc_id, restored_file_id, blob_hash, version_id],
+        params![v.document_id, restored_file_id, blob_hash, v.id],
     )?;
     let nv = conn.last_insert_rowid();
     conn.execute(
         "UPDATE document SET current_version_id = ?1 WHERE id = ?2",
-        params![nv, doc_id],
+        params![nv, v.document_id],
     )?;
-
     Ok(RestoreResult {
         new_version_id: nv,
         path: target.to_string_lossy().into_owned(),
-        hash: blob_hash,
+        hash: blob_hash.to_string(),
     })
 }
 
-fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
-    let stem = p
+fn path_exists(p: &Path) -> bool {
+    p.symlink_metadata().is_ok()
+}
+
+fn mtime_of(meta: &std::fs::Metadata) -> Option<String> {
+    let t: chrono::DateTime<chrono::Utc> = meta.modified().ok()?.into();
+    Some(t.format("%Y-%m-%d %H:%M:%S").to_string())
+}
+
+/// 默认另存名中的「版本号」：优先版本标签（如 V0.2 / 2026-12-26_v2），无标签回退 v<id>。
+fn restore_version_tag(v: &Version) -> String {
+    match v.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(label) => file::sanitize_filename(label).unwrap_or_else(|_| format!("v{}", v.id)),
+        None => format!("v{}", v.id),
+    }
+}
+
+/// 默认另存路径：`stem（恢复-<版本号>）.ext`；n>1 时追加 `-<n>`（如 `报告（恢复-V0.2-2）.docx`）。
+fn restore_save_as_path(base: &Path, tag: &str, n: u32) -> PathBuf {
+    let stem = base
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let ext = p
+    let ext = base
         .extension()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let mut suffix = format!("恢复-{tag}");
+    if n > 1 {
+        suffix.push_str(&format!("-{n}"));
+    }
     let name = if ext.is_empty() {
         format!("{stem}（{suffix}）")
     } else {
         format!("{stem}（{suffix}）.{ext}")
     };
-    p.with_file_name(name)
+    base.with_file_name(name)
+}
+
+/// 按工作区登记的路径查 physical_file id（不要求文件当前存在；用于默认另存名避让已登记文件）。
+fn physical_file_for_abs(conn: &Connection, abs: &Path) -> Result<Option<i64>> {
+    if let Ok(canon) = std::fs::canonicalize(abs) {
+        if let Some(id) = file_id_by_abs(conn, &canon, None)? {
+            return Ok(Some(id));
+        }
+    }
+    let s = abs.to_string_lossy().into_owned();
+    Ok(conn
+        .query_row(
+            "SELECT pf.id FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
+             WHERE (w.root_path || '/' || pf.relative_path) = ?1",
+            [&s],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?)
+}
+
+/// 把另存恢复出的目标登记为 physical_file（仅当目标位于某个工作区根内）：
+/// source=USER_SAVE_AS、generated_copy=0、document_id=恢复所属文档；返回其 id。
+fn register_restored_file(
+    conn: &Connection,
+    v: &Version,
+    target: &Path,
+    blob_hash: &str,
+) -> Result<Option<i64>> {
+    let match_abs = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    // 目标所在工作区：先看源文件工作区，再按根路径匹配其余工作区。
+    let mut candidates: Vec<(i64, String)> = Vec::new();
+    if let Some(fid) = v.file_id {
+        if let Some(row) = conn
+            .query_row(
+                "SELECT w.id, w.root_path FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id WHERE pf.id = ?1",
+                [fid],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?
+        {
+            candidates.push(row);
+        }
+    }
+    {
+        let mut stmt = conn.prepare("SELECT id, root_path FROM workspace")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let row = row?;
+            if !candidates.iter().any(|(id, _)| *id == row.0) {
+                candidates.push(row);
+            }
+        }
+    }
+    let Some((ws_id, rel)) = candidates.iter().find_map(|(ws_id, root)| {
+        match_abs
+            .strip_prefix(Path::new(root))
+            .ok()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| (*ws_id, p.to_string_lossy().into_owned()))
+    }) else {
+        return Ok(None);
+    };
+    // 不把恢复副本跨任务挂到别的工作区（仅当目标工作区与版本所属文档同任务时登记）。
+    let doc_task: Option<i64> = conn
+        .query_row("SELECT task_id FROM document WHERE id=?1", [v.document_id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten();
+    let ws_task: Option<i64> = conn
+        .query_row("SELECT task_id FROM workspace WHERE id=?1", [ws_id], |r| r.get(0))
+        .optional()?;
+    if doc_task.is_some() && doc_task != ws_task {
+        return Ok(None);
+    }
+    let meta = std::fs::metadata(target)?;
+    let size = meta.len() as i64;
+    let mtime = mtime_of(&meta);
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM physical_file WHERE workspace_id = ?1 AND relative_path = ?2",
+            params![ws_id, rel],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let fid = match existing {
+        Some(id) => {
+            conn.execute(
+                "UPDATE physical_file SET hash=?1, size=?2, mtime=?3, state='active', generated_copy=0, source='USER_SAVE_AS', document_id=?4 WHERE id=?5",
+                params![blob_hash, size, mtime, v.document_id, id],
+            )?;
+            id
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO physical_file(document_id, workspace_id, relative_path, hash, size, mtime, state, generated_copy, source) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', 0, 'USER_SAVE_AS')",
+                params![v.document_id, ws_id, rel, blob_hash, size, mtime],
+            )?;
+            conn.last_insert_rowid()
+        }
+    };
+    Ok(Some(fid))
 }
 
 fn file_id_by_abs(conn: &Connection, abs: &Path, fallback: Option<i64>) -> Result<Option<i64>> {

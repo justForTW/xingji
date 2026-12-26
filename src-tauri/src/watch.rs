@@ -1,8 +1,16 @@
 use crate::models::{Progress, WatchStatus};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::{channel, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// 单路径静默稳定窗口：某路径最后一次事件后 5s 无新事件即可补扫。
+/// 其他路径的持续写入只刷新自身计时，不阻塞已稳定路径。
+const PATH_STABLE: Duration = Duration::from_millis(5000);
+/// 无待处理事件时的最长阻塞等待；保证 stop 标志 / 新事件都能及时响应。
+const IDLE_WAIT: Duration = Duration::from_millis(200);
 
 fn now_str() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
@@ -108,65 +116,84 @@ impl WatchManager {
             g.watcher = Some(watcher);
         }
 
+        // V1.1 P1 #8：按路径独立 5s 稳定去抖；稳定后只补扫「受影响 root」，
+        // 无路径信息（notify 无法给出路径 / 后端错误）才回退全部 watched_roots。
+        let mut debouncer = WatchDebouncer::new(PATH_STABLE);
         while !self.stop_flag() {
-            // 等待首个事件
-            match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(Ok(_)) => {}
-                Ok(Err(_)) => continue,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-            {
-                let mut g = self.inner.lock().unwrap();
-                g.last_event_at = Some(now_str());
-                g.pending_rescan = true;
-            }
-            // 稳定判定：去抖 500ms + 静默 5s，期间每次新事件重置静默窗口；
-            // 直到连续 5s 无新事件才视为保存稳定并补扫。
-            // （旧实现遇到静默期内新事件会直接 continue 等待新事件，保存结束后事件不再来 → 永不补扫）
-            let mut stable = false;
-            while !self.stop_flag() {
-                // 去抖：吞掉 500ms 内后续事件
-                let debounce_end = Instant::now() + Duration::from_millis(500);
-                while Instant::now() < debounce_end {
-                    let left = debounce_end.saturating_duration_since(Instant::now());
-                    if rx.recv_timeout(left).is_err() {
-                        break;
-                    }
-                }
-                // 静默窗口：5s 内无事件 → 稳定
-                match rx.recv_timeout(Duration::from_millis(5000)) {
-                    Ok(Ok(_)) | Ok(Err(_)) => {
-                        // 仍在变动：刷新事件时间并继续等待下一轮稳定
+            // 1) 非阻塞排空已到达的事件，刷新各自路径的稳定计时。
+            let mut disconnected = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(Ok(ev)) => {
+                        debouncer.note(&ev.paths, Instant::now());
                         let mut g = self.inner.lock().unwrap();
                         g.last_event_at = Some(now_str());
-                        continue;
+                        g.pending_rescan = true;
                     }
-                    Err(RecvTimeoutError::Timeout) => {
-                        stable = true;
+                    Ok(Err(_)) => {
+                        // 监听后端报错（含事件溢出）：无法得知路径，保守回退全量补扫，避免漏扫。
+                        debouncer.note_full(Instant::now());
+                        let mut g = self.inner.lock().unwrap();
+                        g.pending_rescan = true;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
                         break;
                     }
-                    Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
-            if !stable {
-                continue;
+            if disconnected {
+                break;
             }
-            // 锁定重试 + 补扫（读取最新监听根，涵盖运行中新绑定的目录）
-            let roots_now = {
-                let g = self.inner.lock().unwrap();
-                g.watched_roots.clone()
-            };
-            self.rescan(&db_path, &roots_now, &app);
-            {
+
+            // 2) 取出已稳定的路径（按路径独立计时，互不阻塞），只补扫受影响 root。
+            let due = debouncer.take_due(Instant::now());
+            if due.all || !due.paths.is_empty() {
+                // 读取最新监听根，涵盖运行中新绑定的目录。
+                let roots_now = { self.inner.lock().unwrap().watched_roots.clone() };
+                let targets = if due.all {
+                    roots_now
+                } else {
+                    affected_roots(&roots_now, &due.paths)
+                };
+                if !targets.is_empty() {
+                    self.rescan(&db_path, &targets, &app);
+                }
                 let mut g = self.inner.lock().unwrap();
-                g.pending_rescan = false;
-                g.last_scan_at = Some(now_str());
+                g.pending_rescan = !debouncer.is_empty();
+                if !targets.is_empty() {
+                    g.last_scan_at = Some(now_str());
+                }
+            }
+
+            // 3) 等到下一个稳定点（最多 200ms，保证 stop / 新事件及时响应）。
+            let wait = match debouncer.next_due() {
+                Some(due_at) => due_at
+                    .saturating_duration_since(Instant::now())
+                    .min(IDLE_WAIT),
+                None => IDLE_WAIT,
+            };
+            match rx.recv_timeout(wait) {
+                Ok(Ok(ev)) => {
+                    debouncer.note(&ev.paths, Instant::now());
+                    let mut g = self.inner.lock().unwrap();
+                    g.last_event_at = Some(now_str());
+                    g.pending_rescan = true;
+                }
+                Ok(Err(_)) => {
+                    debouncer.note_full(Instant::now());
+                    let mut g = self.inner.lock().unwrap();
+                    g.pending_rescan = true;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
-            // 结束时置 running=false
-            let mut g = self.inner.lock().unwrap();
-            g.running = false;
+        // 结束时置 running=false 并释放 watcher。
+        let mut g = self.inner.lock().unwrap();
+        g.running = false;
+        g.watcher = None;
     }
 
     /// 对每个工作目录执行一次补扫（复用 scan_workspace 逻辑）。
@@ -183,6 +210,136 @@ impl WatchManager {
                 }
             }
         }
+    }
+}
+
+/// 路径是否落在某个 watched root 下（按路径组件比较，`/ws/a` 不会误匹配 `/ws/ab`）。
+/// macOS `/tmp`→`/private/tmp`、`/var`→`/private/var` 的符号链接差异：原始前缀不匹配时，
+/// 再规范化路径/父目录做一次兜底比较（删除事件的路径可能已不存在，用父目录规范化兜底）。
+fn path_under_root(path: &Path, root: &str) -> bool {
+    let root_path = Path::new(root);
+    if path.starts_with(root_path) {
+        return true;
+    }
+    let Ok(root_canon) = root_path.canonicalize() else {
+        return false;
+    };
+    if let Ok(p) = path.canonicalize() {
+        if p.starts_with(&root_canon) {
+            return true;
+        }
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(p) = parent.canonicalize() {
+            if p.join(name).starts_with(&root_canon) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 纯函数：由 notify 事件路径计算「受影响 watched roots」。
+/// - paths 为空（无路径信息）→ 回退全部 roots（全量补扫兜底）；
+/// - 有路径 → 只返回存在前缀匹配的 root（按 roots 原顺序、去重）；
+/// - 没有任何匹配 → 空（无需补扫）。
+fn affected_roots(roots: &[String], paths: &[PathBuf]) -> Vec<String> {
+    if paths.is_empty() {
+        return roots.to_vec();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for r in roots {
+        if out.iter().any(|x| x == r) {
+            continue;
+        }
+        if paths.iter().any(|p| path_under_root(p, r)) {
+            out.push(r.clone());
+        }
+    }
+    out
+}
+
+/// 一批已稳定的补扫工作：`paths` 为已稳定路径；`all=true` 表示无路径事件到期、回退全量补扫。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DueWork {
+    paths: Vec<PathBuf>,
+    all: bool,
+}
+
+/// 按路径独立计时的稳定去抖器（纯数据结构，不触碰 notify/DB，便于单测）。
+/// 每个路径在最后一次事件后静默 `stable` 才到期；其他路径的持续写入只刷新自身计时，
+/// 不会阻塞已稳定路径。无路径事件单独计时，到期回退全部 roots。
+#[derive(Debug)]
+struct WatchDebouncer {
+    stable: Duration,
+    /// 待补扫路径 → 该路径最近一次事件时间。
+    paths: HashMap<PathBuf, Instant>,
+    /// 无路径信息事件（需全量回退）的最近一次事件时间。
+    full_since: Option<Instant>,
+}
+
+impl WatchDebouncer {
+    fn new(stable: Duration) -> Self {
+        Self { stable, paths: HashMap::new(), full_since: None }
+    }
+
+    /// 记录一次事件：有路径 → 刷新这些路径的计时；无路径 → 刷新全量兜底计时。
+    fn note(&mut self, paths: &[PathBuf], now: Instant) {
+        if paths.is_empty() {
+            self.full_since = Some(now);
+            return;
+        }
+        for p in paths {
+            self.paths.insert(p.clone(), now);
+        }
+    }
+
+    /// 记录一次「路径未知」事件（监听后端错误 / 事件溢出），按全量兜底计时。
+    fn note_full(&mut self, now: Instant) {
+        self.full_since = Some(now);
+    }
+
+    /// 最近一个到期的稳定点；无待处理 → None。
+    fn next_due(&self) -> Option<Instant> {
+        let mut due: Option<Instant> = self.full_since.map(|t| t + self.stable);
+        for t in self.paths.values() {
+            let d = *t + self.stable;
+            due = Some(match due {
+                Some(cur) => cur.min(d),
+                None => d,
+            });
+        }
+        due
+    }
+
+    /// 取出此刻已稳定的工作（并移除）；`all=true` 时全量补扫已覆盖全部已知路径，一并清空。
+    fn take_due(&mut self, now: Instant) -> DueWork {
+        let all = match self.full_since {
+            Some(t) if t + self.stable <= now => {
+                self.full_since = None;
+                true
+            }
+            _ => false,
+        };
+        if all {
+            self.paths.clear();
+            return DueWork { paths: Vec::new(), all: true };
+        }
+        let mut due: Vec<PathBuf> = self
+            .paths
+            .iter()
+            .filter(|(_, t)| **t + self.stable <= now)
+            .map(|(p, _)| p.clone())
+            .collect();
+        due.sort();
+        for p in &due {
+            self.paths.remove(p);
+        }
+        DueWork { paths: due, all: false }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.full_since.is_none()
     }
 }
 
@@ -210,6 +367,10 @@ fn rescan_once(db_path: &str, roots: &[String], app: &tauri::AppHandle) -> Resul
             );
         }
     }
+    // V1.1 P0 #1：补扫可能自动入队变更总结（record_snapshot → maybe_auto_enqueue）。
+    // 常驻 Worker 会周期消费；这里再触发一次异步 pump（不阻塞监听线程、全局锁串行），
+    // 让保存后无需等下一轮轮询或手动扫描即可自动总结。
+    crate::services::summary::spawn_pump_once(db_path.to_string());
     Ok(())
 }
 
@@ -231,5 +392,138 @@ mod tests {
                 "/tmp/ws-c".to_string()
             ]
         );
+    }
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    fn text_roots(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    // ===== 受影响 root 计算（纯函数）=====
+
+    #[test]
+    fn affected_roots_only_returns_matching_roots() {
+        let roots = text_roots(&["/ws/a", "/ws/ab", "/ws/c"]);
+        // /ws/ab 下的文件不能误匹配 /ws/a（按路径组件比较）
+        let got = affected_roots(&roots, &[p("/ws/ab/doc.txt"), p("/ws/a/sub/x.md")]);
+        assert_eq!(got, vec!["/ws/a".to_string(), "/ws/ab".to_string()]);
+    }
+
+    #[test]
+    fn affected_roots_matches_root_directory_event_and_dedupes() {
+        let roots = text_roots(&["/ws/a", "/ws/a", "/ws/b"]);
+        assert_eq!(affected_roots(&roots, &[p("/ws/a")]), vec!["/ws/a".to_string()]);
+        // 同一 root 多个路径只补扫一次
+        assert_eq!(
+            affected_roots(&roots, &[p("/ws/a/1.txt"), p("/ws/a/2.txt")]),
+            vec!["/ws/a".to_string()]
+        );
+    }
+
+    #[test]
+    fn affected_roots_falls_back_to_all_without_paths() {
+        let roots = text_roots(&["/ws/a", "/ws/c"]);
+        assert_eq!(affected_roots(&roots, &[]), roots);
+    }
+
+    #[test]
+    fn affected_roots_empties_for_unrelated_paths() {
+        let roots = text_roots(&["/ws/a"]);
+        assert!(affected_roots(&roots, &[p("/other/ws/a/x")]).is_empty());
+        assert!(affected_roots(&roots, &[p("/ws/abc")]).is_empty());
+        assert!(affected_roots(&roots, &[p("/ws/abc/def.txt")]).is_empty());
+    }
+
+    #[test]
+    fn path_under_root_handles_symlinked_paths() {
+        // macOS 的 tempdir 可能在 /var（符号链接到 /private/var）；规范化兜底必须能匹配。
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().to_string();
+        let canonical_file = dir.path().canonicalize().unwrap().join("x.txt");
+        assert!(path_under_root(&canonical_file, &root));
+        assert!(!path_under_root(&p("/definitely/not/under/this-root/x.txt"), &root));
+    }
+
+    // ===== 按路径独立稳定去抖（纯数据结构）=====
+
+    #[test]
+    fn debouncer_processes_stable_path_without_blocking_on_other_paths() {
+        let mut d = WatchDebouncer::new(PATH_STABLE);
+        let t0 = Instant::now();
+        d.note(&[p("/ws/a/stable.txt")], t0);
+        // 另一路径持续写入：每次只刷新它自己的计时
+        d.note(&[p("/ws/a/busy.txt")], t0 + Duration::from_millis(3000));
+        d.note(&[p("/ws/a/busy.txt")], t0 + Duration::from_millis(4500));
+        d.note(&[p("/ws/a/busy.txt")], t0 + Duration::from_millis(5000));
+        // t0+5s：stable.txt 已稳定（5s 无新事件），busy.txt 仍未稳定 → 前者先补扫
+        let due = d.take_due(t0 + Duration::from_millis(5000));
+        assert_eq!(
+            due,
+            DueWork { paths: vec![p("/ws/a/stable.txt")], all: false }
+        );
+        assert!(!d.is_empty());
+        let due2 = d.take_due(t0 + Duration::from_millis(10000));
+        assert_eq!(
+            due2,
+            DueWork { paths: vec![p("/ws/a/busy.txt")], all: false }
+        );
+        assert!(d.is_empty());
+    }
+
+    #[test]
+    fn debouncer_resets_timer_on_new_event_for_same_path() {
+        let mut d = WatchDebouncer::new(PATH_STABLE);
+        let t0 = Instant::now();
+        d.note(&[p("/ws/a/f.txt")], t0);
+        d.note(&[p("/ws/a/f.txt")], t0 + Duration::from_millis(3000));
+        // 原定 t0+5s 不应到期，新稳定点为 t0+8s
+        assert!(d.take_due(t0 + Duration::from_millis(5000)).paths.is_empty());
+        assert_eq!(d.next_due(), Some(t0 + Duration::from_millis(8000)));
+        let due = d.take_due(t0 + Duration::from_millis(8000));
+        assert_eq!(due.paths, vec![p("/ws/a/f.txt")]);
+        assert!(d.is_empty());
+    }
+
+    #[test]
+    fn debouncer_falls_back_to_all_for_pathless_events() {
+        let mut d = WatchDebouncer::new(PATH_STABLE);
+        let t0 = Instant::now();
+        d.note(&[p("/ws/a/f.txt")], t0);
+        d.note(&[], t0 + Duration::from_millis(1000)); // 无路径事件
+        // t0+5s：仅路径事件到期；无路径事件未到期（t0+6s）
+        let due = d.take_due(t0 + Duration::from_millis(5000));
+        assert!(!due.all);
+        assert_eq!(due.paths, vec![p("/ws/a/f.txt")]);
+        // t0+6s：无路径事件到期 → 回退全量
+        let due2 = d.take_due(t0 + Duration::from_millis(6000));
+        assert!(due2.all);
+        assert!(due2.paths.is_empty());
+        assert!(d.is_empty());
+    }
+
+    #[test]
+    fn debouncer_all_due_clears_pending_paths() {
+        let mut d = WatchDebouncer::new(PATH_STABLE);
+        let t0 = Instant::now();
+        d.note(&[], t0);
+        d.note(&[p("/ws/a/f.txt")], t0 + Duration::from_millis(2000));
+        let due = d.take_due(t0 + Duration::from_millis(5000));
+        assert!(due.all);
+        assert!(d.is_empty(), "全量补扫已覆盖该路径，不应再触发重复补扫");
+    }
+
+    #[test]
+    fn debouncer_next_due_is_earliest_path() {
+        let mut d = WatchDebouncer::new(PATH_STABLE);
+        let t0 = Instant::now();
+        d.note(&[p("/ws/a/f1.txt")], t0);
+        d.note(&[p("/ws/a/f2.txt")], t0 + Duration::from_millis(2000));
+        assert_eq!(d.next_due(), Some(t0 + Duration::from_millis(5000)));
+        d.take_due(t0 + Duration::from_millis(5000));
+        assert_eq!(d.next_due(), Some(t0 + Duration::from_millis(7000)));
+        assert!(WatchDebouncer::new(PATH_STABLE).next_due().is_none());
     }
 }

@@ -191,4 +191,30 @@ fn ac08_backup_restore_to_new_location_verifiable() {
         std::fs::read_to_string(PathBuf::from(&backup_dir).join("manifest.json")).unwrap();
     assert!(manifest.contains(&res.blob_hash));
     assert!(PathBuf::from(&backup_dir).join("originals").exists());
+
+    // 恢复闭环（V1.1 P1 #10）：originals 到位并重映射 workspace.root_path，
+    // restore-report.json 记录旧→新根、originals 统计、issues 与 FTS 重建结果。
+    let report_path = PathBuf::from(&restore_dir).join("restore-report.json");
+    assert!(report_path.is_file(), "恢复应生成 restore-report.json");
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    assert_eq!(report["ftsRebuilt"], true, "issues: {}", report["issues"]);
+    assert_eq!(report["issues"].as_array().unwrap().len(), 0);
+    assert_eq!(report["originals"]["included"], true);
+    assert!(report["originals"]["restoredFiles"].as_u64().unwrap() >= 1);
+    let restored = report["restoredWorkspaces"].as_array().unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0]["oldRoot"], ws.as_str());
+    let new_root = restored[0]["newRoot"].as_str().unwrap();
+    assert!(std::path::Path::new(new_root).is_absolute(), "重映射后的 root_path 应为绝对路径");
+    assert_ne!(new_root, ws.as_str());
+    let db_root: String = rc
+        .query_row("SELECT root_path FROM workspace LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(db_root, new_root, "恢复后的 workspace.root_path 应重映射");
+    assert!(std::path::Path::new(new_root)
+        .join("01-任务要求")
+        .join("r.txt")
+        .is_file(),
+        "originals 应复制到恢复出的工作根下");
 }

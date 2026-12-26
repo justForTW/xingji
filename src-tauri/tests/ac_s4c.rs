@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
 use xingji_lib::db;
-use xingji_lib::models::{CreateTaskInput, SaveModelInput};
+use xingji_lib::models::{ChatScope, CreateTaskInput, SaveModelInput};
 use xingji_lib::services::{chat, config, credential, file, harness, model, permission, task, topic, tools, workspace};
 use xingji_lib::Connection;
 use serde_json::{json, Value};
@@ -255,6 +255,53 @@ fn ac15_stop_and_fail_closed() {
     let msgs = chat::list_messages(&conn, s2.id).unwrap();
     let assistant = msgs.iter().find(|m| m.role == "assistant").unwrap();
     assert_eq!(assistant.status.as_deref(), Some("失败"));
+}
+
+/// V1.1 P0：prepare_turn 必须把「本轮实际模型 + effective scope」记录进 ChatJob 供命令层使用，
+/// 不再解析后丢弃（默认路由/会话绑定/本轮覆盖均可复现，未知范围类型 fail-closed）。
+#[test]
+fn ac15_prepare_turn_records_effective_model_and_scope() {
+    let conn = setup();
+    setup_chat_model(&conn);
+    let s = chat::create_session(
+        &conn,
+        Some("范围会话"),
+        None,
+        Some(ChatScope { kind: "tasks".into(), task_ids: Some(vec![7]), ..Default::default() }),
+    )
+    .unwrap();
+    let model_id = s.model_id.expect("建会话应绑定默认路由模型");
+
+    // 本轮未传 override → 用会话 scope；模型=会话绑定模型，凭据与 ChatJob 同源
+    let (job, _flag, creds) = chat::prepare_turn(&conn, s.id, None, None).unwrap();
+    assert_eq!(job.model.id, model_id);
+    assert_eq!(job.scope.as_ref().expect("应下传 effective scope").kind, "tasks");
+    assert_eq!(job.scope.as_ref().unwrap().task_ids, Some(vec![7]));
+    assert_eq!(creds.model_id, model_id);
+    assert_eq!(creds.provider, job.model.provider);
+    assert_eq!(creds.base_url, job.model.base_url);
+    assert_eq!(creds.model_key, job.model.model_key);
+    assert_eq!(creds.api_key, "sk-mock");
+
+    // 本轮 scope override 覆盖会话 scope
+    let (job2, _flag2, _creds2) = chat::prepare_turn(
+        &conn,
+        s.id,
+        None,
+        Some(ChatScope { kind: "paths".into(), paths: Some(vec!["/tmp".into()]), ..Default::default() }),
+    )
+    .unwrap();
+    assert_eq!(job2.scope.as_ref().unwrap().kind, "paths");
+
+    // 未知范围类型 → 明确拒绝（不建 job）
+    let e = chat::prepare_turn(
+        &conn,
+        s.id,
+        None,
+        Some(ChatScope { kind: "bogus".into(), ..Default::default() }),
+    )
+    .unwrap_err();
+    assert_eq!(e.error_code(), "PERMISSION");
 }
 
 #[test]

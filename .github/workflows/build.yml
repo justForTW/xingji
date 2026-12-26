@@ -56,6 +56,15 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
+      # 发布前置：# 全量前端测试（vitest）。任一失败则后续构建不会执行。
+      - name: Frontend tests
+        run: pnpm test
+
+      # 后端全量测试（Rust）。部分用例依赖 Unix 权限/符号链接（std::os::unix），仅在 macOS job 运行。
+      - name: Backend tests (macOS)
+        if: matrix.artifact == 'macos'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Fetch carrier assets if missing
         shell: bash
         run: |

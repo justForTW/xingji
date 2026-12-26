@@ -1,11 +1,16 @@
 use crate::error::{AppError, Result};
-use crate::models::{ChatJob, ChatScope, Citation, DeleteResult, Message, Session, ToolCall};
-use crate::services::{ai_job, file, harness, model, permission, tools};
+use crate::models::{
+    ChatJob, ChatModel, ChatScope, Citation, DeleteResult, Message, Model, Session, ToolCall,
+};
+use crate::services::{ai_job, credential, file, harness, model, permission, tools};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// 传给 MCP 工具执行层的会话范围环境变量（ChatScope JSON）。
+pub const CHAT_SCOPE_ENV: &str = "XINGJI_CHAT_SCOPE";
 
 // ===== 会话 / 消息持久化（DTO 对齐契约 §5）=====
 
@@ -33,14 +38,33 @@ fn session_by_id(conn: &Connection, id: i64) -> Result<Session> {
         .map_err(|e| super::map_query_error(e, "会话"))
 }
 
-/// 无启用模型 → VALIDATION。model_id 指定则校验之，否则用 chat 路由默认。
-fn require_chat_model(conn: &Connection, model_id: Option<i64>) -> Result<i64> {
-    match model_id {
+/// 解析本轮对话模型（单一事实来源）：
+/// 本轮指定 model_id → 会话绑定 model_id → chat 场景默认路由 → 无则明确报错。
+/// 指定/绑定的模型不存在或停用直接报错（不静默换模型）；绝不回落 mock。
+fn resolve_chat_model(
+    conn: &Connection,
+    model_id: Option<i64>,
+    session_model_id: Option<i64>,
+) -> Result<Model> {
+    match model_id.or(session_model_id) {
         Some(id) => {
-            model::ensure_enabled(conn, id)?;
-            Ok(id)
+            model::ensure_enabled(conn, id).map_err(|e| match e {
+                AppError::NotFound(_) => {
+                    AppError::NotFound(format!("模型 {id} 不存在或未正确配置"))
+                }
+                other => other,
+            })?;
+            model::list_models(conn)?
+                .into_iter()
+                .find(|m| m.id == id)
+                .ok_or_else(|| AppError::NotFound(format!("模型 {id} 不存在")))
         }
-        None => Ok(model::resolve_route(conn, "chat")?.id),
+        None => model::resolve_route(conn, "chat").map_err(|e| match e {
+            AppError::NotFound(_) => AppError::Validation(
+                "对话场景尚未配置可用模型，请先在「模型管理」配置场景路由".into(),
+            ),
+            other => other,
+        }),
     }
 }
 
@@ -60,7 +84,7 @@ pub fn create_session(
     model_id: Option<i64>,
     scope: Option<ChatScope>,
 ) -> Result<Session> {
-    let mid = require_chat_model(conn, model_id)?;
+    let mid = resolve_chat_model(conn, model_id, None)?.id;
     let title = title.filter(|t| !t.trim().is_empty()).unwrap_or("新会话");
     let scope_json = scope.as_ref().map(|s| serde_json::to_string(s).unwrap_or_default());
     conn.execute(
@@ -329,7 +353,7 @@ pub fn abort_turns_for_path(canonical_root: &str) {
 /// 计算本轮生效 scope 的 paths（kind=paths 时规范化），供撤销中止匹配。
 fn scope_paths(scope: &Option<ChatScope>) -> Vec<String> {
     match scope {
-        Some(s) if s.kind == "paths" => s
+        Some(s) if matches!(s.kind.trim().to_ascii_lowercase().as_str(), "path" | "paths") => s
             .paths
             .clone()
             .unwrap_or_default()
@@ -341,21 +365,74 @@ fn scope_paths(scope: &Option<ChatScope>) -> Vec<String> {
     }
 }
 
-/// 准备一轮：校验启用模型、建 ai_job、注册取消标志（含 scope paths）。
+/// 启动载体实际所需的凭据（由本轮已解析模型派生；只在进程内使用，绝不序列化/记录）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarrierCredentials {
+    pub model_id: i64,
+    pub provider: String,
+    pub base_url: String,
+    pub model_key: String,
+    pub api_key: String,
+}
+
+/// 本轮 effective scope 序列化为 `XINGJI_CHAT_SCOPE` 环境变量值；None = 不设置（沿用全局授权）。
+pub fn scope_env(scope: Option<&ChatScope>) -> Option<String> {
+    scope.and_then(|s| serde_json::to_string(s).ok())
+}
+
+/// 准备一轮：**同一已解析模型**产出 ChatJob + 载体凭据（provider/baseUrl/modelKey/secretRef 同源），
+/// 读取其 API Key、计算 effective scope（本轮 scope_override 或 session.scope）、校验范围、
+/// 建 ai_job、注册取消标志（含 scope paths）。无可用模型/停用/缺凭据/范围非法均在此明确报错。
 pub fn prepare_turn(
     conn: &Connection,
     session_id: i64,
     model_id: Option<i64>,
     scope_override: Option<ChatScope>,
-) -> Result<(ChatJob, Arc<AtomicBool>)> {
+) -> Result<(ChatJob, Arc<AtomicBool>, CarrierCredentials)> {
     let session = session_by_id(conn, session_id)?;
-    let mid = require_chat_model(conn, model_id.or(session.model_id))?;
-    let _ = mid;
+    let resolved = resolve_chat_model(conn, model_id, session.model_id)?;
+    let secret_ref = resolved.secret_ref.clone();
+    let api_key = match &secret_ref {
+        Some(r) => credential::get(r)?.ok_or_else(|| {
+            AppError::Validation(
+                "未读取到 API Key（系统钥匙串中无此凭据）：请重新编辑模型并填写保存密钥".into(),
+            )
+        })?,
+        None => String::new(),
+    };
     let effective_scope = scope_override.or(session.scope);
+    // 提前校验范围类型/路径（未知 kind、非法值 fail-closed），避免建 job 后才发现。
+    permission::ScopeFilter::from_scope(conn, effective_scope.as_ref())?;
     let paths = scope_paths(&effective_scope);
+    // 历史会话未绑定模型时，把本轮实际解析到的默认模型写回绑定；已有绑定不被单轮覆盖。
+    if session.model_id.is_none() {
+        conn.execute(
+            "UPDATE ai_session SET model_id=?1 WHERE id=?2",
+            params![resolved.id, session_id],
+        )?;
+    }
     let job_id = ai_job::create(conn, "chat_turn", session_id, "")?;
     let flag = register_turn(session_id, paths);
-    Ok((ChatJob { job_id, session_id }, flag))
+    let job = ChatJob {
+        job_id,
+        session_id,
+        model: ChatModel {
+            id: resolved.id,
+            provider: resolved.provider.clone(),
+            base_url: resolved.base_url.clone(),
+            model_key: resolved.model_key.clone(),
+            secret_ref,
+        },
+        scope: effective_scope,
+    };
+    let creds = CarrierCredentials {
+        model_id: resolved.id,
+        provider: resolved.provider,
+        base_url: resolved.base_url,
+        model_key: resolved.model_key,
+        api_key,
+    };
+    Ok((job, flag, creds))
 }
 
 pub fn finish_turn(conn: &Connection, job_id: i64, session_id: i64) {
@@ -373,6 +450,23 @@ pub fn run_turn(
     cancel: &AtomicBool,
     regenerate: bool,
 ) -> Result<()> {
+    run_turn_scoped(conn, session_id, input, carrier, emit, cancel, regenerate, None)
+}
+
+/// 带会话范围执行一轮：本地工具执行与引用推导均按 全局授权 ∩ 会话范围 过滤
+/// （真实载体经 `XINGJI_CHAT_SCOPE` 在 MCP 工具层执行同一范围）。
+#[allow(clippy::too_many_arguments)]
+pub fn run_turn_scoped(
+    conn: &Connection,
+    session_id: i64,
+    input: &str,
+    carrier: &mut dyn harness::Carrier,
+    emit: &dyn Fn(&str, Value),
+    cancel: &AtomicBool,
+    regenerate: bool,
+    scope: Option<&ChatScope>,
+) -> Result<()> {
+    let filter = permission::ScopeFilter::from_scope(conn, scope)?;
     if !regenerate {
         let um = add_message(conn, session_id, "user", Some(input), "已完成")?;
         emit("message", json!({ "message": um }));
@@ -420,7 +514,7 @@ pub fn run_turn(
                 call_info.insert(id.clone(), (tool.clone(), args.clone()));
                 emit("status", json!({ "phase": "tool", "message": tool.clone() }));
                 if local_tools {
-                    let result = tools::dispatch(conn, &tool, &args);
+                    let result = tools::dispatch_scoped(conn, &tool, &args, scope);
                     let (status, detail) = match &result {
                         Ok(v) => ("完成", v.to_string()),
                         Err(e) => ("已拒绝", e.to_string()),
@@ -430,7 +524,7 @@ pub fn run_turn(
                     emit("tool_call", json!({ "messageId": current_msg, "toolCall": tc }));
                 } else {
                     // 真实载体：工具经 MCP 由 DSH 执行；增量推导引用
-                    if let Some(c) = derive_citation(conn, &tool, &args) {
+                    if let Some(c) = derive_citation(conn, &tool, &args, &filter) {
                         if !cited.iter().any(|(f, _)| *f == c.0) {
                             cited.push(c);
                         }
@@ -451,7 +545,7 @@ pub fn run_turn(
             harness::CarrierEvent::Citation { file_id, version_id, locator } => {
                 if let (Some(fid), Some(mid)) = (file_id, current_msg) {
                     if let Ok(path) = file::file_abs_path(conn, fid) {
-                        if permission::is_authorized(conn, &path.to_string_lossy()) {
+                        if filter.authorize_path(conn, &path.to_string_lossy()).is_ok() {
                             let c = add_citation(conn, mid, Some(fid), version_id, &locator)?;
                             emit("citation", json!({ "messageId": mid, "citation": c }));
                         }
@@ -482,14 +576,19 @@ pub fn run_turn(
     Ok(())
 }
 
-/// 从受控文件工具调用推导引用（仅授权文件）。工具名可能带 mcp__<server>__ 前缀。
-fn derive_citation(conn: &Connection, tool: &str, args: &Value) -> Option<(i64, String)> {
+/// 从受控文件工具调用推导引用（仅全局授权 ∩ 会话范围内的文件）。工具名可能带 mcp__<server>__ 前缀。
+fn derive_citation(
+    conn: &Connection,
+    tool: &str,
+    args: &Value,
+    filter: &permission::ScopeFilter,
+) -> Option<(i64, String)> {
     let raw = tool.rsplit("__").next().unwrap_or(tool);
     if !matches!(raw, "list_dir" | "search_files" | "read_file") {
         return None;
     }
     let path = args.get("path").and_then(|p| p.as_str())?;
-    let canon = permission::check_path(conn, path).ok()?;
+    let canon = filter.authorize_path(conn, path).ok()?;
     let fid = file::file_id_by_abs_path(conn, &canon).ok()??;
     Some((fid, canon.to_string_lossy().into_owned()))
 }

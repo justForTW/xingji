@@ -50,14 +50,16 @@ pub fn run() {
             let watch = app.state::<WatchManager>().inner().clone();
             watch.start(roots, db_path_str.clone(), app.handle().clone());
 
-            // S4b：重启恢复未完成的 AI 总结作业（best-effort）
-            let recover_db = db_path_str.clone();
-            std::thread::spawn(move || {
-                if let Ok(conn) = db::open(std::path::Path::new(&recover_db)) {
-                    let _ = services::summary::pump_pending(&conn);
-                    let _ = services::period_summary::pump_pending(&conn);
-                }
-            });
+            // V1.1 P0 #1：常驻 AI Worker（独立 DB 连接、空闲休眠、单轮异常不 panic）。
+            // 启动立即先跑一轮（等价原启动恢复），之后约 1.2s 轮询消费 pending 的
+            // 变更总结 / 周期总结：watch 保存自动入队的总结无需重启或手动扫描即可完成。
+            // 与手动扫描线程 / 直接 process 通过全局 pump 锁串行，避免同一 job 并发处理；
+            // 句柄交由 Tauri 状态托管，退出时 Drop 仅置 stop 标志（不阻塞进程退出）。
+            let ai_worker = services::summary::spawn_ai_worker(
+                db_path_str.clone(),
+                std::time::Duration::from_millis(services::summary::WORKER_INTERVAL_MS),
+            );
+            app.manage(ai_worker);
 
             // S5 FR-09：启动时按配置发送桌面提醒通知（每日去重，best-effort）
             let notify_app = app.handle().clone();

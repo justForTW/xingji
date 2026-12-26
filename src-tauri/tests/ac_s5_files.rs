@@ -176,7 +176,7 @@ fn generate_version_file_manual_label_not_auto_versioned() {
     scan(&conn, t.id);
     let fid = fid_by_name(&conn, t.id, "报告.txt");
     let doc = file::list_files(&conn, t.id, None, None, false).unwrap().into_iter().find(|x| x.id == fid).unwrap().document_id.unwrap();
-    // 手动标记关键版本 V0.4（大写 V + 小数，旧 is_generated_copy 漏判的场景）
+    // 手动标记关键版本 V0.4（文件名形似版本副本；跳过快照的依据是 generated_copy 标记，而非文件名）
     let mv = version::mark_version(&conn, doc, Some(fid), None, "V0.4", None, None).unwrap();
     let docs_before: i64 = conn.query_row("SELECT COUNT(*) FROM document WHERE task_id=?1", [t.id], |r| r.get(0)).unwrap();
 
@@ -271,4 +271,50 @@ fn delete_file_removes_record_versions_blob_and_optional_local() {
     let res2 = file::delete_file(&conn, fid2, true).unwrap();
     assert!(res2.deleted && res2.file_deleted);
     assert!(!f2.exists(), "deleteLocal=true 磁盘文件应删除");
+}
+
+/// V0.3 语义更新：文件名带 `_v1` / `_V1.0` 的用户文件不再被误判为生成副本，仍应自动版本化；
+/// 只有带 generated_copy=1 标记的系统生成副本才跳过。
+#[test]
+fn user_file_with_version_like_name_still_auto_versions() {
+    let (conn, _root) = setup();
+    let t = mk(&conn, "v1 用户文件");
+    let w = ws_path(&conn, t.id);
+    let f = w.join("03-过程材料").join("报告_v1.docx");
+    std::fs::write(&f, "用户初稿").unwrap();
+
+    let r1 = scan(&conn, t.id);
+    assert_eq!((r1.added, r1.snapshotted), (1, 1), "用户 _v1 文件应自动版本化");
+    let fid = fid_by_name(&conn, t.id, "报告_v1.docx");
+    let pf = file::list_files(&conn, t.id, None, None, false)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == fid)
+        .unwrap();
+    let doc = pf.document_id.expect("应自动建立单文件文档");
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 1);
+
+    // 修改后再扫：继续追加版本
+    std::fs::write(&f, "用户二稿-更长").unwrap();
+    let r2 = scan(&conn, t.id);
+    assert_eq!((r2.updated, r2.snapshotted), (1, 1), "用户 _v1 文件修改后仍应自动版本化");
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 2);
+
+    // 手动生成副本（generated_copy=1）才跳过：即使文件名不含 _vN 也不自动版本化
+    let mv = version::mark_version(&conn, doc, Some(fid), None, "定稿", None, None).unwrap();
+    let gen = version::generate_version_file(&conn, mv.id).unwrap();
+    let gen_fid = fid_by_name(&conn, t.id, &gen.file_name);
+    let gen_row: (i64, Option<i64>) = conn
+        .query_row(
+            "SELECT generated_copy, document_id FROM physical_file WHERE id=?1",
+            [gen_fid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(gen_row.0, 1, "生成副本应带 generated_copy=1");
+    assert!(gen_row.1.is_none(), "生成副本不应自动建文档");
+    let versions_before = version::list_versions(&conn, doc, None).unwrap().len();
+    std::fs::write(&gen.path, "副本内容被改").unwrap();
+    assert_eq!(scan(&conn, t.id).snapshotted, 0, "generated_copy 副本应跳过自动版本化");
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), versions_before);
 }

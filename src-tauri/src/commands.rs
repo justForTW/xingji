@@ -1076,11 +1076,15 @@ pub fn send_message(
     let wrapper = services::config::get(&guard, "dshWrapperPath").ok().flatten().unwrap_or_default();
     let mcp_bin = services::config::get(&guard, "xingjiMcpBin").ok().flatten().unwrap_or_default();
     let data_dir = services::config::get(&guard, services::config::KEY_DATA_DIR).ok().flatten().unwrap_or_default();
-    let chat_model = services::model::resolve_route(&guard, "chat").ok();
     let dbp = db_path.0.clone();
     drop(guard);
     match prepared {
-        Ok((job, flag)) => {
+        Ok((job, flag, creds)) => {
+            // 单一事实来源：载体 provider/baseUrl/modelKey 全部来自 prepare_turn 已解析的同一模型
+            // （不再二次解析默认路由，也不回落 mock）；凭据同样由该模型 secretRef 读取。
+            let job_id = job.job_id;
+            let effective_scope = job.scope.clone();
+            let scope_env = services::chat::scope_env(effective_scope.as_ref());
             let home = format!("{data_dir}/dsh-home");
             let app2 = app.clone();
             std::thread::spawn(move || {
@@ -1088,34 +1092,30 @@ pub fn send_message(
                     Ok(c) => c,
                     Err(_) => return,
                 };
-                let (provider, base_url, model_key, api_key) = match &chat_model {
-                    Some(m) => {
-                        let key = m.secret_ref.as_deref()
-                            .and_then(|r| services::credential::get(r).ok().flatten())
-                            .unwrap_or_default();
-                        (m.provider.clone(), m.base_url.clone(), m.model_key.clone(), key)
-                    }
-                    None => ("mock".into(), "http://127.0.0.1:8787/v1".into(), "mock-model".into(), String::new()),
-                };
                 let patches = match services::harness::build_controlled_patches(
-                    &home, &mcp_bin, &dbp, &provider, &base_url, &model_key, "XINGJI_LLM_API_KEY",
+                    &home, &mcp_bin, &dbp, &creds.provider, &creds.base_url, &creds.model_key,
+                    "XINGJI_LLM_API_KEY",
                 ) {
                     Ok(p) => p,
                     Err(_) => {
-                        services::chat::finish_turn(&conn, job.job_id, session_id);
+                        services::chat::finish_turn(&conn, job_id, session_id);
                         return;
                     }
                 };
+                let mut env = vec![("XINGJI_LLM_API_KEY".to_string(), creds.api_key.clone())];
+                if let Some(s) = scope_env {
+                    env.push((services::chat::CHAT_SCOPE_ENV.to_string(), s));
+                }
                 let config = services::harness::CarrierConfig {
                     wrapper_path: wrapper,
                     profile: "sdk-minimal".into(),
                     home: home.clone(),
                     cwd: data_dir.clone(),
-                    provider,
-                    model: model_key,
+                    provider: creds.provider.clone(),
+                    model: creds.model_key.clone(),
                     max_tokens: 2048,
                     patches,
-                    env: vec![("XINGJI_LLM_API_KEY".into(), api_key)],
+                    env,
                 };
                 let mut carrier = services::harness::ProcessCarrier::new(config, flag.clone());
                 let emit = move |ty: &str, payload: serde_json::Value| {
@@ -1125,8 +1125,17 @@ pub fn send_message(
                         serde_json::json!({ "sessionId": session_id, "type": ty, "payload": payload }),
                     );
                 };
-                let _ = services::chat::run_turn(&conn, session_id, &input, &mut carrier, &emit, &flag, regenerate);
-                services::chat::finish_turn(&conn, job.job_id, session_id);
+                let _ = services::chat::run_turn_scoped(
+                    &conn,
+                    session_id,
+                    &input,
+                    &mut carrier,
+                    &emit,
+                    &flag,
+                    regenerate,
+                    effective_scope.as_ref(),
+                );
+                services::chat::finish_turn(&conn, job_id, session_id);
             });
             CmdResult::ok(job)
         }

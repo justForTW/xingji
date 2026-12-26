@@ -8,6 +8,7 @@ pub mod config;
 pub mod credential;
 pub mod diagnostics;
 pub mod diff;
+pub mod document;
 pub mod export;
 pub mod file;
 pub mod harness;

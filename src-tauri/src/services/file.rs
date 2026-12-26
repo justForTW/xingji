@@ -7,6 +7,7 @@ use crate::services::{config, version, workspace};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 const PF_SELECT: &str = "SELECT pf.id, pf.document_id, pf.workspace_id, pf.relative_path, \
@@ -157,6 +158,128 @@ fn matches_rule(name: &str, rule: &str) -> bool {
     }
 }
 
+/// 扫描时稳定读取副本的临时文件序号。
+static SCAN_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 稳定读取：把源文件复制到进程临时目录，后续哈希/写 CAS 都基于这份副本，
+/// 避免编辑软件仍在写源文件时「边写边算」得到半成品快照。
+fn stable_copy_to_temp(src: &Path) -> Result<PathBuf> {
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let seq = SCAN_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!(
+        "xingji-scan-{}-{seq}-{name}.tmp",
+        std::process::id()
+    ));
+    if let Err(e) = std::fs::copy(src, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(AppError::Io(e));
+    }
+    Ok(tmp)
+}
+
+fn is_history_path(rel: &str) -> bool {
+    rel.starts_with("99-历史版本/") || rel.starts_with("99-历史版本\\")
+}
+
+/// 单文件扫描结果（用于累计 ScanResult 计数）。
+struct ScannedFile {
+    file_id: i64,
+    content_changed: bool,
+    added: bool,
+    updated: bool,
+    snapshotted: bool,
+}
+
+/// 单文件原子入库：稳定副本哈希 →（事务外）写 CAS 文件 → 同一事务内
+/// upsert physical_file + 建/复用逻辑文档 + 登记 snapshot_blob + 建 version + 更新 current_version_id → 提交。
+/// 任一步失败整体回滚：physical_file.hash 不推进，下次扫描仍会识别为内容变化并补快照。
+/// 是否自动版本化只由 `99-历史版本/` 路径与 physical_file.generated_copy 标记（或其等价来源
+/// SYSTEM_GENERATED）决定；
+/// 文件名中的 `_v1`/`_V1.0` 不再作为跳过依据（用户正常命名仍自动版本化）。
+#[allow(clippy::too_many_arguments)]
+fn scan_one_file(
+    conn: &Connection,
+    ws_id: i64,
+    task_id: i64,
+    snapshot_dir: &str,
+    rel: &str,
+    stable_path: &Path,
+    hash: &str,
+    size: i64,
+    mtime: Option<&str>,
+) -> Result<ScannedFile> {
+    let history = is_history_path(rel);
+
+    // 事务外预判断：只有确需快照且 CAS 尚无该 blob 时才先写盘；写盘失败不触碰任何 DB 行。
+    let pre: Option<(Option<String>, bool)> = conn
+        .query_row(
+            "SELECT hash, (generated_copy != 0 OR source = 'SYSTEM_GENERATED') FROM physical_file WHERE workspace_id = ?1 AND relative_path = ?2",
+            params![ws_id, rel],
+            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()?;
+    let pre_changed = pre
+        .as_ref()
+        .map(|(h, _)| h.as_deref() != Some(hash))
+        .unwrap_or(true);
+    let pre_copy = pre.as_ref().map(|(_, c)| *c).unwrap_or(false);
+    let mut staged_path: Option<String> = None;
+    if pre_changed && !history && !pre_copy && !cas::blob_exists(conn, hash)? {
+        staged_path = Some(cas::stage_blob_file(snapshot_dir, stable_path, hash)?);
+    }
+
+    // BEGIN IMMEDIATE：先取写锁，避免并发扫描在共享读锁上升级写锁失败。
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let (file_id, doc_id, old_hash, is_copy_db) = upsert_pf(&tx, ws_id, rel, hash, size, mtime)?;
+    let content_changed = old_hash.as_deref() != Some(hash);
+    let mut snapshotted = false;
+    if content_changed && !history && !is_copy_db {
+        if !cas::blob_exists(&tx, hash)? {
+            let storage = match staged_path {
+                Some(p) => p,
+                // 并发导致事务外预判断未写盘时，在事务内补写（失败 → 物理文件哈希一并回滚）
+                None => cas::stage_blob_file(snapshot_dir, stable_path, hash)?,
+            };
+            cas::register_snapshot_blob(&tx, hash, size, &storage)?;
+        }
+        // 未归组文件自动创建单文件逻辑文档（title=文件名）；不合并多文件，多文件归组仍人工确认（FR-19）。
+        let doc = match doc_id {
+            Some(d) => d,
+            None => {
+                let title = Path::new(rel)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| rel.to_string());
+                tx.execute(
+                    "INSERT INTO document(task_id, title) VALUES (?1, ?2)",
+                    params![task_id, title],
+                )?;
+                let d = tx.last_insert_rowid();
+                tx.execute(
+                    "UPDATE physical_file SET document_id = ?1 WHERE id = ?2",
+                    params![d, file_id],
+                )?;
+                d
+            }
+        };
+        let label = version::next_auto_label(&tx, doc)?;
+        version::record_snapshot(&tx, doc, Some(file_id), hash, "scan", Some(&label))?;
+        snapshotted = true;
+    }
+    tx.commit()?;
+
+    Ok(ScannedFile {
+        file_id,
+        content_changed,
+        added: old_hash.is_none(),
+        updated: old_hash.is_some() && content_changed,
+        snapshotted,
+    })
+}
+
 /// 完整目录树扫描（长任务核心，可单测）。progress 推送进度，cancelled 用于中断。
 pub fn scan_workspace_sync(
     conn: &Connection,
@@ -197,54 +320,39 @@ pub fn scan_workspace_sync(
             &format!("散列：{rel}"),
         ));
         let abs_path = Path::new(abs);
-        let hash = cas::hash_file(abs_path)?;
-        let meta = std::fs::metadata(abs_path)?;
-        let size = meta.len() as i64;
-        let mtime = mtime_str(&meta);
-        let (file_id, doc_id, old_hash) = upsert_pf(conn, ws.id, rel, &hash, size, mtime.as_deref())?;
+        let mtime = std::fs::metadata(abs_path)
+            .ok()
+            .and_then(|m| mtime_str(&m));
+        // 先稳定读取到临时文件，再对临时文件哈希/写 CAS（防边写边算）。
+        let stable_path = stable_copy_to_temp(abs_path)?;
+        let outcome = (|| -> Result<ScannedFile> {
+            let hash = cas::hash_file(&stable_path)?;
+            let size = std::fs::metadata(&stable_path)?.len() as i64;
+            scan_one_file(
+                conn,
+                ws.id,
+                ws.task_id,
+                &snapshot_dir,
+                rel,
+                &stable_path,
+                &hash,
+                size,
+                mtime.as_deref(),
+            )
+        })();
+        let _ = std::fs::remove_file(&stable_path);
+        let outcome = outcome?;
         seen.insert(rel.clone());
-        let content_changed = old_hash.as_deref() != Some(hash.as_str());
-        if content_changed {
-            changed_ids.push(file_id);
+        if outcome.content_changed {
+            changed_ids.push(outcome.file_id);
         }
-        match old_hash.as_deref() {
-            None => added += 1,
-            Some(oh) if oh != hash.as_str() => updated += 1,
-            _ => {}
+        if outcome.added {
+            added += 1;
         }
-        // 内容变化（含新文件 old_hash None）→ 写 CAS + 快照版本。
-        // 未归组文件自动创建单文件逻辑文档（title=文件名）；不合并多文件，多文件归组仍人工确认（FR-19）。
-        // 历史版本目录（99-历史版本/）下的文件只登记，不自动生成版本链（避免历史文件被再次版本化）。
-        let is_history = rel.starts_with("99-历史版本/") || rel.starts_with("99-历史版本\\");
-        // 手动生成的版本副本（命名匹配或 generated_copy 标记）只登记，不自动版本化（task-27）。
-        let is_copy = is_generated_copy(rel);
-        let is_copy_db: bool = conn
-            .query_row("SELECT generated_copy FROM physical_file WHERE id=?1", [file_id], |r| r.get::<_, i64>(0))
-            .map(|v| v != 0)
-            .unwrap_or(false);
-        if !is_history && !is_copy && !is_copy_db && content_changed {
-            let doc = match doc_id {
-                Some(d) => d,
-                None => {
-                    let title = abs_path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| rel.clone());
-                    conn.execute(
-                        "INSERT INTO document(task_id, title) VALUES (?1, ?2)",
-                        params![ws.task_id, title],
-                    )?;
-                    let d = conn.last_insert_rowid();
-                    conn.execute(
-                        "UPDATE physical_file SET document_id = ?1 WHERE id = ?2",
-                        params![d, file_id],
-                    )?;
-                    d
-                }
-            };
-            cas::store_blob(conn, &snapshot_dir, abs_path, &hash, size)?;
-            let label = version::next_auto_label(conn, doc)?;
-            version::record_snapshot(conn, doc, Some(file_id), &hash, "scan", Some(&label))?;
+        if outcome.updated {
+            updated += 1;
+        }
+        if outcome.snapshotted {
             snapshotted += 1;
         }
     }
@@ -289,43 +397,8 @@ pub fn scan_workspace_sync(
     })
 }
 
-/// 判定「手动生成的版本副本」文件名：stem 含 `_v<数字>` 或 `_V<数字>(.<数字>)?` 版本后缀
-/// （可带 `_<数字>` 冲突后缀，如 `报告_2026-12-25_v1`、`报告_v1_2`、`报告_V0.4`、`报告_V0.4_2`）。
-/// 这类文件 scan 只登记，不自动版本化。任意手动标签另由 physical_file.generated_copy 标记兜底。
-pub(crate) fn is_generated_copy(rel: &str) -> bool {
-    let name = Path::new(rel)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let stem = Path::new(&name)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let lower = stem.to_lowercase();
-    match lower.rfind("_v") {
-        Some(pos) => is_version_suffix(&stem[pos + 2..]),
-        None => false,
-    }
-}
-
-/// 版本后缀：`<digits>(.<digits>)?` 可带 trailing `_<digits>`。
-fn is_version_suffix(s: &str) -> bool {
-    let core = match s.rfind('_') {
-        Some(p) if !s[p + 1..].is_empty() && s[p + 1..].chars().all(|c| c.is_ascii_digit()) => &s[..p],
-        _ => s,
-    };
-    let mut parts = core.split('.');
-    let major = parts.next().unwrap_or("");
-    if major.is_empty() || !major.chars().all(|c| c.is_ascii_digit()) {
-        return false;
-    }
-    match parts.next() {
-        None => true,
-        Some(minor) => !minor.is_empty() && minor.chars().all(|c| c.is_ascii_digit()) && parts.next().is_none(),
-    }
-}
-
-/// 登记手动生成的版本副本：generated_copy=1、document_id=NULL（scan 据此跳过自动版本化）。
+/// 登记手动生成的版本副本：generated_copy=1、source=SYSTEM_GENERATED、document_id=NULL
+/// （scan 据此跳过自动版本化；不再依赖文件名猜测）。
 pub(crate) fn register_generated_copy(conn: &Connection, ws_id: i64, rel: &str, abs: &Path) -> Result<i64> {
     let hash = cas::hash_file(abs)?;
     let meta = std::fs::metadata(abs)?;
@@ -341,15 +414,15 @@ pub(crate) fn register_generated_copy(conn: &Connection, ws_id: i64, rel: &str, 
     let file_id = match existing {
         Some(id) => {
             conn.execute(
-                "UPDATE physical_file SET hash=?1, size=?2, mtime=?3, state='active', generated_copy=1, document_id=NULL WHERE id=?4",
+                "UPDATE physical_file SET hash=?1, size=?2, mtime=?3, state='active', generated_copy=1, source='SYSTEM_GENERATED', document_id=NULL WHERE id=?4",
                 params![hash, size, mtime, id],
             )?;
             id
         }
         None => {
             conn.execute(
-                "INSERT INTO physical_file(workspace_id, relative_path, hash, size, mtime, state, generated_copy, document_id) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'active', 1, NULL)",
+                "INSERT INTO physical_file(workspace_id, relative_path, hash, size, mtime, state, generated_copy, source, document_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'active', 1, 'SYSTEM_GENERATED', NULL)",
                 params![ws_id, rel, hash, size, mtime],
             )?;
             conn.last_insert_rowid()
@@ -358,7 +431,7 @@ pub(crate) fn register_generated_copy(conn: &Connection, ws_id: i64, rel: &str, 
     Ok(file_id)
 }
 
-/// 返回 (file_id, document_id, old_hash)。
+/// 返回 (file_id, document_id, old_hash, generated_copy)。
 fn upsert_pf(
     conn: &Connection,
     ws_id: i64,
@@ -366,36 +439,38 @@ fn upsert_pf(
     hash: &str,
     size: i64,
     mtime: Option<&str>,
-) -> Result<(i64, Option<i64>, Option<String>)> {
+) -> Result<(i64, Option<i64>, Option<String>, bool)> {
     let existing = conn
         .query_row(
-            "SELECT id, document_id, hash FROM physical_file WHERE workspace_id = ?1 AND relative_path = ?2",
+            "SELECT id, document_id, hash, (generated_copy != 0 OR source = 'SYSTEM_GENERATED') \
+             FROM physical_file WHERE workspace_id = ?1 AND relative_path = ?2",
             (ws_id, rel),
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, Option<i64>>(1)?,
                     r.get::<_, Option<String>>(2)?,
+                    r.get::<_, i64>(3)?,
                 ))
             },
         )
         .optional()?;
     match existing {
-        Some((id, doc_id, old_hash)) => {
+        Some((id, doc_id, old_hash, generated)) => {
             conn.execute(
                 "UPDATE physical_file SET hash = ?1, size = ?2, mtime = ?3, state = 'active' WHERE id = ?4",
                 params![hash, size, mtime, id],
             )?;
-            Ok((id, doc_id, old_hash))
+            Ok((id, doc_id, old_hash, generated != 0))
         }
         None => {
             conn.execute(
-                "INSERT INTO physical_file(document_id, workspace_id, relative_path, hash, size, mtime, state) \
-                 VALUES (NULL, ?1, ?2, ?3, ?4, ?5, 'active')",
+                "INSERT INTO physical_file(document_id, workspace_id, relative_path, hash, size, mtime, state, generated_copy, source) \
+                 VALUES (NULL, ?1, ?2, ?3, ?4, ?5, 'active', 0, 'USER_CREATED')",
                 params![ws_id, rel, hash, size, mtime],
             )?;
             let id = conn.last_insert_rowid();
-            Ok((id, None, None))
+            Ok((id, None, None, false))
         }
     }
 }

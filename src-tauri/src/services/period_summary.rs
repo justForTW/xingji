@@ -326,7 +326,29 @@ fn mark_failed(conn: &Connection, id: i64, job_id: Option<i64>, err: &str) {
 }
 
 /// 处理：聚合 → resolve_route(period_summary)+chat → 结构化 content_json。
+/// 与变更总结共用全局 pump 锁，避免 Worker 与手动触发线程并发处理同一作业。
 pub fn process(conn: &Connection, id: i64, emit: &dyn Fn(Progress)) -> Result<()> {
+    let _guard = summary::pump_guard();
+    process_locked(conn, id, emit)
+}
+
+/// 已持有全局 pump 锁时的处理入口（pump_pending 内部调用，避免重复加锁死锁）。
+fn process_locked(conn: &Connection, id: i64, emit: &dyn Fn(Progress)) -> Result<()> {
+    let res = process_inner(conn, id, emit);
+    if let Err(e) = &res {
+        // 聚合/DB 等提前失败也必须落为「失败 + 作业 failed」，不能停在「分析中 / running」。
+        let needs_mark = load_row(conn, id)
+            .map(|r| r.status != "已完成" && r.status != "失败")
+            .unwrap_or(false);
+        if needs_mark {
+            let job_id = ai_job::latest_job_for(conn, "period_summary", id).ok().flatten();
+            mark_failed(conn, id, job_id, &e.to_string());
+        }
+    }
+    res
+}
+
+fn process_inner(conn: &Connection, id: i64, emit: &dyn Fn(Progress)) -> Result<()> {
     let row = load_row(conn, id)?;
     if row.status == "已完成" {
         return Ok(());
@@ -439,10 +461,63 @@ pub fn get_period_summary(conn: &Connection, id: i64) -> Result<PeriodSummary> {
 
 /// 补处理待处理周期总结作业（重启恢复）。
 pub fn pump_pending(conn: &Connection) -> Result<()> {
+    let _guard = summary::pump_guard();
+    // 崩溃恢复：全局锁内不存在正在执行的周期总结，遗留 running 作业回退 pending 重新消费。
+    let _ = conn.execute(
+        "UPDATE ai_job SET status='pending' WHERE kind='period_summary' AND status='running'",
+        [],
+    );
     let pending = ai_job::pending(conn, "period_summary")?;
-    for (_job_id, id) in pending {
+    for (job_id, id) in pending {
+        if !summary::auto_retry_due(conn, job_id) {
+            continue; // 自动重试退避中：等下一轮 Worker 轮询
+        }
         let emit = |_: Progress| {};
-        let _ = process(conn, id, &emit);
+        let _ = process_locked(conn, id, &emit);
+        reconcile_period_job(conn, job_id, id);
     }
     Ok(())
+}
+
+/// pump 后收敛周期总结作业：瞬时失败按退避有界重排；已人工完成/取消的陈旧 pending 作业收尾。
+fn reconcile_period_job(conn: &Connection, job_id: i64, id: i64) {
+    let job: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT status, error FROM ai_job WHERE id=?1",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((status, job_error)) = job else { return };
+    match status.as_str() {
+        "failed" => {
+            let err = load_row(conn, id)
+                .ok()
+                .and_then(|r| r.error)
+                .or(job_error)
+                .unwrap_or_default();
+            if summary::maybe_requeue_job(conn, job_id, id, "period_summary", &err) {
+                let _ = conn.execute(
+                    "UPDATE period_summary SET status='待处理', error=NULL WHERE id=?1",
+                    [id],
+                );
+            }
+        }
+        "pending" | "running" => {
+            match load_row(conn, id) {
+                Ok(r) => {
+                    if r.status == "已完成" {
+                        let _ = ai_job::set_status(conn, job_id, "completed", None);
+                    }
+                }
+                // 周期总结记录已不存在（孤儿作业）→ 标失败终止，避免每轮空转。
+                Err(_) => {
+                    let _ = ai_job::set_status(conn, job_id, "failed", Some("周期总结记录不存在"));
+                }
+            }
+        }
+        _ => {}
+    }
 }

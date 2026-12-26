@@ -829,11 +829,29 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
 }
 
+/// 已解析的本轮对话模型（单一事实来源：provider/baseUrl/modelKey/secretRef 同源）。
+/// `secret_ref` 仅是凭据引用、不含明文；不随 ChatJob 序列化下发前端。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatModel {
+    pub id: i64,
+    pub provider: String,
+    pub base_url: String,
+    pub model_key: String,
+    #[serde(skip)]
+    pub secret_ref: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatJob {
     pub job_id: i64,
     pub session_id: i64,
+    /// 本轮实际使用的模型（由 prepare_turn 唯一解析，命令层直接使用，不再查默认路由）。
+    pub model: ChatModel,
+    /// 本轮生效的会话范围（scope_override 或 session.scope）；None = 全部授权目录。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ChatScope>,
 }
 
 // ===== S5 DTO（契约 §7）=====

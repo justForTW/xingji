@@ -1,6 +1,7 @@
 use crate::error::{AppError, Result};
-use crate::models::Grant;
+use crate::models::{ChatScope, Grant};
 use rusqlite::{params, Connection, Row};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 const GRANT_SELECT: &str = "SELECT id, canonical_root, scope, mode, expires_at, revoked_at, created_at \
@@ -95,4 +96,149 @@ pub fn check_path(conn: &Connection, path: &str) -> Result<PathBuf> {
 /// 路径是否被授权（供引用校验）。
 pub fn is_authorized(conn: &Connection, path: &str) -> bool {
     check_path(conn, path).is_ok()
+}
+
+// ===== 会话范围（ChatScope）：全局授权 ∩ 会话范围 =====
+
+fn canonical_or_raw(raw: &str) -> PathBuf {
+    std::fs::canonicalize(raw).unwrap_or_else(|_| PathBuf::from(raw))
+}
+
+/// 找到包含该规范化路径的任务（工作目录前缀匹配；嵌套时取最长根）。
+fn task_for_path(conn: &Connection, canon: &Path) -> Option<i64> {
+    let mut stmt = conn.prepare("SELECT task_id, root_path FROM workspace").ok()?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .ok()?;
+    let mut best: Option<(usize, i64)> = None;
+    for row in rows.flatten() {
+        let root = canonical_or_raw(&row.1);
+        if canon.starts_with(&root) {
+            let len = root.as_os_str().len();
+            if best.map_or(true, |(bl, _)| len > bl) {
+                best = Some((len, row.0));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// 任务工作目录与范围路径是否有交集（工作目录在路径下，或路径在工作目录下）。
+fn task_touches_paths(conn: &Connection, task_id: i64, paths: &[PathBuf]) -> bool {
+    let mut stmt = match conn.prepare("SELECT root_path FROM workspace WHERE task_id = ?1") {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let roots: Vec<String> = match stmt.query_map([task_id], |r| r.get::<_, String>(0)) {
+        Ok(rows) => rows.flatten().collect(),
+        Err(_) => return false,
+    };
+    roots.iter().any(|raw| {
+        let root = canonical_or_raw(raw);
+        paths.iter().any(|p| root.starts_with(p) || p.starts_with(&root))
+    })
+}
+
+/// 会话范围判定器：在全局授权（`check_path` / `active_grants`）之上叠加 ChatScope，取交集。
+/// - kind 缺省/all：不额外限制（沿用全局授权）
+/// - task/tasks：仅这些任务（其工作目录下的文件、任务/文档/版本/总结查询）
+/// - topic/topics：仅这些专题下的任务
+/// - path/paths：仅这些路径（文件或目录）之下；DB 查询按与任务工作目录是否有交集过滤
+/// 空列表、未知 kind、全部路径不可解析均 fail-closed（拒绝，不放大范围）。
+#[derive(Debug, Clone, Default)]
+pub struct ScopeFilter {
+    /// Some(set) = 仅这些任务；None = 不按任务限制。
+    allowed_tasks: Option<HashSet<i64>>,
+    /// Some(paths) = 仅这些 canonical 路径前缀；None = 不按路径限制。
+    allowed_paths: Option<Vec<PathBuf>>,
+}
+
+impl ScopeFilter {
+    pub fn unrestricted() -> Self {
+        Self::default()
+    }
+
+    pub fn from_scope(conn: &Connection, scope: Option<&ChatScope>) -> Result<Self> {
+        let Some(s) = scope else {
+            return Ok(Self::unrestricted());
+        };
+        let kind = s.kind.trim().to_ascii_lowercase();
+        match kind.as_str() {
+            "" | "all" => Ok(Self::unrestricted()),
+            "task" | "tasks" => {
+                let ids: HashSet<i64> = s.task_ids.clone().unwrap_or_default().into_iter().collect();
+                Ok(Self { allowed_tasks: Some(ids), allowed_paths: None })
+            }
+            "topic" | "topics" => {
+                let topic_ids: Vec<i64> = s.topic_ids.clone().unwrap_or_default();
+                let mut ids = HashSet::new();
+                if !topic_ids.is_empty() {
+                    let marks = vec!["?"; topic_ids.len()].join(",");
+                    let sql = format!("SELECT id FROM task WHERE topic_id IN ({marks})");
+                    let mut stmt = conn.prepare(&sql)?;
+                    let rows = stmt.query_map(rusqlite::params_from_iter(topic_ids.iter()), |r| {
+                        r.get::<_, i64>(0)
+                    })?;
+                    for row in rows {
+                        ids.insert(row?);
+                    }
+                }
+                Ok(Self { allowed_tasks: Some(ids), allowed_paths: None })
+            }
+            "path" | "paths" => {
+                let paths: Vec<PathBuf> = s
+                    .paths
+                    .clone()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|p| std::fs::canonicalize(p).ok())
+                    .collect();
+                Ok(Self { allowed_tasks: None, allowed_paths: Some(paths) })
+            }
+            other => Err(AppError::Permission(format!(
+                "未知的会话范围类型：{other}（仅支持 all/tasks/topics/paths）"
+            ))),
+        }
+    }
+
+    pub fn is_unrestricted(&self) -> bool {
+        self.allowed_tasks.is_none() && self.allowed_paths.is_none()
+    }
+
+    /// 任务是否落在会话范围内（不检查全局授权；调用方须再与授权任务集合取交集）。
+    pub fn allows_task(&self, conn: &Connection, task_id: i64) -> bool {
+        if let Some(ids) = &self.allowed_tasks {
+            if !ids.contains(&task_id) {
+                return false;
+            }
+        }
+        if let Some(paths) = &self.allowed_paths {
+            return task_touches_paths(conn, task_id, paths);
+        }
+        true
+    }
+
+    /// 已规范化路径是否落在会话范围内（调用方须先通过 `check_path` 全局授权）。
+    pub fn allows_path(&self, conn: &Connection, canon: &Path) -> bool {
+        if let Some(paths) = &self.allowed_paths {
+            if !paths.iter().any(|p| canon.starts_with(p)) {
+                return false;
+            }
+        }
+        if let Some(ids) = &self.allowed_tasks {
+            return task_for_path(conn, canon).map_or(false, |tid| ids.contains(&tid));
+        }
+        true
+    }
+
+    /// 路径校验：全局授权 ∩ 会话范围；范围外返回明确 PERMISSION。
+    pub fn authorize_path(&self, conn: &Connection, path: &str) -> Result<PathBuf> {
+        let canon = check_path(conn, path)?;
+        if !self.allows_path(conn, &canon) {
+            return Err(AppError::Permission(format!(
+                "路径不在当前会话范围内：{path}"
+            )));
+        }
+        Ok(canon)
+    }
 }

@@ -6,8 +6,125 @@ use crate::models::{
 use crate::services::{activity, ai_job, diff, file, model, version};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 pub const PROMPT_VERSION: &str = "v1";
+
+/// 常驻 AI Worker 轮询间隔（ms）：空闲时休眠，不空转；有 pending 时约 1.2s 内被消费。
+pub const WORKER_INTERVAL_MS: u64 = 1200;
+/// 瞬时失败（网络/限流/5xx）自动重试上限；超过后作业标记 failed，等待人工重试。
+pub const AUTO_RETRY_MAX: i64 = 2;
+
+/// 变更总结 / 周期总结共用的全局 pump 互斥。
+/// 手动扫描线程、watch 补扫触发的 pump、常驻 Worker 以及直接调用 process 的线程
+/// 都通过它串行，避免同一 job 被并发处理（直到某个泵完成并更新状态后，下一个才进入）。
+static PUMP_LOCK: Mutex<()> = Mutex::new(());
+
+/// 获取全局 pump 锁（std Mutex 中毒时恢复，避免一次 panic 让后续总结永久停摆）。
+pub(crate) fn pump_guard() -> MutexGuard<'static, ()> {
+    PUMP_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 判断错误是否属于可自动重试的瞬时错误：
+/// 传输失败/超时、响应读取失败、HTTP 429 限流、HTTP 5xx 服务端错误 → 可重试；
+/// 4xx（鉴权/参数）、模型停用、未配置、快照缺失、数据/IO 错误 → 永久失败，不重试。
+pub(crate) fn is_transient_error(err: &str) -> bool {
+    let e = err.trim();
+    if e.is_empty() {
+        return false;
+    }
+    if e.contains("模型连接失败") || e.contains("读取模型响应失败") || e.contains("模型响应非 JSON") {
+        return true;
+    }
+    if let Some(rest) = e.split("HTTP ").nth(1) {
+        let code: u16 = rest.chars().take(3).collect::<String>().parse().unwrap_or(0);
+        if code == 429 || (500..600).contains(&code) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 自动重试退避（秒）：retry_count=1 → 1s，retry_count=2 → 3s。
+/// 以 ai_job.completed_at（上次失败时刻，DB 持久化）为基准，重启后仍生效；
+/// 手动 retry() 新建的 pending 作业 completed_at 为空 → 立即执行，不受退避影响。
+pub(crate) fn auto_retry_backoff_secs(retry_count: i64) -> i64 {
+    match retry_count {
+        1 => 1,
+        2 => 3,
+        _ => 6,
+    }
+}
+
+/// 该 pending 作业是否已过自动重试退避期。
+pub(crate) fn auto_retry_due(conn: &Connection, job_id: i64) -> bool {
+    let row: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT retry_count, completed_at FROM ai_job WHERE id=?1",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((retry_count, Some(completed_at))) = row else {
+        return true;
+    };
+    if retry_count <= 0 {
+        return true;
+    }
+    let elapsed: Option<i64> = conn
+        .query_row(
+            "SELECT CAST(strftime('%s','now') AS INTEGER) - CAST(strftime('%s', ?1) AS INTEGER)",
+            [completed_at],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    elapsed
+        .map(|s| s >= auto_retry_backoff_secs(retry_count))
+        .unwrap_or(true)
+}
+
+/// 瞬时失败且仍有重试额度、仍是该 reference 的最新作业 → 重新排队（retry_count+1）。
+/// 保留 completed_at 作为下一次退避基准；不新建 job 行，避免状态散落。
+pub(crate) fn maybe_requeue_job(
+    conn: &Connection,
+    job_id: i64,
+    reference_id: i64,
+    kind: &str,
+    err: &str,
+) -> bool {
+    if !is_transient_error(err) {
+        return false;
+    }
+    let row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT status, retry_count FROM ai_job WHERE id=?1",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((status, retry_count)) = row else {
+        return false;
+    };
+    if status != "failed" || retry_count >= AUTO_RETRY_MAX {
+        return false;
+    }
+    // 仅最新作业可自动重试：用户已手动 retry（产生新 job）时不再复活旧作业。
+    if ai_job::latest_job_for(conn, kind, reference_id).ok().flatten() != Some(job_id) {
+        return false;
+    }
+    if ai_job::bump_retry(conn, job_id).is_err() {
+        return false;
+    }
+    ai_job::set_status(conn, job_id, "pending", None).is_ok()
+}
 
 const SUMMARY_SELECT: &str = "SELECT id, document_id, from_version_id, to_version_id, model_id, \
     prompt_version, status, summary_json, error, created_at FROM ai_change_summary";
@@ -331,7 +448,31 @@ fn mark_cancelled(conn: &Connection, summary_id: i64, job_id: Option<i64>) {
 }
 
 /// 处理一条总结：差异提取 → 调模型 → 结构化总结。状态机与取消在此收敛。
+/// 与 pump/Worker/手动重试线程共用全局锁，避免同一 job 被并发处理。
 pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> Result<()> {
+    let _guard = pump_guard();
+    process_locked(conn, summary_id, emit)
+}
+
+/// 已持有 pump 锁时的处理入口（pump_pending 内部调用，避免重复加锁死锁）。
+fn process_locked(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> Result<()> {
+    let res = process_inner(conn, summary_id, emit);
+    if let Err(e) = &res {
+        // 任何提前失败（快照缺失/IO/DB 等）都要落为「失败 + 作业 failed」，
+        // 不能长期停在「分析中 / running」导致永远不被后续 pump 消费。
+        let needs_mark = load_row(conn, summary_id)
+            .map(|s| s.status != "已完成" && s.status != "失败" && s.status != "跳过")
+            .unwrap_or(false);
+        if needs_mark {
+            let job_id = ai_job::latest_job_for_summary(conn, summary_id).ok().flatten();
+            mark_failed(conn, summary_id, job_id, &e.to_string());
+            emit(summary_id, "失败");
+        }
+    }
+    res
+}
+
+fn process_inner(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> Result<()> {
     let s = load_row(conn, summary_id)?;
     if s.status == "已完成" || s.status == "跳过" {
         return Ok(());
@@ -347,6 +488,12 @@ pub fn process(conn: &Connection, summary_id: i64, emit: &dyn Fn(i64, &str)) -> 
     conn.execute("UPDATE ai_change_summary SET status='分析中' WHERE id=?1", [summary_id])?;
     if let Some(jid) = job_id {
         ai_job::set_status(conn, jid, "running", None)?;
+        // 取消与启动竞争：取消可能刚在两步之间落库，此处补一次判定，避免覆盖取消状态。
+        if ai_job::is_cancelled_in_db(conn, jid) {
+            mark_cancelled(conn, summary_id, job_id);
+            emit(summary_id, "跳过");
+            return Ok(());
+        }
     }
     emit(summary_id, "分析中");
 
@@ -470,12 +617,200 @@ pub fn get_summary(conn: &Connection, id: i64) -> Result<AiChangeSummary> {
     Ok(to_dto(conn, load_row(conn, id)?))
 }
 
-/// 补处理待处理作业（重启恢复 / 扫描后触发）。
+/// 补处理待处理作业（重启恢复 / 扫描后触发 / 常驻 Worker 轮询）。
+/// - 全局锁内执行：与手动扫描线程、直接 process 线程、watch 触发 pump 串行；
+/// - 瞬时失败按退避重排（有界 AUTO_RETRY_MAX 次），永久失败保持 failed 不阻塞后续；
+/// - 单条作业失败不影响同一批其它作业。
 pub fn pump_pending(conn: &Connection) -> Result<()> {
+    let _guard = pump_guard();
+    // 崩溃恢复：持有全局锁期间不应有正在执行的总结，遗留的 running 作业视为上次异常退出，
+    // 回退 pending 重新消费，避免永久停在 running 后不再被 pump 选中。
+    let _ = conn.execute(
+        "UPDATE ai_job SET status='pending' WHERE kind='version_summary' AND status='running'",
+        [],
+    );
     let pending = ai_job::pending(conn, "version_summary")?;
-    for (_job_id, summary_id) in pending {
+    for (job_id, summary_id) in pending {
+        if !auto_retry_due(conn, job_id) {
+            continue; // 自动重试退避中：等下一轮（Worker 约 1.2s 轮询），不空转
+        }
         let emit = |_: i64, _: &str| {};
-        let _ = process(conn, summary_id, &emit);
+        let _ = process_locked(conn, summary_id, &emit);
+        reconcile_summary_job(conn, job_id, summary_id);
     }
     Ok(())
+}
+
+/// pump 后收敛作业状态：瞬时失败自动重排；已人工完成/取消的陈旧 pending 作业收尾。
+fn reconcile_summary_job(conn: &Connection, job_id: i64, summary_id: i64) {
+    let job: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT status, error FROM ai_job WHERE id=?1",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((status, job_error)) = job else { return };
+    match status.as_str() {
+        "failed" => {
+            let err = load_row(conn, summary_id)
+                .ok()
+                .and_then(|s| s.error)
+                .or(job_error)
+                .unwrap_or_default();
+            if maybe_requeue_job(conn, job_id, summary_id, "version_summary", &err) {
+                // 回到待处理，等退避到期后由 Worker 再消费（error 清空，避免 UI 在重试中闪失败）
+                let _ = conn.execute(
+                    "UPDATE ai_change_summary SET status='待处理', error=NULL WHERE id=?1",
+                    [summary_id],
+                );
+            }
+        }
+        "pending" | "running" => {
+            // process 提前返回（总结已人工完成/跳过）→ 收敛作业，避免陈旧 pending 每轮被反复扫描。
+            match load_row(conn, summary_id) {
+                Ok(s) => match s.status.as_str() {
+                    "已完成" => {
+                        let _ = ai_job::set_status(conn, job_id, "completed", None);
+                    }
+                    "跳过" => {
+                        let _ = ai_job::set_status(conn, job_id, "cancelled", None);
+                    }
+                    _ => {}
+                },
+                // 总结记录已不存在（孤儿作业）→ 标失败终止，避免每轮空转。
+                Err(_) => {
+                    let _ = ai_job::set_status(conn, job_id, "failed", Some("总结记录不存在"));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 触发一次异步 pump（best-effort，不阻塞调用线程）：watch 补扫产生快照后调用，
+/// 让保存后的自动总结尽快被消费；与常驻 Worker 通过全局锁串行，不会重复处理同一作业。
+pub fn spawn_pump_once(db_path: impl Into<String>) {
+    let db_path = db_path.into();
+    std::thread::spawn(move || {
+        if let Ok(conn) = crate::db::open(std::path::Path::new(&db_path)) {
+            let _ = pump_pending(&conn);
+            let _ = crate::services::period_summary::pump_pending(&conn);
+        }
+    });
+}
+
+/// 常驻 AI Worker 句柄：`Drop` 仅置停止标志（不 join，避免退出时被模型超时拖住）；
+/// `stop()` 置标志并等待线程退出（测试 / 优雅退出用）。
+pub struct AiWorkerHandle {
+    stop_flag: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl AiWorkerHandle {
+    pub fn request_stop(&self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_stop_requested(&self) -> bool {
+        self.stop_flag.load(Ordering::Relaxed)
+    }
+
+    /// 置停止标志并等待后台线程退出（最长约一个 `interval` + 当前一轮处理耗时）。
+    pub fn stop(mut self) {
+        self.request_stop();
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+impl Drop for AiWorkerHandle {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 启动常驻 AI Worker（V1.1 P0 #1）：独立 DB 连接，立即先跑一轮（等价启动恢复），
+/// 之后每 `interval`（默认 1.2s）调用 `summary::pump_pending` + `period_summary::pump_pending`；
+/// 空闲休眠不空转、单轮异常/panic 不杀线程、进程退出由 stop 标志优雅收敛。
+pub fn spawn_ai_worker(db_path: impl Into<String>, interval: Duration) -> AiWorkerHandle {
+    let db_path = db_path.into();
+    let interval = if interval.is_zero() {
+        Duration::from_millis(WORKER_INTERVAL_MS)
+    } else {
+        interval
+    };
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop = stop_flag.clone();
+    let join = std::thread::spawn(move || worker_loop(&db_path, interval, &stop));
+    AiWorkerHandle { stop_flag, join: Some(join) }
+}
+
+fn worker_loop(db_path: &str, interval: Duration, stop: &AtomicBool) {
+    let mut conn: Option<Connection> = None;
+    while !stop.load(Ordering::Relaxed) {
+        if conn.is_none() {
+            match crate::db::open(std::path::Path::new(db_path)) {
+                Ok(c) => conn = Some(c),
+                Err(_) => {
+                    sleep_interruptible(interval, stop);
+                    continue;
+                }
+            }
+        }
+        // 单轮 panic 不终止常驻线程；panic 后丢弃连接，下一轮重开。
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let c = conn.as_ref().expect("worker connection");
+            let s = pump_pending(c).is_ok();
+            let p = crate::services::period_summary::pump_pending(c).is_ok();
+            s && p
+        }))
+        .unwrap_or(false);
+        if !ok {
+            conn = None;
+        }
+        sleep_interruptible(interval, stop);
+    }
+}
+
+/// 可被 stop 标志打断的休眠（最长 100ms 粒度，保证退出及时且空闲不空转）。
+fn sleep_interruptible(interval: Duration, stop: &AtomicBool) {
+    let deadline = Instant::now() + interval;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        std::thread::sleep((deadline - now).min(Duration::from_millis(100)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_error_classification_is_bounded_to_retryable_causes() {
+        // 可自动重试：传输/超时、响应读取、限流、5xx
+        assert!(is_transient_error("模型连接失败：timeout"));
+        assert!(is_transient_error("读取模型响应失败：connection reset"));
+        assert!(is_transient_error("模型响应非 JSON：<html>502</html>"));
+        assert!(is_transient_error("模型返回 HTTP 429：rate limited"));
+        assert!(is_transient_error("模型返回 HTTP 500"));
+        assert!(is_transient_error("模型返回 HTTP 503：upstream unavailable"));
+        // 永久失败：4xx、配置、快照/数据错误 —— 不自动重试
+        assert!(!is_transient_error("模型返回 HTTP 400：bad request"));
+        assert!(!is_transient_error("模型返回 HTTP 401：unauthorized"));
+        assert!(!is_transient_error("未配置模型"));
+        assert!(!is_transient_error("模型已停用，拒绝新请求"));
+        assert!(!is_transient_error("快照缺失：abc123"));
+        assert!(!is_transient_error("IO 错误：No such file or directory"));
+        assert!(!is_transient_error(""));
+    }
 }
