@@ -182,6 +182,8 @@ pub fn scan_workspace_sync(
     let mut updated: i64 = 0;
     let mut snapshotted: i64 = 0;
     let mut seen: HashSet<String> = HashSet::new();
+    // 仅索引本次「新增/内容变化/缺失」的文件；避免每次扫描全量重建 FTS（曾导致 WAL 膨胀到 GB 级）
+    let mut changed_ids: Vec<i64> = Vec::new();
 
     let total = entries.len();
     for (i, (rel, abs)) in entries.iter().enumerate() {
@@ -201,6 +203,10 @@ pub fn scan_workspace_sync(
         let mtime = mtime_str(&meta);
         let (file_id, doc_id, old_hash) = upsert_pf(conn, ws.id, rel, &hash, size, mtime.as_deref())?;
         seen.insert(rel.clone());
+        let content_changed = old_hash.as_deref() != Some(hash.as_str());
+        if content_changed {
+            changed_ids.push(file_id);
+        }
         match old_hash.as_deref() {
             None => added += 1,
             Some(oh) if oh != hash.as_str() => updated += 1,
@@ -216,7 +222,7 @@ pub fn scan_workspace_sync(
             .query_row("SELECT generated_copy FROM physical_file WHERE id=?1", [file_id], |r| r.get::<_, i64>(0))
             .map(|v| v != 0)
             .unwrap_or(false);
-        if !is_history && !is_copy && !is_copy_db && old_hash.as_deref() != Some(hash.as_str()) {
+        if !is_history && !is_copy && !is_copy_db && content_changed {
             let doc = match doc_id {
                 Some(d) => d,
                 None => {
@@ -247,13 +253,34 @@ pub fn scan_workspace_sync(
         return Err(AppError::Internal("任务已取消".into()));
     }
     progress(Progress::new("snapshotting", total, total, "标记缺失文件"));
+    // 即将标记为缺失的文件也要更新索引（保持最后已知内容但 access_state=缺失）
+    let mut missing_ids: Vec<i64> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, relative_path FROM physical_file WHERE workspace_id=?1 AND state='active'",
+        )?;
+        let rows = stmt.query_map([ws.id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, rel) = row?;
+            if !seen.contains(&rel) {
+                missing_ids.push(id);
+            }
+        }
+    }
     let missing = mark_missing(conn, ws.id, &seen)?;
     conn.execute(
         "UPDATE workspace SET scanned_at = datetime('now') WHERE id = ?1",
         [ws.id],
     )?;
-    // S5：扫描后增量索引本工作空间文件（best-effort）
-    let _ = crate::services::search::index_workspace_files(conn, ws.id);
+    // S5：扫描后仅增量索引变更/新增/缺失的文件（best-effort，避免全量重建 FTS）
+    changed_ids.extend(missing_ids);
+    changed_ids.sort_unstable();
+    changed_ids.dedup();
+    for fid in changed_ids {
+        let _ = crate::services::search::index_file(conn, fid);
+    }
     Ok(ScanResult {
         added,
         updated,

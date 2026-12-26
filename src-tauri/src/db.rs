@@ -26,6 +26,8 @@ pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     configure(&conn)?;
     migrate(&conn)?;
+    // 启动收敛：上次异常退出/大索引重建遗留的 WAL 可能达 GB 级；无并发连接时安全截断。
+    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |_| Ok(()));
     Ok(conn)
 }
 
@@ -47,6 +49,8 @@ fn configure(conn: &Connection) -> Result<()> {
     let _mode: String = conn
         .query_row("PRAGMA journal_mode=WAL;", [], |row| row.get(0))
         .map_err(AppError::Db)?;
+    // checkpoint 后把 WAL 文件收敛到 ≤64MiB，避免历史峰值长期占用磁盘。
+    let _ = conn.execute_batch("PRAGMA journal_size_limit = 67108864;");
     Ok(())
 }
 
