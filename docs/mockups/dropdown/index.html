@@ -177,7 +177,7 @@ code {
   pointer-events: none;
 }
 .topbar-in {
-  max-width: 1300px;
+  max-width: 1356px;
   height: 100%;
   margin: 0 auto;
   padding: 0 28px;
@@ -245,9 +245,9 @@ code {
 .btn .ico { width: 15px; height: 15px; flex: none; }
 
 /* ---------- 布局 ---------- */
-.page { max-width: 1300px; margin: 0 auto; padding: 0 28px; }
+.page { max-width: 1356px; margin: 0 auto; padding: 0 28px; }
 section { scroll-margin-top: 76px; }
-.sec { padding: 46px 0 8px; }
+.sec { padding-top: 46px; padding-bottom: 8px; }
 .sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
 .sec-head .kicker {
   display: inline-flex; align-items: center; gap: 8px;
@@ -299,7 +299,7 @@ section { scroll-margin-top: 76px; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; }
 
 /* ---------- Hero ---------- */
-.hero { padding: 46px 0 26px; }
+.hero { padding-top: 46px; padding-bottom: 26px; }
 .hero-grid { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr); gap: 44px; align-items: center; }
 .hero-copy { animation: hero-in 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes hero-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -426,14 +426,14 @@ section { scroll-margin-top: 76px; }
 .lab-spec-row span { color: var(--text-muted); flex: none; }
 .lab-spec-row b { font-family: var(--font-code); font-size: 10px; font-weight: 600; color: var(--text-strong); text-align: right; }
 .lab-notes { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
-.lab-notes li { position: relative; padding-left: 11px; font-size: 11px; line-height: 1.55; color: var(--text-muted); }
+.lab-notes li { position: relative; padding-left: 11px; font-size: 11.5px; line-height: 1.6; color: var(--text-muted); }
 .lab-notes li::before { content: ''; position: absolute; left: 0; top: 6px; width: 4px; height: 4px; border-radius: 50%; background: var(--holo-indigo); }
 .lab-stage {
   position: relative; padding: 18px 24px 18px; min-height: 480px; overflow: visible;
   border-radius: 0 0 var(--radius-panel) 0;
-  background-image: radial-gradient(rgba(99, 102, 241, 0.14) 1px, transparent 1px);
-  background-size: 18px 18px;
-  background-position: 8px 8px;
+  background-image: radial-gradient(58% 46% at 72% 6%, rgba(6, 182, 212, 0.07), transparent 70%), radial-gradient(48% 42% at 12% 88%, rgba(124, 58, 237, 0.055), transparent 72%), radial-gradient(rgba(99, 102, 241, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 18px 18px;
+  background-position: 0 0, 0 0, 8px 8px;
 }
 .lab-stage::before, .lab-stage::after {
   content: ''; position: absolute; width: 16px; height: 16px; pointer-events: none; opacity: 0.65;
@@ -501,13 +501,13 @@ section { scroll-margin-top: 76px; }
 .as { position: relative; display: inline-flex; width: var(--as-w, 100%); max-width: 100%; vertical-align: middle; font-size: 13px; }
 .as-trigger {
   display: flex; align-items: center; gap: 8px; width: 100%; height: 38px;
-  padding: 0 7px 0 12px; border: 1px solid var(--border); border-radius: 9px;
+  padding: 0 7px 0 12px; border: 1px solid var(--border); border-radius: 7px;
   background: linear-gradient(180deg, #ffffff, #fbfcff);
   box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.04), 0 1px 2px rgba(31, 35, 40, 0.04);
   cursor: pointer; user-select: none; outline: none; color: var(--text);
   transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease, background-color var(--dur-base) ease;
 }
-.as[data-size="sm"] .as-trigger { height: 32px; padding: 0 5px 0 9px; border-radius: 8px; font-size: 12px; gap: 6px; }
+.as[data-size="sm"] .as-trigger { height: 32px; padding: 0 5px 0 9px; border-radius: 7px; font-size: 12px; gap: 6px; }
 .as-trigger:hover { border-color: var(--holo-border-strong); background: #ffffff; box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.03), 0 4px 12px rgba(99, 102, 241, 0.1); }
 .as-trigger:focus-visible,
 .as.is-focus-demo .as-trigger {
@@ -1098,7 +1098,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
 
 /* ---------- 页脚 / Toast ---------- */
 .foot { margin-top: 44px; border-top: 1px solid var(--border); background: rgba(255, 255, 255, 0.66); }
-.foot-in { max-width: 1300px; margin: 0 auto; padding: 20px 28px 26px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.foot-in { max-width: 1356px; margin: 0 auto; padding: 20px 28px 26px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .foot-brand { display: flex; align-items: flex-start; gap: 9px; max-width: 52ch; }
 .foot-brand .brand-mark { width: 28px; height: 28px; border-radius: 8px; }
 .foot-brand p { margin: 0; font-size: 10.5px; line-height: 1.7; color: var(--text-muted); }
@@ -1167,6 +1167,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
 }
 @media (max-width: 720px) {
   .page { padding: 0 16px; }
+  .foot-in { padding-left: 16px; padding-right: 16px; }
   .topbar-in { padding: 0 16px; }
   .sec { padding-top: 32px; }
   .hero h1 { font-size: 38px; }
@@ -1613,7 +1614,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
 
 /* ---------- 页脚 / Toast ---------- */
 .foot { margin-top: 44px; border-top: 1px solid var(--border); background: rgba(255, 255, 255, 0.66); }
-.foot-in { max-width: 1300px; margin: 0 auto; padding: 20px 28px 26px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.foot-in { max-width: 1356px; margin: 0 auto; padding: 20px 28px 26px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .foot-brand { display: flex; align-items: flex-start; gap: 9px; max-width: 52ch; }
 .foot-brand .brand-mark { width: 28px; height: 28px; border-radius: 8px; }
 .foot-brand p { margin: 0; font-size: 10.5px; line-height: 1.7; color: var(--text-muted); }
@@ -1682,6 +1683,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
 }
 @media (max-width: 720px) {
   .page { padding: 0 16px; }
+  .foot-in { padding-left: 16px; padding-right: 16px; }
   .topbar-in { padding: 0 16px; }
   .sec { padding-top: 32px; }
   .hero h1 { font-size: 38px; }
@@ -1732,13 +1734,13 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
 #scBoardPriority { width: 142px; }
 #scBoardStatus { width: 122px; }
 #scBoardTopic { width: 150px; }
-#vTask { width: 254px; }
-#vDoc { width: 210px; }
+#vTask { width: 286px; }
+#vDoc { width: 232px; }
 #vFrom, #vTo { width: 178px; }
 #arTopic { width: 148px; }
 #arType { width: 128px; }
-#csScope { width: 118px; }
-#csModel { width: 146px; }
+#csScope { width: 138px; }
+#csModel { width: 162px; }
 #csTopic { width: 138px; }
 .board-enh-item { display: inline-flex; align-items: center; gap: 6px; }
 .board-alt { margin-top: 9px; }
@@ -1748,6 +1750,15 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
   #vFrom, #vTo { width: calc(50% - 34px); min-width: 130px; }
 }
 
+
+/* 收尾：错误提示置于触发器下方；对比两列等宽；截断卡限定宽度 */
+.as-msg { position: absolute; left: 0; right: 0; top: 100%; margin-top: 6px; z-index: 3; }
+.compare-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.state-card[data-card="truncate"] .as { width: 208px; }
+
+
+.board-hint { display: block; line-height: 1.75; }
+.board-hint .ui-tag { margin-right: 5px; }
 </style>
 </head>
 <body>
@@ -2003,7 +2014,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
           <span id="lab-warning-text">将覆盖当前工作文件。当前内容仍保留历史快照，但原文件会被重写，建议先标记关键版本。</span>
         </div>
         <div class="lab-stage-foot">
-          <span>点开触发器</span><span class="sep"></span><span>输入关键词过滤</span><span class="sep"></span>
+          <span>点开触发器</span><span class="sep"></span><span>搜索型可直接输入过滤</span><span class="sep"></span>
           <kbd>↑</kbd><kbd>↓</kbd><span>移动</span><span class="sep"></span><kbd>Enter</kbd><span>选中</span><span class="sep"></span><kbd>Esc</kbd><span>关闭并归还焦点</span>
         </div>
       </div>
@@ -2232,7 +2243,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
               <div class="ui-dialog">
                 <h2>新建任务</h2>
                 <div class="formgrid">
-                  <label class="wide">任务名称<span class="req">*</span><input class="ui-input" id="ntTitle" placeholder="例如：编写AI研发工具建设方案" /></label>
+                  <label class="wide"><span class="flabel">任务名称<span class="req">*</span></span><input class="ui-input" id="ntTitle" placeholder="例如：编写AI研发工具建设方案" /></label>
                   <label>所属专题<div id="ntTopic"></div></label>
                   <label>初始状态<div id="ntStatus"></div></label>
                   <label>截止日期<input class="ui-input" id="ntDue" type="date" /></label>
@@ -2281,7 +2292,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
                     <div class="fld-row"><input class="ui-input" id="exDest" value="~/Work/导出" aria-label="导出目标目录" /><button type="button" class="ui-btn" data-toast="选择目录（示意）">选择目录…</button></div>
                   </label>
                 </div>
-                <div class="ui-notice" style="margin-top:9px">范围预览：<b id="exSummary">全部专题 · 全部状态（排除已取消） · CSV</b></div>
+                <div class="ui-notice" style="margin-top:9px"><span>范围预览：<b id="exSummary">全部专题 · 全部状态（排除已取消） · CSV</b></span></div>
                 <div class="ui-dialog-actions">
                   <button type="button" class="ui-btn" data-toast="已取消导出（示意）">取消</button>
                   <button type="button" class="ui-btn primary" data-toast="已导出：~/Work/导出/任务导出_20261226.csv（示意）">确认导出</button>
@@ -2398,7 +2409,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
                 </div>
                 <div class="set-field"><span class="fl">通知权限</span><div class="ctl"><span class="set-perm" id="sNotifyPerm">尚未授权（开启系统通知并保存时将请求授权）</span></div></div>
                 <button type="button" class="ui-btn primary" data-toast="提醒设置已保存（示意）">保存提醒设置</button>
-                <div class="ui-notice">Switch 只改变待保存值，<b>保存按钮与现有持久化逻辑保持不变</b>；未勾选授权时备选 / 系统通知不可启用（建议联动）。</div>
+                <div class="ui-notice"><span>Switch 只改变待保存值，<b>保存按钮与现有持久化逻辑保持不变</b>；未勾选授权时备选 / 系统通知不可启用（建议联动）。</span></div>
               </div>
             </div>
           </div>
@@ -3131,7 +3142,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     left = Math.max(margin, Math.min(left, vw - margin - width));
     panelEl.style.width = `${Math.round(width)}px`;
     panelEl.style.left = `${Math.round(left)}px`;
-    panelEl.style.maxHeight = `${Math.max(140, vh - margin * 2)}px`;
+    panelEl.style.maxHeight = `${Math.max(140, Math.min(sel.cfg.maxHeight || 400, vh - margin * 2))}px`;
     panelEl.style.visibility = 'hidden';
     panelEl.style.top = '0px';
     panelEl.classList.remove('is-above');
@@ -3243,6 +3254,11 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
   function handleTriggerKey(sel, e) {
     if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key;
+    if ((k === 'Backspace' || k === 'Delete') && hasClear(sel)) {
+      e.preventDefault();
+      clearSelect(sel);
+      return;
+    }
     if (!sel.isOpen) {
       if (k === 'Enter' || k === ' ' || k === 'ArrowDown' || k === 'ArrowUp') {
         e.preventDefault();
@@ -3662,6 +3678,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
         searchable: true,
         size: 'md',
         panelWidth: 380,
+        maxHeight: 480,
         itemNoun: '专题',
         ariaLabel: '所属专题',
         searchPlaceholder: '搜索专题…',
@@ -3681,6 +3698,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
         searchable: true,
         size: 'md',
         panelWidth: 380,
+        maxHeight: 480,
         itemNoun: '模型',
         ariaLabel: '默认模型',
         searchPlaceholder: '搜索模型、标识或提供方…',
@@ -3703,7 +3721,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
         searchable: false,
         size: 'md',
         panelWidth: 360,
-        itemNoun: '恢复方式',
+        maxHeight: 300,
         ariaLabel: '恢复方式',
       },
     },
@@ -3728,6 +3746,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
         searchable: false,
         size: 'md',
         panelWidth: 300,
+        maxHeight: 320,
         itemNoun: '文件类型',
         ariaLabel: '文件类型',
       },
@@ -3748,6 +3767,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
         searchable: false,
         size: 'sm',
         panelWidth: 220,
+        maxHeight: 280,
         itemNoun: '优先级',
         ariaLabel: '优先级',
         clearLabel: '清除优先级筛选',
@@ -3767,6 +3787,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
         searchable: false,
         size: 'md',
         panelWidth: 340,
+        maxHeight: 300,
         placeholder: '选择逻辑文档',
         itemNoun: '文档',
         ariaLabel: '逻辑文档',
@@ -3961,7 +3982,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     if (countEl) countEl.textContent = `显示 ${list.length} / ${total} 个任务`;
   }
 
-  const boardTaskSel = createSelect('#scBoardTopic', {
+  const boardTopicSel = createSelect('#scBoardTopic', {
     id: 'sc-board-topic',
     options: topicOptions({ all: '全部专题' }),
     value: null,
@@ -4057,6 +4078,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     value: 1,
     searchable: true,
     panelWidth: 320,
+    maxHeight: 340,
     itemNoun: '专题',
     ariaLabel: '所属专题',
     searchPlaceholder: '搜索专题…',
@@ -4104,6 +4126,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     clearable: true,
     clearValue: null,
     panelWidth: 320,
+    maxHeight: 340,
     itemNoun: '专题',
     ariaLabel: '导出专题',
     searchPlaceholder: '搜索专题…',
@@ -4170,6 +4193,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
       searchable: true,
       disabled: !state.authorized || state.defaultId == null,
       panelWidth: 330,
+      maxHeight: 520,
       itemNoun: '模型',
       ariaLabel: '备选模型',
       searchPlaceholder: '搜索模型、标识或提供方…',
@@ -4192,6 +4216,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
       value: state.defaultId,
       searchable: true,
       panelWidth: 330,
+      maxHeight: 520,
       itemNoun: '模型',
       ariaLabel: '默认模型',
       searchPlaceholder: '搜索模型、标识或提供方…',
@@ -4269,14 +4294,10 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     }
   });
   initSwitch('sSwAuto');
-  if (sSwNotify) {
-    sSwNotify.addEventListener('click', () => {
-      if (sSwNotify.disabled) return;
-      const on = sSwNotify.getAttribute('aria-checked') === 'true';
-      const perm = document.getElementById('sNotifyPerm');
-      if (perm) perm.textContent = on ? '已开启：保存时将请求系统通知授权' : '尚未授权（开启系统通知并保存时将请求授权）';
-    });
-  }
+  initSwitch('sSwNotify', (on) => {
+    const perm = document.getElementById('sNotifyPerm');
+    if (perm) perm.textContent = on ? '已开启：保存时将请求系统通知授权' : '尚未授权（开启系统通知并保存时将请求授权）';
+  });
 
   /* ======================= 场景：版本 / 文档 ======================= */
   const vState = { taskId: 1, docId: 1, fromId: null, toId: null, restoreTarget: null };
@@ -4342,7 +4363,6 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     ],
     value: 'save_as',
     panelWidth: 360,
-    itemNoun: '恢复方式',
     ariaLabel: '恢复方式',
     onChange: (v) => updateRestoreUi(v),
   });
@@ -4577,8 +4597,8 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
       { value: 'paths', label: '指定目录', hint: '仅限勾选的授权目录', icon: 'folder', tone: '#64748b' },
     ],
     value: 'all',
+    size: 'sm',
     panelWidth: 270,
-    itemNoun: '范围',
     ariaLabel: '对话范围',
     onChange: (v) => { csState.scope = v; renderScopeRow(v); },
   });
@@ -4587,6 +4607,7 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     options: MODELS.filter((m) => m.enabled).map((m) => ({ value: m.id, label: m.name, hint: m.modelKey, meta: m.latency, icon: 'model', tone: PROVIDER_TONE[m.provider], group: m.provider, keywords: [m.provider, m.modelKey] })),
     value: 1,
     searchable: true,
+    size: 'sm',
     panelWidth: 300,
     itemNoun: '模型',
     ariaLabel: '对话模型',
@@ -4802,6 +4823,16 @@ textarea.ui-input { height: auto; padding: 7px 9px; line-height: 1.6; resize: ve
     },
     setValue: (id, v) => { SELECTS.get(id)?.setValue(v, { silent: true }); return true; },
     value: (id) => SELECTS.get(id)?.getValue(),
+    choose: (id, value) => {
+      const s = SELECTS.get(id);
+      if (!s || !s.isOpen) return false;
+      const o = s.options.find((x) => x.value === value);
+      if (!o || o.disabled) return false;
+      choose(s, o);
+      return true;
+    },
+    clear: (id) => { const s = SELECTS.get(id); if (!s) return false; clearSelect(s); return true; },
+    triggerFocused: (id) => { const s = SELECTS.get(id); return !!s && document.activeElement === s.trigger; },
     restore: (versionId) => {
       const doc = currentDoc();
       const v = doc?.versions.find((x) => x.id === versionId);
