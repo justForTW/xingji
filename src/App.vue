@@ -74,7 +74,7 @@ onMounted(async () => {
 
     <aside class="side">
       <div class="brand">
-        <div class="mark" aria-hidden="true">行</div>
+        <img class="mark" alt="" aria-hidden="true" src="/app-icon.png" />
         <div class="brandtext">
           <b>行迹</b>
           <span class="sub">个人工作空间 · 控制台</span>
@@ -229,22 +229,9 @@ onMounted(async () => {
   width: 36px;
   height: 36px;
   flex: none;
-  background: var(--holo-grad);
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 17px;
   border-radius: 10px;
-  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-.mark::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.75), transparent) 4px 4px / 7px 1.5px no-repeat,
-    linear-gradient(180deg, rgba(255, 255, 255, 0.75), transparent) 4px 4px / 1.5px 7px no-repeat;
-  opacity: 0.8;
+  object-fit: cover;
+  box-shadow: 0 6px 18px rgba(15, 20, 26, 0.32);
 }
 .brandtext b {
   font-size: 18px;
