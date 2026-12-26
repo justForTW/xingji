@@ -93,9 +93,22 @@ pub fn next_auto_label(conn: &Connection, document_id: i64) -> Result<String> {
 }
 
 /// 从版本快照手动生成物理副本：在源文件所在目录写 `<stem>_<版本标签>.<ext>`，
-/// 并把该文件的上一版本的生成副本移入 `99-历史版本/`。原工作文件保持不变。
+/// 并把该文件的上一版本的生成副本移入 `<源目录>/<原文件名（去扩展名）>/` 文件夹
+/// （如 03-过程材料/报告/报告_V0.2.docx）。原工作文件保持不变。
 pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<GeneratedVersionFile> {
     let v = version_by_id(conn, version_id)?;
+    // 无上一版本 → 不允许生成（与前端「生成文件」按钮置灰一致）
+    let prev: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT id, label FROM version WHERE document_id = ?1 \
+             AND COALESCE(file_id,-1) = COALESCE(?2,-1) AND id < ?3 ORDER BY id DESC LIMIT 1",
+            params![v.document_id, v.file_id, v.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if prev.is_none() {
+        return Err(AppError::Validation("该版本没有上一版本，无需生成文件".into()));
+    }
     let row: Option<(String, String, i64, i64)> = conn
         .query_row(
             "SELECT w.root_path, pf.relative_path, w.task_id, w.id FROM physical_file pf \
@@ -177,16 +190,8 @@ pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<Gener
         .unwrap_or_else(|_| target.to_string_lossy().into_owned());
     let _ = file::register_generated_copy(conn, ws_id, &copy_rel, &target);
 
-    // 上一版本（同文档 + 同文件、id 更小）的生成副本 → 移入 99-历史版本/
+    // 上一版本（同文档 + 同文件、id 更小）的生成副本 → 移入「源目录/原文件名/」文件夹
     let mut previous_moved: Option<String> = None;
-    let prev: Option<(i64, Option<String>)> = conn
-        .query_row(
-            "SELECT id, label FROM version WHERE document_id = ?1 \
-             AND COALESCE(file_id,-1) = COALESCE(?2,-1) AND id < ?3 ORDER BY id DESC LIMIT 1",
-            params![v.document_id, v.file_id, v.id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
     if let Some((pid, plabel)) = prev {
         let plab = match plabel.as_deref() {
             Some(l) if !l.trim().is_empty() => l.trim().to_string(),
@@ -196,8 +201,8 @@ pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<Gener
         let pname = make_name(&psafe, None);
         let psrc = dir.join(&pname);
         if psrc.exists() && psrc != target {
-            // 历史目录在工作目录根级（与 scan is_history、前端文件夹树一致）
-            let hist_dir = Path::new(&root).join("99-历史版本");
+            // 每个文件一个历史文件夹：源目录/原文件名（去扩展名）/，如 03-过程材料/报告/
+            let hist_dir = dir.join(&stem);
             std::fs::create_dir_all(&hist_dir)?;
             let mut dest = hist_dir.join(&pname);
             if dest.exists() {
@@ -227,6 +232,16 @@ pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<Gener
             } else {
                 std::fs::rename(&psrc, &dest)?;
             }
+            let dest_name = dest
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| pname.clone());
+            // 新位置登记为生成副本：scan 不自动版本化（兼容非 vN 手动标签），原路径随后由扫描标记缺失
+            let hist_rel = Path::new(&rel)
+                .parent()
+                .map(|p| p.join(&stem).join(&dest_name))
+                .unwrap_or_else(|| PathBuf::from(&stem).join(&dest_name));
+            let _ = file::register_generated_copy(conn, ws_id, &hist_rel.to_string_lossy(), &dest);
             previous_moved = Some(dest.to_string_lossy().into_owned());
         }
     }

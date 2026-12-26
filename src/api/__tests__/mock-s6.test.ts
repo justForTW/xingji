@@ -369,7 +369,7 @@ describe('S6 mock —— create_file 新建文件', () => {
 
 
 describe('S7 mock —— generate_version_file 手动生成版本文件', () => {
-  it('源文件同目录生成 原文件名_版本标签.ext；上一版副本移入 99-历史版本/；原文件不变、不新增版本/文档', async () => {
+  it('无上一版本被拒绝；V0.2 生成副本、V0.3 将上一版副本移入「源目录/原文件名/」文件夹；原文件不变、不新增版本/文档', async () => {
     const root = '~/Work/AI赋能研发/AICoding技术侧推广方案'
     const file5Before = (await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })).ok
       ? ((await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })) as { ok: true; data: PhysicalFile[] }).data.find(
@@ -378,52 +378,58 @@ describe('S7 mock —— generate_version_file 手动生成版本文件', () => 
       : null
     expect(file5Before).toBeTruthy()
 
-    // 生成 V0.1 副本（version id=1）
-    const r1 = await invoke<GenerateVersionFileResult>('generate_version_file', { versionId: 1 })
-    expect(r1.ok).toBe(true)
-    if (!r1.ok) return
-    expect(r1.data.versionId).toBe(1)
-    expect(r1.data.fileName).toBe('关于AICoding技术侧推广方案的报告_V0.1.docx')
-    expect(r1.data.path).toBe(`${root}/03-过程材料/关于AICoding技术侧推广方案的报告_V0.1.docx`)
-    expect(r1.data.previousMoved).toBeNull()
-    let files = (await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })).ok
-      ? ((await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })) as { ok: true; data: PhysicalFile[] }).data
-      : []
-    const copy1 = files.find((f) => f.name === '关于AICoding技术侧推广方案的报告_V0.1.docx')!
-    expect(copy1).toBeTruthy()
-    expect(copy1.folder).toBe('03-过程材料')
-    expect(copy1.documentId).toBeNull()
-    expect(copy1.currentVersionLabel).toBeNull()
-    expect(copy1.state).toBe('active')
+    // 最早版本 V0.1（无上一版本）→ 拒绝（与按钮置灰一致）
+    const r0 = await invoke('generate_version_file', { versionId: 1 })
+    expect(r0.ok).toBe(false)
+    if (!r0.ok) expect(r0.error_code).toBe('VALIDATION')
 
-    // 生成 V0.2 副本（version id=2）：上一版 V0.1 副本移入 99-历史版本/
+    // 生成 V0.2 副本（version id=2）：上一版 V0.1 没有生成副本 → 无历史移动
     const r2 = await invoke<GenerateVersionFileResult>('generate_version_file', { versionId: 2 })
     expect(r2.ok).toBe(true)
     if (!r2.ok) return
+    expect(r2.data.versionId).toBe(2)
     expect(r2.data.fileName).toBe('关于AICoding技术侧推广方案的报告_V0.2.docx')
-    expect(r2.data.previousMoved).toBe(
-      `${root}/99-历史版本/关于AICoding技术侧推广方案的报告_V0.1.docx`,
+    expect(r2.data.path).toBe(`${root}/03-过程材料/关于AICoding技术侧推广方案的报告_V0.2.docx`)
+    expect(r2.data.previousMoved).toBeNull()
+    let files = (await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })).ok
+      ? ((await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })) as { ok: true; data: PhysicalFile[] }).data
+      : []
+    const copy2 = files.find((f) => f.name === '关于AICoding技术侧推广方案的报告_V0.2.docx')!
+    expect(copy2).toBeTruthy()
+    expect(copy2.folder).toBe('03-过程材料')
+    expect(copy2.documentId).toBeNull()
+    expect(copy2.currentVersionLabel).toBeNull()
+    expect(copy2.state).toBe('active')
+
+    // 生成 V0.3 副本（version id=3）：上一版 V0.2 副本移入 03-过程材料/<原文件名>/；V0.3 副本生成
+    const r3 = await invoke<GenerateVersionFileResult>('generate_version_file', { versionId: 3 })
+    expect(r3.ok).toBe(true)
+    if (!r3.ok) return
+    expect(r3.data.fileName).toBe('关于AICoding技术侧推广方案的报告_V0.3.docx')
+    expect(r3.data.previousMoved).toBe(
+      `${root}/03-过程材料/关于AICoding技术侧推广方案的报告/关于AICoding技术侧推广方案的报告_V0.2.docx`,
     )
     files = (await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })).ok
       ? ((await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })) as { ok: true; data: PhysicalFile[] }).data
       : []
-    expect(files.some((f) => f.relativePath === '03-过程材料/关于AICoding技术侧推广方案的报告_V0.1.docx')).toBe(false)
-    const hist = await invoke<PhysicalFile[]>('list_files', { taskId: 1, folder: '99-历史版本' })
-    if (hist.ok) {
-      expect(hist.data).toHaveLength(1)
-      expect(hist.data[0].relativePath).toBe(
-        '99-历史版本/关于AICoding技术侧推广方案的报告_V0.1.docx',
-      )
-      expect(hist.data[0].documentId).toBeNull()
-    }
-    expect(files.some((f) => f.name === '关于AICoding技术侧推广方案的报告_V0.2.docx')).toBe(true)
+    expect(files.some((f) => f.relativePath === '03-过程材料/关于AICoding技术侧推广方案的报告_V0.2.docx')).toBe(false)
+    const histFiles = files.filter((f) =>
+      f.relativePath.startsWith('03-过程材料/关于AICoding技术侧推广方案的报告/'),
+    )
+    expect(histFiles).toHaveLength(1)
+    expect(histFiles[0].relativePath).toBe(
+      '03-过程材料/关于AICoding技术侧推广方案的报告/关于AICoding技术侧推广方案的报告_V0.2.docx',
+    )
+    expect(histFiles[0].folder).toBe('03-过程材料')
+    expect(histFiles[0].documentId).toBeNull()
+    expect(files.some((f) => f.name === '关于AICoding技术侧推广方案的报告_V0.3.docx')).toBe(true)
 
-    // 重复生成 V0.2：同内容跳过（不新建、不移历史）
-    const r2again = await invoke<GenerateVersionFileResult>('generate_version_file', { versionId: 2 })
-    expect(r2again.ok).toBe(true)
-    if (r2again.ok) {
-      expect(r2again.data.fileName).toBe('关于AICoding技术侧推广方案的报告_V0.2.docx')
-      expect(r2again.data.previousMoved).toBeNull()
+    // 重复生成 V0.3：同内容跳过（不新建、不移历史）
+    const r3again = await invoke<GenerateVersionFileResult>('generate_version_file', { versionId: 3 })
+    expect(r3again.ok).toBe(true)
+    if (r3again.ok) {
+      expect(r3again.data.fileName).toBe('关于AICoding技术侧推广方案的报告_V0.3.docx')
+      expect(r3again.data.previousMoved).toBeNull()
     }
     const countAfterRepeat = (
       (await invoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })) as {
@@ -432,21 +438,6 @@ describe('S7 mock —— generate_version_file 手动生成版本文件', () => 
       }
     ).data.length
     expect(countAfterRepeat).toBe(files.length)
-
-    // 生成 V0.3（version id=3）：上一版 V0.2 副本移入历史；V0.3 副本生成
-    const r3 = await invoke<GenerateVersionFileResult>('generate_version_file', { versionId: 3 })
-    expect(r3.ok).toBe(true)
-    if (r3.ok) {
-      expect(r3.data.fileName).toBe('关于AICoding技术侧推广方案的报告_V0.3.docx')
-      expect(r3.data.previousMoved).toBe(
-        `${root}/99-历史版本/关于AICoding技术侧推广方案的报告_V0.2.docx`,
-      )
-    }
-    const hist2 = await invoke<PhysicalFile[]>('list_files', { taskId: 1, folder: '99-历史版本' })
-    if (hist2.ok) expect(hist2.data.map((f) => f.name).sort()).toEqual([
-      '关于AICoding技术侧推广方案的报告_V0.1.docx',
-      '关于AICoding技术侧推广方案的报告_V0.2.docx',
-    ])
 
     // 原文件（id=5）mtime/hash 未变；版本链与文档数未被副本影响
     const file5After = (

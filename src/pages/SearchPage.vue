@@ -8,6 +8,7 @@ import { useTopicsStore } from '@/stores/topics'
 import { highlightParts, searchKindLabel, searchTarget } from '@/lib/search'
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
+import AppDatePicker from '@/components/AppDatePicker.vue'
 import VirtualList from '@/components/VirtualList.vue'
 
 const route = useRoute()
@@ -171,9 +172,9 @@ onMounted(async () => {
         <option v-for="t in topics.topics" :key="t.id" :value="t.id">{{ t.name }}</option>
       </select>
       <label class="muted">任务截止</label>
-      <input v-model="from" type="date" aria-label="搜索起始日期" @change="load" />
+      <AppDatePicker v-model="from" aria-label="搜索起始日期" @change="load" />
       <span class="muted">~</span>
-      <input v-model="to" type="date" aria-label="搜索结束日期" @change="load" />
+      <AppDatePicker v-model="to" aria-label="搜索结束日期" @change="load" />
       <button type="button" class="ghost" @click="resetFilters">重置筛选</button>
       <span v-if="selectedKinds.length === 0" class="muted">未选类型 = 搜索全部类型</span>
     </div>

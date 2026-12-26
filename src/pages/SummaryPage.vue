@@ -18,6 +18,7 @@ import { PERIOD_KINDS, defaultPeriodRange, isValidDateStr, periodKindLabel } fro
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
+import AppDatePicker from '@/components/AppDatePicker.vue'
 
 type SectionKey = 'keyProgress' | 'results' | 'modifications' | 'risks' | 'nextPlan'
 
@@ -349,9 +350,9 @@ async function saveEdit() {
         </button>
       </div>
       <label class="muted">起</label>
-      <input v-model="start" type="date" aria-label="起始日期" />
+      <AppDatePicker v-model="start" aria-label="起始日期" />
       <label class="muted">止</label>
-      <input v-model="end" type="date" aria-label="结束日期" />
+      <AppDatePicker v-model="end" aria-label="结束日期" />
       <button type="button" @click="resetRange">按周期默认</button>
       <span class="muted">默认上一个完整周期，可自定义起止</span>
     </div>

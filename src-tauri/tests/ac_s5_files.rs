@@ -102,35 +102,51 @@ fn generate_version_file_copies_version_and_moves_previous() {
         .unwrap()
         .document_id
         .unwrap();
+    // 三次修改 → v1/v2/v3
     std::fs::write(&f, "第二版-更长").unwrap();
+    scan(&conn, t.id);
+    std::fs::write(&f, "第三版").unwrap();
     scan(&conn, t.id);
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let versions = version::list_versions(&conn, doc, None).unwrap();
-    let v2_id = versions[0].id;
-    let v1_id = versions[1].id;
+    assert_eq!(versions.len(), 3);
+    let v3_id = versions[0].id;
+    let v2_id = versions[1].id;
+    let v1_id = versions[2].id;
 
-    // 生成 v1 副本：同目录 note_<日期>_v1.txt，内容为第一版；原文件仍为第二版
-    let r1 = version::generate_version_file(&conn, v1_id).unwrap();
+    // 无上一版本（v1）→ 不允许生成（与前端「生成文件」按钮置灰一致）
+    let e = version::generate_version_file(&conn, v1_id).unwrap_err();
+    assert!(e.to_string().contains("没有上一版本"), "err: {e}");
     let p1 = w.join("01-任务要求").join(format!("note_{today}_v1.txt"));
-    assert_eq!(r1.path, p1.to_string_lossy());
-    assert_eq!(std::fs::read_to_string(&p1).unwrap(), "第一版");
-    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长");
-    assert!(r1.previous_moved.is_none());
+    assert!(!p1.exists(), "无上一版本不应生成副本");
 
-    // 生成 v2 副本：v2 副本生成；v1 副本移入 99-历史版本/；原文件不变
+    // 生成 v2 副本：源目录出现 note_<日期>_v2.txt；上一版本 v1 无副本可移；原文件仍为第三版
     let r2 = version::generate_version_file(&conn, v2_id).unwrap();
     let p2 = w.join("01-任务要求").join(format!("note_{today}_v2.txt"));
-    assert!(p2.exists(), "v2 副本应生成在源文件目录");
+    assert_eq!(r2.path, p2.to_string_lossy());
     assert_eq!(std::fs::read_to_string(&p2).unwrap(), "第二版-更长");
-    assert!(!p1.exists(), "上一版本副本应移出工作目录");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第三版");
+    assert!(r2.previous_moved.is_none());
+
+    // 生成 v3 副本：v3 副本生成；上一版 v2 副本移入根级 99-历史版本/；原文件不变
+    let r3 = version::generate_version_file(&conn, v3_id).unwrap();
+    let p3 = w.join("01-任务要求").join(format!("note_{today}_v3.txt"));
+    assert!(p3.exists(), "v3 副本应生成在源文件目录");
+    assert_eq!(std::fs::read_to_string(&p3).unwrap(), "第三版");
+    assert!(!p2.exists(), "上一版本副本应移出工作目录");
+    // 历史文件夹：源目录/原文件名（去扩展名）/上一版副本
     let moved = w
-        .join("99-历史版本")
-        .join(format!("note_{today}_v1.txt"));
-    assert!(moved.exists(), "上一版本副本应移入 99-历史版本: {}", moved.display());
-    assert_eq!(std::fs::read_to_string(&moved).unwrap(), "第一版");
-    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长", "原工作文件不变");
+        .join("01-任务要求")
+        .join("note")
+        .join(format!("note_{today}_v2.txt"));
+    assert!(moved.exists(), "上一版本副本应移入 01-任务要求/note/: {}", moved.display());
+    assert_eq!(std::fs::read_to_string(&moved).unwrap(), "第二版-更长");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第三版", "原工作文件不变");
     assert!(
-        r2.previous_moved.as_deref().map(|p| p.ends_with(&format!("note_{today}_v1.txt"))).unwrap_or(false),
+        r3.previous_moved
+            .as_deref()
+            .map(|p| p.ends_with(&format!("note_{today}_v2.txt")))
+            .unwrap_or(false),
         "previousMoved 应指向移入历史目录的上一版本副本"
     );
 
@@ -138,10 +154,16 @@ fn generate_version_file_copies_version_and_moves_previous() {
     let files = file::list_files(&conn, t.id, None, None, false).unwrap();
     let gen_file = files
         .iter()
-        .find(|x| x.relative_path.ends_with(&format!("note_{today}_v2.txt")))
+        .find(|x| x.relative_path.ends_with(&format!("note_{today}_v3.txt")))
         .expect("生成副本应出现在文件列表");
     assert!(gen_file.document_id.is_none(), "生成副本不应自动建文档");
-    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 2, "版本链不应被副本影响");
+    // 移入历史文件夹的上一版副本同样只登记、不自动版本化
+    let moved_file = files
+        .iter()
+        .find(|x| x.relative_path.ends_with(&format!("note/note_{today}_v2.txt")))
+        .expect("历史副本应出现在文件列表");
+    assert!(moved_file.document_id.is_none(), "历史副本不应自动建文档");
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 3, "版本链不应被副本影响");
 }
 
 #[test]

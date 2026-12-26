@@ -18,6 +18,7 @@ import { confirm } from '@/components/confirm'
 import ProgressBar from '@/components/ProgressBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
+import AppDatePicker from '@/components/AppDatePicker.vue'
 import FolderTree from '@/components/FolderTree.vue'
 import FileTable from '@/components/FileTable.vue'
 import VersionTable from '@/components/VersionTable.vue'
@@ -43,7 +44,6 @@ const FILE_FOLDERS = [
   { key: '02-参考资料', label: '02-参考资料' },
   { key: '03-过程材料', label: '03-过程材料' },
   { key: '04-正式成果', label: '04-正式成果' },
-  { key: '99-历史版本', label: '99-历史版本' },
 ]
 
 const route = useRoute()
@@ -489,7 +489,7 @@ const fileDeleteTarget = ref<PhysicalFile | null>(null)
 const fileDeleteBusy = ref(false)
 const fileDeleteError = ref('')
 
-// S7：手动生成版本文件（副本生成 + 上一版移入 99-历史版本）
+// S7：手动生成版本文件（副本生成 + 上一版移入「源目录/原文件名/」文件夹）
 const generatingVersionId = ref<number | null>(null)
 
 function openNewFile() {
@@ -925,7 +925,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
       </label>
       <label>
         形成时间
-        <input v-model="markResultForm.formedAt" type="date" />
+        <AppDatePicker v-model="markResultForm.formedAt" aria-label="形成时间" />
       </label>
       <label class="wide">
         用途说明

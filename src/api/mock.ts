@@ -4051,6 +4051,14 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const vid = Number(args.versionId)
       const v = db.versions.find((x) => x.id === vid)
       if (!v) return err('NOT_FOUND', '版本不存在')
+      // 无上一版本 → 不允许生成（与「生成文件」按钮置灰、后端校验一致）
+      const hasPrevVersion = db.versions.some(
+        (x) =>
+          x.documentId === v.documentId &&
+          (x.fileId ?? -1) === (v.fileId ?? -1) &&
+          x.id < v.id,
+      )
+      if (!hasPrevVersion) return err('VALIDATION', '该版本没有上一版本，无需生成文件')
       // 定位源文件：version.file_id；缺失时回退到文档首个 active 文件（与后端一致）
       let src = v.fileId != null ? db.physicalFiles.find((x) => x.id === v.fileId) : undefined
       if (!src) {
@@ -4118,7 +4126,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         db.physicalFiles.push(genFile)
       }
 
-      // 上一版本（同文档 + 同 file_id、id 更小）的生成副本：若仍在源文件同目录 → 移入 99-历史版本/
+      // 上一版本（同文档 + 同 file_id、id 更小）的生成副本：若仍在源文件同目录 → 移入「源目录/原文件名/」文件夹
       let previousMoved: string | null = null
       const prev = db.versions
         .filter(
@@ -4132,11 +4140,13 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         const plabel = prev.label && prev.label.trim() ? prev.label.trim() : `v${prev.id}`
         const psafe = sanitizeName(plabel) || `v${prev.id}`
         const pname = makeName(psafe)
+        const histRel = (name: string): string => (dir ? `${dir}/${stem}/${name}` : `${stem}/${name}`)
         const psrc = db.physicalFiles.find(
           (x) => x.workspaceId === ws!.id && x.relativePath === relOf(dir, pname),
         )
         if (psrc && psrc.id !== genFile.id) {
-          let destRel = `99-历史版本/${pname}`
+          let destRel = histRel(pname)
+          let destName = pname
           const dest = db.physicalFiles.find(
             (x) => x.workspaceId === ws!.id && x.relativePath === destRel,
           )
@@ -4147,22 +4157,23 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
             } else {
               let n = 2
               while (true) {
-                const cn = makeName(psafe, n)
-                const cr = `99-历史版本/${cn}`
+                const cand = makeName(psafe, n)
+                const cr = histRel(cand)
                 if (!db.physicalFiles.some((x) => x.workspaceId === ws!.id && x.relativePath === cr)) {
                   destRel = cr
+                  destName = cand
                   break
                 }
                 n += 1
               }
-              psrc.folder = '99-历史版本'
+              psrc.folder = dir
               psrc.relativePath = destRel
-              psrc.name = destRel.slice('99-历史版本/'.length)
+              psrc.name = destName
             }
           } else {
-            psrc.folder = '99-历史版本'
+            psrc.folder = dir
             psrc.relativePath = destRel
-            psrc.name = pname
+            psrc.name = destName
           }
           previousMoved = `${ws.rootPath}/${destRel}`
         }

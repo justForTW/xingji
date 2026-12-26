@@ -8,6 +8,7 @@ import { STATUS_DOT } from '@/lib/meta'
 import { currentMonth, monthRange, todayStr } from '@/lib/dates'
 import { toast } from '@/components/toast'
 import ExportTasksModal from '@/components/ExportTasksModal.vue'
+import AppDatePicker from '@/components/AppDatePicker.vue'
 
 const topics = useTopicsStore()
 
@@ -151,9 +152,9 @@ const exportPreset = computed(() => ({
 
   <div class="panel toolbar statfilter">
     <label class="muted">起</label>
-    <input v-model="from" type="date" aria-label="统计起始日期" />
+    <AppDatePicker v-model="from" aria-label="统计起始日期" />
     <label class="muted">止</label>
-    <input v-model="to" type="date" aria-label="统计结束日期" />
+    <AppDatePicker v-model="to" aria-label="统计结束日期" />
     <label class="muted">专题</label>
     <select v-model="topicId" aria-label="统计专题">
       <option :value="null">全部专题</option>

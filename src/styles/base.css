@@ -450,6 +450,9 @@ input.search {
   font-weight: 600;
   color: var(--text-strong);
 }
+.formgrid label .adp {
+  width: 100%;
+}
 .wide {
   grid-column: 1 / -1;
 }

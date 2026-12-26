@@ -4,6 +4,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { FolderStrategy, Priority, TaskStatus, Topic } from '@/api/types'
 import { isTauri } from '@/api/client'
 import AppModal from './AppModal.vue'
+import AppDatePicker from './AppDatePicker.vue'
 import type { TaskFormPayload } from './forms'
 
 const props = withDefaults(defineProps<{ open: boolean; topics: Topic[]; presetStatus?: TaskStatus }>(), {
@@ -96,7 +97,7 @@ function onSubmit() {
       </label>
       <label>
         截止日期
-        <input v-model="form.dueAt" type="date" />
+        <AppDatePicker v-model="form.dueAt" aria-label="截止日期" />
       </label>
       <label>
         优先级

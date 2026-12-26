@@ -47,11 +47,15 @@ export function shortVersionLabel(label: string | null | undefined): string {
   return m ? m[1] : label
 }
 
-/** 从绝对/相对路径中截出 99-历史版本/… 的相对定位；无则原样返回（统一为正斜杠）。 */
+/** 从绝对/相对路径中截出历史版本的相对定位（统一为正斜杠）。 */
 export function historyLocator(path: string): string {
   const norm = path.replace(/\\/g, '/')
+  // 旧结构（根级 99-历史版本/…）保持原样截取
   const i = norm.indexOf('99-历史版本')
-  return i >= 0 ? norm.slice(i) : norm
+  if (i >= 0) return norm.slice(i)
+  // 新结构：<源目录>/<原文件名>/<版本文件> → 展示「原文件名/版本文件」
+  const parts = norm.split('/').filter(Boolean)
+  return parts.length >= 2 ? parts.slice(-2).join('/') : norm
 }
 
 /** S7：生成版本文件结果 → toast 文案（生成路径 + 上一版是否移入历史）。 */

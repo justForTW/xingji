@@ -76,7 +76,7 @@ beforeEach(() => {
 })
 
 describe('S7 版本中心 —— 生成文件', () => {
-  it('生成 V0.3 副本 → 源文件同目录；再生成 V0.4 → 上一版 V0.3 副本移入 99-历史版本/；toast 显示路径与历史移动', async () => {
+  it('生成 V0.3 副本 → 源文件同目录；再生成 V0.4 → 上一版 V0.3 副本移入「原文件名」文件夹；toast 显示路径与历史移动', async () => {
     const { wrapper } = await mountWith(VersionsRoot, '/versions')
     const files = useFilesStore()
     const versions = useVersionsStore()
@@ -105,7 +105,7 @@ describe('S7 版本中心 —— 生成文件', () => {
     expect(copy3.documentId).toBeNull()
     expect(files.files.some((f) => f.name === `${BASE_NAME}_V0.3.docx`)).toBe(true)
 
-    // 2) 生成 V0.4：V0.4 副本生成；上一版 V0.3 副本移入 99-历史版本/
+    // 2) 生成 V0.4：V0.4 副本生成；上一版 V0.3 副本移入「源目录/原文件名/」文件夹
     await clickGenerate(wrapper, 'V0.4')
     expect(spy).toHaveBeenCalledWith(4)
     await vi.waitFor(
@@ -117,18 +117,20 @@ describe('S7 版本中心 —— 生成文件', () => {
     )
     toast = toastText()
     expect(toast).toContain(`${ROOT}/03-过程材料/${BASE_NAME}_V0.4.docx`)
-    expect(toast).toContain(`99-历史版本/${BASE_NAME}_V0.3.docx`)
+    expect(toast).toContain(`${BASE_NAME}/${BASE_NAME}_V0.3.docx`)
 
-    // 文件列表反映：V0.4 副本在源目录；V0.3 副本移入根级 99-历史版本/
+    // 文件列表反映：V0.4 副本在源目录；V0.3 副本移入 03-过程材料/<原文件名>/
     filesNow = (await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })).ok
       ? ((await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })) as { ok: true; data: PhysicalFile[] }).data
       : []
     expect(filesNow.some((f) => f.relativePath === `03-过程材料/${BASE_NAME}_V0.4.docx`)).toBe(true)
     expect(filesNow.some((f) => f.relativePath === `03-过程材料/${BASE_NAME}_V0.3.docx`)).toBe(false)
-    const hist = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, folder: '99-历史版本' })
-    if (hist.ok) {
-      expect(hist.data.map((f) => f.name)).toEqual([`${BASE_NAME}_V0.3.docx`])
-    }
+    const histFile = filesNow.find(
+      (f) => f.relativePath === `03-过程材料/${BASE_NAME}/${BASE_NAME}_V0.3.docx`,
+    )
+    expect(histFile).toBeTruthy()
+    expect(histFile!.folder).toBe('03-过程材料')
+    expect(histFile!.documentId).toBeNull()
     // 原文件不变；版本链/文档数不被副本影响
     const orig = filesNow.find((f) => f.id === 5)!
     expect(orig.relativePath).toBe(`03-过程材料/${BASE_NAME}.docx`)
@@ -142,8 +144,14 @@ describe('S7 版本中心 —— 生成文件', () => {
     }
     expect(versions.versions).toHaveLength(4)
     expect(wrapper.findAll('tbody tr')).toHaveLength(4)
-    // 文件刷新后 99-历史版本 也进入 store
-    expect(files.files.some((f) => f.folder === '99-历史版本' && f.name === `${BASE_NAME}_V0.3.docx`)).toBe(true)
+    // 文件刷新后历史副本也进入 store（位于 03-过程材料/报告名/ 下）
+    expect(
+      files.files.some(
+        (f) =>
+          f.relativePath === `03-过程材料/${BASE_NAME}/${BASE_NAME}_V0.3.docx` &&
+          f.folder === '03-过程材料',
+      ),
+    ).toBe(true)
     wrapper.unmount()
   })
 
@@ -152,8 +160,15 @@ describe('S7 版本中心 —— 生成文件', () => {
     // 先正常生成 V0.2、V0.3 → V0.2 移入历史
     await clickGenerate(wrapper, 'V0.2')
     await clickGenerate(wrapper, 'V0.3')
-    const st = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, folder: '99-历史版本' })
-    if (st.ok) expect(st.data.map((f) => f.name)).toEqual([`${BASE_NAME}_V0.2.docx`])
+    let allAfter = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })
+    if (allAfter.ok) {
+      expect(
+        allAfter.data.some(
+          (f) => f.relativePath === `03-过程材料/${BASE_NAME}/${BASE_NAME}_V0.2.docx`,
+        ),
+      ).toBe(true)
+      expect(allAfter.data.filter((f) => f.name === `${BASE_NAME}_V0.2.docx`)).toHaveLength(1)
+    }
 
     // 重复生成 V0.3：同内容跳过；不再移动历史
     await clickGenerate(wrapper, 'V0.3')
@@ -164,11 +179,10 @@ describe('S7 版本中心 —— 生成文件', () => {
       },
       { timeout: 1500, interval: 30 },
     )
-    const hist = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, folder: '99-历史版本' })
-    if (hist.ok) expect(hist.data.map((f) => f.name)).toEqual([`${BASE_NAME}_V0.2.docx`])
-    const all = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })
-    if (all.ok) {
-      expect(all.data.filter((f) => f.name === `${BASE_NAME}_V0.3.docx`)).toHaveLength(1)
+    allAfter = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })
+    if (allAfter.ok) {
+      expect(allAfter.data.filter((f) => f.name === `${BASE_NAME}_V0.2.docx`)).toHaveLength(1)
+      expect(allAfter.data.filter((f) => f.name === `${BASE_NAME}_V0.3.docx`)).toHaveLength(1)
     }
 
     // 失败路径：mock 抛 NOT_FOUND → error toast，按钮恢复可点
@@ -186,6 +200,23 @@ describe('S7 版本中心 —— 生成文件', () => {
     expect(spy).toHaveBeenCalledWith(4)
     expect(wrapper.findAll('button').some((b) => b.text() === '生成文件')).toBe(true)
     expect(wrapper.findAll('button').some((b) => b.text() === '生成中…')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('最早版本（无上一版本）：「生成文件」置灰；mock 拒绝生成', async () => {
+    const { wrapper } = await mountWith(VersionsRoot, '/versions')
+    const row = versionRow(wrapper, 'V0.1')
+    const gen = row.findAll('td.ops button').find((b) => b.text() === '生成文件')!
+    expect(gen.attributes('disabled')).toBeDefined()
+    expect(gen.attributes('title')).toContain('没有上一版本')
+    // 置灰的按钮不触发请求（toast 可能有上一条用例残留，故用 spy 校验未调用）
+    const spy = vi.spyOn(client, 'generate_version_file')
+    await gen.trigger('click')
+    for (let i = 0; i < 4; i++) await flushPromises()
+    expect(spy).not.toHaveBeenCalled()
+    const res = await mockInvoke('generate_version_file', { versionId: 1 })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error_code).toBe('VALIDATION')
     wrapper.unmount()
   })
 })
@@ -225,7 +256,7 @@ describe('S7 任务详情「文档版本」—— 生成文件', () => {
     wrapper.unmount()
   })
 
-  it('生成 V0.3 后再生成 V0.4：toast 提示上一版移入 99-历史版本/', async () => {
+  it('生成 V0.3 后再生成 V0.4：toast 提示上一版移入「原文件名」文件夹', async () => {
     const { wrapper } = await mountWith(DetailRoot, '/task/1?tab=文档版本')
     await clickGenerate(wrapper, 'V0.3')
     await clickGenerate(wrapper, 'V0.4')
@@ -236,9 +267,15 @@ describe('S7 任务详情「文档版本」—— 生成文件', () => {
       },
       { timeout: 2000, interval: 30 },
     )
-    expect(toastText()).toContain(`99-历史版本/${BASE_NAME}_V0.3.docx`)
-    const hist = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, folder: '99-历史版本' })
-    if (hist.ok) expect(hist.data.map((f) => f.name)).toEqual([`${BASE_NAME}_V0.3.docx`])
+    expect(toastText()).toContain(`${BASE_NAME}/${BASE_NAME}_V0.3.docx`)
+    const allAfter = await mockInvoke<PhysicalFile[]>('list_files', { taskId: 1, includeMissing: true })
+    if (allAfter.ok) {
+      expect(
+        allAfter.data.some(
+          (f) => f.relativePath === `03-过程材料/${BASE_NAME}/${BASE_NAME}_V0.3.docx`,
+        ),
+      ).toBe(true)
+    }
     wrapper.unmount()
   })
 })

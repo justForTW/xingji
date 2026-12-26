@@ -60,7 +60,7 @@ const compareDiff = ref<VersionDiff | null>(null)
 const pendingVersionId = ref<number | null>(null)
 const pendingShowVersionId = ref<number | null>(null)
 
-// S7：手动生成版本副本（原文件同目录；上一版副本移入 99-历史版本/）
+// S7：手动生成版本副本（原文件同目录；上一版副本移入「源目录/原文件名/」文件夹）
 const generatingId = ref<number | null>(null)
 
 const docFiles = computed(() => filesStore.files.filter((f) => f.documentId === documentId.value))

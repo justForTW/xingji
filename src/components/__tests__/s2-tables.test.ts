@@ -74,25 +74,37 @@ describe('VersionTable 版本表', () => {
   })
 
   it('点击恢复 emit restore；点击生成文件 emit generate-file', async () => {
-    const wrapper = mount(VersionTable, { props: { versions: [version()] } })
+    // 两个版本：V0.4 的上一版本是 V0.3 → 可对比、可生成文件
+    const prev = version({ id: 2, label: 'V0.3', isCurrent: false, blobHash: 'sha256-y' })
+    const wrapper = mount(VersionTable, { props: { versions: [version(), prev] } })
     const find = (label: string) => wrapper.findAll('button').find((b) => b.text() === label)!
     await find('恢复').trigger('click')
     expect(wrapper.emitted('restore')).toBeTruthy()
     expect(wrapper.emitted('restore')![0]).toEqual([version()])
 
     // S7：操作列「生成文件」在详情/恢复/对比旁
-    const labels = wrapper.findAll('td.ops button').map((b) => b.text())
-    expect(labels).toEqual(['详情', '恢复', '生成文件'])
+    const labels = wrapper.findAll('tbody tr')[0].findAll('td.ops button').map((b) => b.text())
+    expect(labels).toEqual(['详情', '恢复', '对比', '生成文件'])
     await find('生成文件').trigger('click')
     expect(wrapper.emitted('generate-file')).toBeTruthy()
     expect(wrapper.emitted('generate-file')![0]).toEqual([version()])
   })
 
+  it('无上一版本时「生成文件」置灰且不触发（仅剩详情/恢复）', async () => {
+    const wrapper = mount(VersionTable, { props: { versions: [version()] } })
+    const gen = wrapper.findAll('td.ops button').find((b) => b.text() === '生成文件')!
+    expect(gen.attributes('disabled')).toBeDefined()
+    expect(gen.attributes('title')).toContain('没有上一版本')
+    await gen.trigger('click')
+    expect(wrapper.emitted('generate-file')).toBeFalsy()
+  })
+
   it('生成中状态：按钮显示「生成中…」并禁用，避免重复触发', async () => {
-    const wrapper = mount(VersionTable, { props: { versions: [version()], generatingId: 1 } })
+    const prev = version({ id: 2, label: 'V0.3', isCurrent: false, blobHash: 'sha256-y' })
+    const wrapper = mount(VersionTable, { props: { versions: [version(), prev], generatingId: 1 } })
     const btn = wrapper.findAll('button').find((b) => b.text() === '生成中…')!
     expect(btn).toBeTruthy()
     expect(btn.attributes('disabled')).toBeDefined()
-    expect(wrapper.findAll('td.ops button').map((b) => b.text())).toEqual(['详情', '恢复', '生成中…'])
+    expect(wrapper.findAll('tbody tr')[0].findAll('td.ops button').map((b) => b.text())).toEqual(['详情', '恢复', '对比', '生成中…'])
   })
 })

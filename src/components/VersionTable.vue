@@ -158,8 +158,12 @@ const rows = computed(() =>
             <button
               class="ghost op op-gen"
               type="button"
-              :disabled="generatingId != null"
-              :title="`按该版本内容生成副本文件到源文件目录（${row.v.label ?? `v${row.v.id}`}）`"
+              :disabled="!row.prev || generatingId != null"
+              :title="
+                !row.prev
+                  ? '该版本没有上一版本，无需生成文件'
+                  : `按该版本内容生成副本文件到源文件目录（${row.v.label ?? `v${row.v.id}`}）；上一版本副本将移入「原文件名」文件夹`
+              "
               @click="emit('generate-file', row.v)"
             >
               {{ generatingId === row.v.id ? '生成中…' : '生成文件' }}

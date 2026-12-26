@@ -16,6 +16,29 @@ function findDomButton(label: string): HTMLButtonElement | undefined {
   ) as HTMLButtonElement | undefined
 }
 
+/** 通过自绘日期选择器 UI 选日期（打开面板 → 必要时翻月 → 点目标日）。 */
+async function pickDate(label: string, iso: string) {
+  const trigger = document.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement
+  expect(trigger).toBeTruthy()
+  trigger.click()
+  await flushPromises()
+  const targetYm = iso.slice(0, 7)
+  for (let i = 0; i < 36; i++) {
+    const title = document.querySelector('.adp-panel .adp-title') as HTMLElement | null
+    if (!title || title.dataset.ym === targetYm) break
+    const goingBack = targetYm < title.dataset.ym!
+    const btn = document.querySelector(
+      `.adp-panel button[aria-label="${goingBack ? '上个月' : '下个月'}"]`,
+    ) as HTMLButtonElement
+    btn.click()
+    await flushPromises()
+  }
+  const cell = document.querySelector(`.adp-panel [data-date="${iso}"]`) as HTMLButtonElement
+  expect(cell).toBeTruthy()
+  cell.click()
+  await flushPromises()
+}
+
 beforeEach(() => {
   resetMockDb()
   vi.useFakeTimers({ now: new Date('2026-12-25T09:00:00'), toFake: ['Date'] })
@@ -89,8 +112,8 @@ describe('StatsPage 工作统计页', () => {
     const resetBtn = wrapper.findAll('button').find((b) => b.text() === '重置')!
     await resetBtn.trigger('click')
     await flushPromises()
-    await wrapper.find('input[aria-label="统计起始日期"]').setValue('2026-12-22')
-    await wrapper.find('input[aria-label="统计结束日期"]').setValue('2026-12-22')
+    await pickDate('统计起始日期', '2026-12-22')
+    await pickDate('统计结束日期', '2026-12-22')
     const queryBtn = wrapper.findAll('button').find((b) => b.text() === '查询')!
     await queryBtn.trigger('click')
     await flushPromises()
@@ -109,8 +132,8 @@ describe('StatsPage 工作统计页', () => {
   it('按当前筛选导出任务（ExportTasksModal → export_tasks）', async () => {
     const wrapper = await mountPage()
     // 先筛到 2026-12-22 单日（2 项已完成任务）
-    await wrapper.find('input[aria-label="统计起始日期"]').setValue('2026-12-22')
-    await wrapper.find('input[aria-label="统计结束日期"]').setValue('2026-12-22')
+    await pickDate('统计起始日期', '2026-12-22')
+    await pickDate('统计结束日期', '2026-12-22')
     await wrapper.findAll('button').find((b) => b.text() === '查询')!.trigger('click')
     await flushPromises()
     await flushPromises()

@@ -7,6 +7,7 @@ import { client, errorMessage, isTauri } from '@/api/client'
 import { useConfigStore } from '@/stores/config'
 import { toast } from '@/components/toast'
 import AppModal from './AppModal.vue'
+import AppDatePicker from './AppDatePicker.vue'
 
 export interface ExportPreset {
   topicId?: number | null
@@ -130,11 +131,11 @@ async function submit() {
       </label>
       <label>
         起始日期（按截止日期）
-        <input v-model="form.from" type="date" aria-label="导出起始日期" />
+        <AppDatePicker v-model="form.from" aria-label="导出起始日期" />
       </label>
       <label>
         结束日期（按截止日期）
-        <input v-model="form.to" type="date" aria-label="导出结束日期" />
+        <AppDatePicker v-model="form.to" aria-label="导出结束日期" />
       </label>
       <label>
         导出格式

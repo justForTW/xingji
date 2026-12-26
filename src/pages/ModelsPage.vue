@@ -7,6 +7,7 @@ import { formatFailureRate, formatLatency, formatTokens } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import AppModal from '@/components/AppModal.vue'
+import AppDatePicker from '@/components/AppDatePicker.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 type Tab = '模型服务' | '场景配置' | '用量监测'
@@ -450,9 +451,9 @@ function scenarioLabel(s: ModelScenario): string {
           <option v-for="s in SCENARIOS" :key="s.key" :value="s.key">{{ s.label }}</option>
         </select>
         <label class="muted">从</label>
-        <input v-model="metricFrom" type="date" aria-label="起始日期" />
+        <AppDatePicker v-model="metricFrom" aria-label="起始日期" />
         <label class="muted">至</label>
-        <input v-model="metricTo" type="date" aria-label="结束日期" />
+        <AppDatePicker v-model="metricTo" aria-label="结束日期" />
         <button @click="loadMetrics">刷新</button>
       </div>
 

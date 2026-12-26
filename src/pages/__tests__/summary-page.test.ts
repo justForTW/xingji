@@ -48,6 +48,29 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement | undefi
   ) as HTMLButtonElement | undefined
 }
 
+/** 通过自绘日期选择器 UI 选日期（打开面板 → 必要时翻月 → 点目标日）。 */
+async function pickDate(label: string, iso: string) {
+  const trigger = document.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement
+  expect(trigger).toBeTruthy()
+  trigger.click()
+  await flushPromises()
+  const targetYm = iso.slice(0, 7)
+  for (let i = 0; i < 36; i++) {
+    const title = document.querySelector('.adp-panel .adp-title') as HTMLElement | null
+    if (!title || title.dataset.ym === targetYm) break
+    const goingBack = targetYm < title.dataset.ym!
+    const btn = document.querySelector(
+      `.adp-panel button[aria-label="${goingBack ? '上个月' : '下个月'}"]`,
+    ) as HTMLButtonElement
+    btn.click()
+    await flushPromises()
+  }
+  const cell = document.querySelector(`.adp-panel [data-date="${iso}"]`) as HTMLButtonElement
+  expect(cell).toBeTruthy()
+  cell.click()
+  await flushPromises()
+}
+
 beforeEach(() => {
   resetMockDb()
   setActivePinia(createPinia())
@@ -113,8 +136,8 @@ describe('SummaryPage 工作总结页', () => {
 
   it('选择自定义起止并生成：job 进度→完成后自动选中新总结', async () => {
     const { wrapper } = await mountPage()
-    await wrapper.find('input[aria-label="起始日期"]').setValue('2026-12-14')
-    await wrapper.find('input[aria-label="结束日期"]').setValue('2026-12-20')
+    await pickDate('起始日期', '2026-12-14')
+    await pickDate('结束日期', '2026-12-20')
 
     const genBtn = wrapper.findAll('button').find((b) => b.text() === '生成周期总结')!
     expect(genBtn.attributes('disabled')).toBeUndefined()
