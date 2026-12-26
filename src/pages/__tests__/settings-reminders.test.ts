@@ -6,6 +6,7 @@ import { mockInvoke, resetMockDb } from '@/api/mock'
 import { useConfigStore } from '@/stores/config'
 import App from '@/App.vue'
 import SettingsPage from '@/pages/SettingsPage.vue'
+import { toggleAppSwitch } from './app-controls'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -56,7 +57,8 @@ describe('SettingsPage S5 —— 提醒开关（set_reminder_config）', () => {
     expect(wrapper.find('button[aria-label="提醒"] .badge').text()).toBe('6')
 
     // 关闭提醒
-    await wrapper.find('select[aria-label="启用提醒"]').setValue('false')
+    await toggleAppSwitch(wrapper.element, '启用提醒')
+    expect(wrapper.find('button[role="switch"][aria-label="启用提醒"]').attributes('aria-checked')).toBe('false')
     await wrapper.findAll('button').find((b) => b.text() === '保存提醒设置')!.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -72,7 +74,8 @@ describe('SettingsPage S5 —— 提醒开关（set_reminder_config）', () => {
     if (list.ok) expect(list.data).toHaveLength(0)
 
     // 重新开启
-    await wrapper.find('select[aria-label="启用提醒"]').setValue('true')
+    await toggleAppSwitch(wrapper.element, '启用提醒')
+    expect(wrapper.find('button[role="switch"][aria-label="启用提醒"]').attributes('aria-checked')).toBe('true')
     await wrapper.findAll('button').find((b) => b.text() === '保存提醒设置')!.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -88,7 +91,8 @@ describe('SettingsPage S5 —— 提醒开关（set_reminder_config）', () => {
 
     // 临期阈值 5 天 + 开启系统通知
     await wrapper.find('input[aria-label="临期阈值"]').setValue('5')
-    await wrapper.find('select[aria-label="系统通知"]').setValue('true')
+    await toggleAppSwitch(wrapper.element, '系统通知')
+    expect(wrapper.find('button[role="switch"][aria-label="系统通知"]').attributes('aria-checked')).toBe('true')
     await wrapper.findAll('button').find((b) => b.text() === '保存提醒设置')!.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -122,6 +126,47 @@ describe('SettingsPage S5 —— 提醒开关（set_reminder_config）', () => {
     expect(configStore.config?.dueSoonDays).toBe(5)
     const cfg = await mockInvoke<{ dueSoonDays: number }>('get_config', {})
     if (cfg.ok) expect(cfg.data.dueSoonDays).toBe(5)
+    wrapper.unmount()
+  })
+
+  it('自动快照 Switch 仍由「保存版本策略」提交；关闭提醒联动禁用并清空系统通知', async () => {
+    const { wrapper } = await mountApp()
+    const configStore = useConfigStore()
+
+    // 自动快照：切换只改表单，不立即落库；点击保存才提交（保留原提交方式）
+    expect(configStore.config?.versionAutoSave).toBe(true)
+    await toggleAppSwitch(wrapper.element, '自动快照')
+    expect(wrapper.find('button[role="switch"][aria-label="自动快照"]').attributes('aria-checked')).toBe('false')
+    expect(configStore.config?.versionAutoSave).toBe(true)
+    await wrapper.findAll('button').find((b) => b.text() === '保存版本策略')!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+    expect(configStore.config?.versionAutoSave).toBe(false)
+    const cfg = await mockInvoke<{ versionAutoSave: boolean }>('get_config', {})
+    if (cfg.ok) expect(cfg.data.versionAutoSave).toBe(false)
+
+    // 系统通知开启后：关闭「启用提醒」→ 系统通知联动关闭并禁用
+    await toggleAppSwitch(wrapper.element, '系统通知')
+    expect(wrapper.find('button[role="switch"][aria-label="系统通知"]').attributes('aria-checked')).toBe('true')
+    await toggleAppSwitch(wrapper.element, '启用提醒')
+    const sys = wrapper.find('button[role="switch"][aria-label="系统通知"]')
+    expect(sys.attributes('aria-checked')).toBe('false')
+    expect(sys.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('启用提醒关闭时不可开启系统通知')
+
+    await wrapper.findAll('button').find((b) => b.text() === '保存提醒设置')!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+    expect(configStore.config?.reminderEnabled).toBe(false)
+    expect(configStore.config?.systemNotifications).toBe(false)
+
+    // 重新开启提醒后，系统通知恢复可操作（保持关闭，不自动重新开启）
+    await toggleAppSwitch(wrapper.element, '启用提醒')
+    const sysAgain = wrapper.find('button[role="switch"][aria-label="系统通知"]')
+    expect(sysAgain.attributes('disabled')).toBeUndefined()
+    expect(sysAgain.attributes('aria-checked')).toBe('false')
     wrapper.unmount()
   })
 })

@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { mockLastExport, resetMockDb } from '@/api/mock'
 import StatsPage from '@/pages/StatsPage.vue'
+import { clearAppSelect, clickSegmented, pickAppOption } from './app-controls'
 
 async function mountPage() {
   const wrapper = mount(StatsPage, { attachTo: document.body })
@@ -126,6 +127,31 @@ describe('StatsPage 工作统计页', () => {
     const statusText = wrapper.findAll('.statuscard').map((c) => c.text().replace(/\s+/g, ' ')).join(' | ')
     expect(statusText).toContain('已完成2')
     expect(statusText).toContain('待办0')
+
+    // 专题 AppSelect：选择后仍需点「查询」才重新统计（保留原提交语义）
+    await pickAppOption(wrapper.element, '统计专题', '综合管理')
+    await flushPromises()
+    expect(wrapper.findAll('.topicrow')).toHaveLength(2) // 尚未查询：仍是 12-22 的 2 个专题
+    await wrapper.findAll('button').find((b) => b.text() === '查询')!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.findAll('.topicrow')).toHaveLength(1)
+    expect(wrapper.find('.topicrow').text()).toContain('综合管理')
+    let kpiWithTopic = wrapper.findAll('.kpi')
+    expect(kpiWithTopic[0].text()).toContain('1')
+    expect(kpiWithTopic[4].text()).toContain('1')
+
+    // 清除专题（回 null=全部专题）→ 再查询恢复 2 项任务
+    await clearAppSelect(wrapper.element, '统计专题')
+    await flushPromises()
+    expect(wrapper.findAll('.topicrow')).toHaveLength(1)
+    await wrapper.findAll('button').find((b) => b.text() === '查询')!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.findAll('.topicrow')).toHaveLength(2)
+    kpiWithTopic = wrapper.findAll('.kpi')
+    expect(kpiWithTopic[0].text()).toContain('2')
+    expect(kpiWithTopic[4].text()).toContain('2')
     wrapper.unmount()
   })
 
@@ -144,10 +170,8 @@ describe('StatsPage 工作统计页', () => {
     await flushPromises()
     expect(document.querySelector('.dialog')?.textContent ?? '').toContain('导出任务')
 
-    // 选择 XLSX + 目标目录
-    const formatSel = document.querySelector('.dialog select[aria-label="导出格式"]') as HTMLSelectElement
-    formatSel.value = 'xlsx'
-    formatSel.dispatchEvent(new Event('change', { bubbles: true }))
+    // 选择 XLSX（AppSegmented 真实点击）+ 目标目录
+    await clickSegmented(document, '导出格式', 'XLSX（Excel 表格）')
     const destInput = document.querySelector('.dialog input[aria-label="导出目标目录"]') as HTMLInputElement
     destInput.value = '/tmp/s5-export'
     destInput.dispatchEvent(new Event('input', { bubbles: true }))

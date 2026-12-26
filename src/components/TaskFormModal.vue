@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { FolderStrategy, Priority, TaskStatus, Topic } from '@/api/types'
 import { isTauri } from '@/api/client'
+import { STATUS_DOT } from '@/lib/meta'
 import AppModal from './AppModal.vue'
 import AppDatePicker from './AppDatePicker.vue'
+import AppSelect, { type SelectOption } from './AppSelect.vue'
+import AppSegmented, { type SegmentOption, type SegmentValue } from './AppSegmented.vue'
 import type { TaskFormPayload } from './forms'
 
 const props = withDefaults(defineProps<{ open: boolean; topics: Topic[]; presetStatus?: TaskStatus }>(), {
@@ -15,12 +18,53 @@ const emit = defineEmits<{
   (e: 'submit', payload: TaskFormPayload): void
 }>()
 
-const STATUS_OPTIONS: TaskStatus[] = ['待办', '进行中', '待验收', '已完成']
-const STRATEGY_OPTIONS: Array<{ value: FolderStrategy; label: string }> = [
-  { value: 'auto', label: '自动创建标准目录' },
-  { value: 'bind', label: '关联已有目录' },
-  { value: 'none', label: '暂不关联' },
+type FormStatus = Exclude<TaskStatus, '已取消'>
+const STATUS_OPTIONS: FormStatus[] = ['待办', '进行中', '待验收', '已完成']
+const STATUS_HINT: Record<FormStatus, string> = {
+  待办: '尚未开始',
+  进行中: '正在推进',
+  待验收: '等待确认',
+  已完成: '已交付验收',
+}
+const STRATEGY_OPTIONS: Array<{ value: FolderStrategy; label: string; description: string }> = [
+  { value: 'auto', label: '自动创建标准目录', description: '按「专题 / 编号_任务名」创建工作目录' },
+  { value: 'bind', label: '关联已有目录', description: '选择本机已有文件夹，保留原位置' },
+  { value: 'none', label: '暂不关联', description: '仅登记任务，稍后在文件中心关联' },
 ]
+const PRIORITY_DOT: Record<Priority, string> = {
+  普通: '#4338ca',
+  高: '#9a6700',
+  紧急: '#cf222e',
+}
+const PRIORITY_HINT: Record<Priority, string> = {
+  普通: '按常规节奏推进',
+  高: '优先安排资源',
+  紧急: '立即处理并关注风险',
+}
+const PRIORITIES: Priority[] = ['普通', '高', '紧急']
+
+const topicOptions = computed<SelectOption[]>(() => [
+  { value: null, label: '未分类', description: '不归属任何专题', icon: 'topic' },
+  ...props.topics.map((t) => ({ value: t.id, label: t.name, icon: 'topic' })),
+])
+const statusOptions: SelectOption[] = STATUS_OPTIONS.map((s) => ({
+  value: s,
+  label: s,
+  dot: STATUS_DOT[s],
+  description: STATUS_HINT[s],
+}))
+const priorityOptions: SegmentOption[] = PRIORITIES.map((p) => ({
+  value: p,
+  label: p,
+  dot: PRIORITY_DOT[p],
+  title: PRIORITY_HINT[p],
+}))
+const strategyOptions: SelectOption[] = STRATEGY_OPTIONS.map((s) => ({
+  value: s.value,
+  label: s.label,
+  description: s.description,
+  icon: 'folder',
+}))
 
 function blankForm(): TaskFormPayload {
   return {
@@ -58,6 +102,10 @@ watch(
 
 const tauri = isTauri()
 
+function onPriorityPick(v: SegmentValue) {
+  form.priority = v as Priority
+}
+
 async function pickDirectory() {
   const selected = await openDialog({ directory: true, multiple: false })
   if (typeof selected === 'string' && selected.trim()) {
@@ -84,16 +132,18 @@ function onSubmit() {
       </label>
       <label>
         所属专题
-        <select v-model.number="form.topicId">
-          <option :value="null">未分类</option>
-          <option v-for="t in topics" :key="t.id" :value="t.id">{{ t.name }}</option>
-        </select>
+        <AppSelect
+          v-model="form.topicId"
+          :options="topicOptions"
+          searchable
+          aria-label="所属专题"
+          placeholder="未分类"
+          search-placeholder="搜索专题…"
+        />
       </label>
       <label>
         初始状态
-        <select v-model="form.initialStatus">
-          <option v-for="s in STATUS_OPTIONS" :key="s">{{ s }}</option>
-        </select>
+        <AppSelect v-model="form.initialStatus" :options="statusOptions" aria-label="初始状态" />
       </label>
       <label>
         截止日期
@@ -101,11 +151,13 @@ function onSubmit() {
       </label>
       <label>
         优先级
-        <select v-model="form.priority">
-          <option>普通</option>
-          <option>高</option>
-          <option>紧急</option>
-        </select>
+        <AppSegmented
+          class="priorityseg"
+          :model-value="form.priority"
+          :options="priorityOptions"
+          aria-label="优先级"
+          @update:model-value="onPriorityPick"
+        />
       </label>
       <label class="wide">
         任务要求
@@ -113,9 +165,12 @@ function onSubmit() {
       </label>
       <label>
         文件夹策略
-        <select v-model="form.folderStrategy">
-          <option v-for="s in STRATEGY_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</option>
-        </select>
+        <AppSelect
+          v-model="form.folderStrategy"
+          :options="strategyOptions"
+          aria-label="文件夹策略"
+          placeholder="选择文件夹策略"
+        />
       </label>
       <label v-if="form.folderStrategy === 'bind'">
         关联目录
@@ -134,3 +189,11 @@ function onSubmit() {
     </template>
   </AppModal>
 </template>
+
+<style scoped>
+.priorityseg {
+  width: fit-content;
+  max-width: 100%;
+  justify-self: start;
+}
+</style>

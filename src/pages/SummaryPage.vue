@@ -19,6 +19,7 @@ import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
 import AppDatePicker from '@/components/AppDatePicker.vue'
+import AppSelect from '@/components/AppSelect.vue'
 
 type SectionKey = 'keyProgress' | 'results' | 'modifications' | 'risks' | 'nextPlan'
 
@@ -54,6 +55,10 @@ const modelRouteName = ref('')
 
 // 历史与选中
 const historyFilter = ref<PeriodKind | ''>('')
+const historyFilterOptions = computed(() => [
+  { label: '全部周期', value: '' },
+  ...PERIOD_KINDS.map((k) => ({ label: k.label, value: k.value })),
+])
 const selectedId = ref<number | null>(null)
 const selected = computed<PeriodSummary | null>(
   () => store.list.find((s) => s.id === selectedId.value) ?? null,
@@ -411,10 +416,15 @@ async function saveEdit() {
     <div class="panel histpanel">
       <div class="histhead">
         <b>历史总结</b>
-        <select v-model="historyFilter" aria-label="按周期筛选">
-          <option value="">全部周期</option>
-          <option v-for="k in PERIOD_KINDS" :key="k.value" :value="k.value">{{ k.label }}</option>
-        </select>
+        <AppSelect
+          v-model="historyFilter"
+          :options="historyFilterOptions"
+          aria-label="按周期筛选"
+          clearable
+          :empty-value="''"
+          size="sm"
+          class="hist-select"
+        />
       </div>
       <div v-if="historyList.length === 0" class="histempty">
         <EmptyState title="暂无周期总结" hint="选择周期后点击「生成周期总结」" />
@@ -676,9 +686,9 @@ async function saveEdit() {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-soft);
 }
-.histhead select {
-  padding: 5px 8px;
-  font-size: 12px;
+.hist-select {
+  width: 120px;
+  min-width: 96px;
 }
 .histempty {
   padding: 20px 10px;
@@ -785,13 +795,16 @@ async function saveEdit() {
   margin: 0;
   padding-left: 18px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .itemlist li {
   color: var(--text);
+  min-width: 0;
 }
 .itemtext {
   display: block;
+  overflow-wrap: anywhere;
 }
 .srcchip {
   display: inline-flex;
@@ -830,6 +843,7 @@ async function saveEdit() {
 .loc-text {
   display: inline-block;
   max-width: 340px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

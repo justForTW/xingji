@@ -214,7 +214,7 @@ footer a{color:var(--primary)}
       <div class="hero-meta">
         <span><i class="dot"></i>数据驻留本机 · 只读受控访问</span>
         <span>macOS（.app）· Windows（NSIS/MSI，CI 构建）</span>
-        <span>80 后端测试 · 219 前端测试</span>
+        <span>83 后端测试 · 367 前端测试</span>
       </div>
     </div>
     <div class="hero-card">
@@ -267,6 +267,12 @@ footer a{color:var(--primary)}
     <figure class="shot"><img src="assets/screenshots/versions.png" alt="版本中心" loading="lazy" /><figcaption><b>版本中心</b><span>对比 / 恢复 / 生成文件</span></figcaption></figure>
     <figure class="shot"><img src="assets/screenshots/stats.png" alt="工作统计与日期选择器" loading="lazy" /><figcaption><b>工作统计</b><span>自绘日历 · 周期切换</span></figcaption></figure>
     <figure class="shot wide"><img src="assets/screenshots/summary.png" alt="工作总结" loading="lazy" /><figcaption><b>工作总结</b><span>周 / 月 / 季 / 半年 / 年 · 引用可追溯</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/files-fab.png" alt="文件中心液态加号" loading="lazy" /><figcaption><b>文件中心 · 液态融合</b><span>新建文件 / 关联文件夹 · 104px</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/board-undo.png" alt="看板删除粒子消散与 6 秒撤销" loading="lazy" /><figcaption><b>看板 · 粒子消散 + 6s 撤销</b><span>延迟提交 · 1.28× 聚回</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/island-open.png" alt="顶栏动态岛运行状态" loading="lazy" /><figcaption><b>顶栏 · 动态岛</b><span>监听 / 链路 / 最近扫描 · 80ms</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/version-star.png" alt="版本详情星标" loading="lazy" /><figcaption><b>版本详情 · 果冻星标</b><span>收藏为关键版本 · 960ms</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/summary-folded.png" alt="AI 变更详情折叠" loading="lazy" /><figcaption><b>AI 变更详情 · 空间折叠</b><span>默认折叠 · 1.56s 展开</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/summary-expanded.png" alt="AI 变更详情展开" loading="lazy" /><figcaption><b>AI 变更详情 · 展开</b><span>折痕阴影渐淡 · 540px 透视</span></figcaption></figure>
   </div>
 </section>
 
@@ -275,19 +281,19 @@ footer a{color:var(--primary)}
     <div>
       <div class="kicker"></div>
       <div class="tagline">Motion &amp; Controls Lab</div>
-      <h2>效果示意（待确认）</h2>
-      <p class="sub">两套交互升级先以<b>可交互示意页</b>呈现，确认后再合入应用：8 种 UI 动效的落地设计，以及全应用 43 个下拉框的统一组件优化。</p>
+      <h2>动效与控件升级（已合入）</h2>
+      <p class="sub">已确认并合入应用：<b>6 种 UI 动效</b>（液态融合 / 粒子消散+6s 撤销 / 动态岛 / 空间折叠 / 流光边框 / 弹性果冻）与<b>全应用下拉框统一</b>（AppSelect / AppSegmented / AppSwitch，43 处原生 select 全替换）。仍可在示意页里单独体验/重播与查看参数；07 层叠卡片、08 径向主题切换暂缓（说明见方案）。</p>
     </div>
   </div>
   <div class="two">
     <div class="panel">
-      <h3>动效示意 <span class="badge-new">LAB</span></h3>
-      <p class="note" style="margin-top:0;color:#4b5560">液态融合、粒子消散、动态岛、空间折叠、流光边框、弹性果冻、层叠卡片、径向主题切换 —— 逐项落到行迹真实场景，附参数与降级策略。</p>
+      <h3>动效示意 <span class="badge-new">已合入</span></h3>
+      <p class="note" style="margin-top:0;color:#4b5560">已实现：文件中心液态＋（104px / 45° / 水滴桥）、看板删除粒子消散 + 6s 撤销（2px 取样 / 1.28× 聚回）、顶栏动态岛（80ms 展开）、AI 变更详情空间折叠（540px / 1.56s）、版本表流光边框（180° / 2.37s）、版本详情弹性果冻（49px / 10px）。均支持 reduced-motion 降级。</p>
       <div class="hero-actions" style="margin-top:16px"><a class="btn primary" href="mockups/motion/" target="_blank" rel="noopener">打开动效示意页 ↗</a></div>
     </div>
     <div class="panel">
-      <h3>下拉框优化示意 <span class="badge-new">LAB</span></h3>
-      <p class="note" style="margin-top:0;color:#4b5560">统一 AppSelect：可搜索、分组、状态点、键盘/ARIA、浮层翻转防裁切；看板筛选、任务表单、导出、模型路由、设置等真实场景还原。</p>
+      <h3>下拉框优化 <span class="badge-new">已合入</span></h3>
+      <p class="note" style="margin-top:0;color:#4b5560">43 处原生 select 已全部替换：AppSelect（可搜索/分组/状态点/清除/键盘/ARIA/浮层翻转防裁切）、AppSegmented（优先级/格式/排序/协议/归组方式）、AppSwitch（设置项是/否）。解决原生下拉样式突兀、长列表难选、弹窗内被裁切等问题。</p>
       <div class="hero-actions" style="margin-top:16px"><a class="btn primary" href="mockups/dropdown/" target="_blank" rel="noopener">打开下拉框示意页 ↗</a></div>
     </div>
   </div>
@@ -307,12 +313,13 @@ footer a{color:var(--primary)}
       <div class="doclist">
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/README.md" target="_blank" rel="noopener"><span>README · 项目总览与开发命令</span><span class="go">↗</span></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener"><span>使用说明</span><small>版本 / 文件 / AI / 排查</small></a>
-        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md" target="_blank" rel="noopener"><span>测试报告</span><small>80 Rust · 219 前端</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md" target="_blank" rel="noopener"><span>测试报告</span><small>83 Rust · 367 前端</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%96%B9%E6%A1%88.md" target="_blank" rel="noopener"><span>测试方案</span><small>AC 验收矩阵</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/DESIGN-LIGHT-SCI-FI.md" target="_blank" rel="noopener"><span>设计纲领 · 明亮科幻</span><small>Light Holographic Console</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/CONTRACT.md" target="_blank" rel="noopener"><span>命令契约与数据模型</span><small>IPC / 错误码 / 类型</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/Windows%E6%9E%84%E5%BB%BA%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener"><span>Windows 构建说明</span><small>NSIS / MSI</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/releases" target="_blank" rel="noopener"><span>发布记录（Release）</span><small>下载与更新日志</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/Release-v0.2.0.md" target="_blank" rel="noopener"><span>v0.2.0 更新说明</span><small>动效 / 下拉框 / 日期选择器</small></a>
       </div>
     </div>
     <div class="panel">
@@ -352,7 +359,7 @@ open <span class="g">行迹.app</span></pre>
       <pre class="code"><span class="c"># 需要 Node 20+ / pnpm / Rust 1.94+</span>
 pnpm install
 pnpm dev            <span class="c"># 浏览器开发（无 Tauri 时自动走 mock）</span>
-pnpm test           <span class="c"># 前端 219 用例</span>
+pnpm test           <span class="c"># 前端 367 用例</span>
 cd src-tauri && cargo test   <span class="c"># 后端 80 用例</span>
 pnpm tauri build --bundles app   <span class="c"># 构建 macOS .app</span></pre>
       <p class="note">Windows 构建见 <a href="https://github.com/justForTW/xingji/blob/main/docs/release/Windows%E6%9E%84%E5%BB%BA%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener" style="color:var(--primary)">Windows 构建说明</a> 与 CI（`build.yml`）。</p>
@@ -363,9 +370,9 @@ pnpm tauri build --bundles app   <span class="c"># 构建 macOS .app</span></pre
 <div class="wrap">
   <div class="cta">
     <h2>先把过程走一遍，<span class="grad-text">再让 AI 替你总结。</span></h2>
-    <p>本地优先、可追溯、可导出 —— 行迹 v0.1.0 已发布。</p>
+    <p>本地优先、可追溯、可导出 —— 行迹 v0.2.0 已发布。</p>
     <div class="hero-actions">
-      <a class="btn primary" href="https://github.com/justForTW/xingji/releases/latest" target="_blank" rel="noopener">获取 v0.1.0 <span class="arrow">↓</span></a>
+      <a class="btn primary" href="https://github.com/justForTW/xingji/releases/latest" target="_blank" rel="noopener">获取 v0.2.0 <span class="arrow">↓</span></a>
       <a class="btn" href="https://github.com/justForTW/xingji" target="_blank" rel="noopener">Star on GitHub <span class="arrow">↗</span></a>
     </div>
   </div>

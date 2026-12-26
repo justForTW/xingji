@@ -53,6 +53,17 @@ export const useVersionsStore = defineStore('versions', () => {
     return await client.restore_version(input)
   }
 
+  /** 06 弹性果冻：收藏 / 取消关键版本（set_version_key），同步当前版本列表中的 protected。 */
+  async function setVersionKey(versionId: number, key: boolean): Promise<Version> {
+    const updated = await client.set_version_key(versionId, key)
+    const idx = versions.value.findIndex((x) => x.id === versionId)
+    if (idx >= 0) {
+      versions.value[idx] = { ...versions.value[idx], ...updated }
+      return versions.value[idx]
+    }
+    return updated
+  }
+
   async function retrySummary(summaryId: number): Promise<string> {
     const { jobId } = await client.retry_summary(summaryId)
     if (jobId) jobBySummary.value[summaryId] = jobId
@@ -119,6 +130,7 @@ export const useVersionsStore = defineStore('versions', () => {
     fetchVersions,
     fetchSummaries,
     markVersion,
+    setVersionKey,
     restoreVersion,
     retrySummary,
     enqueueSummary,

@@ -7,7 +7,7 @@ import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
-import { generateFileToast } from '@/lib/format'
+import { formatSize, generateFileToast } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import VersionTable from '@/components/VersionTable.vue'
@@ -15,8 +15,24 @@ import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
 import VersionDiffModal from '@/components/VersionDiffModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
+import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
 
 const BIZ_KINDS: BizKind[] = ['初稿', '修订稿', '汇报稿', '定稿', '自定义']
+const BIZ_KIND_OPTIONS: SelectOption[] = BIZ_KINDS.map((k) => ({ value: k, label: k }))
+const RESTORE_MODE_OPTIONS: SelectOption[] = [
+  {
+    value: 'save_as',
+    label: '另存为新版本（推荐）',
+    description: '保留当前文件与全部历史，新增一个恢复版本',
+    icon: 'doc',
+  },
+  {
+    value: 'overwrite',
+    label: '覆盖当前文件',
+    description: '重写工作文件；当前内容仍保留快照，但不可撤销',
+    danger: true,
+  },
+]
 
 const router = useRouter()
 const route = useRoute()
@@ -63,7 +79,150 @@ const pendingShowVersionId = ref<number | null>(null)
 // S7：手动生成版本副本（原文件同目录；上一版副本移入「源目录/原文件名/」文件夹）
 const generatingId = ref<number | null>(null)
 
+// 06 弹性果冻：版本详情星标（收藏 / 取消关键版本 → set_version_key）
+const starRef = ref<HTMLButtonElement | null>(null)
+const starShadowRef = ref<HTMLElement | null>(null)
+const keyBusy = ref(false)
+const keyPop = ref(false)
+let starAnim: Animation | null = null
+let shadowAnim: Animation | null = null
+let starAnimToken = 0
+
+// 与 proposal §3.6 一致：压扁 → 首次弹起 −49px → 落地 → 回弹 −10px → 形变渐弱恢复（960ms）。
+const JELLY_FRAMES: Keyframe[] = [
+  { transform: 'translateY(0) scale(1,1)', offset: 0, easing: 'cubic-bezier(.3,.7,.4,1)' },
+  { transform: 'translateY(2px) scale(1.22,.72)', offset: 0.1, easing: 'cubic-bezier(.2,.7,.3,1)' },
+  { transform: 'translateY(-49px) scale(.88,1.16)', offset: 0.32, easing: 'cubic-bezier(.45,0,.7,.35)' },
+  { transform: 'translateY(0) scale(1.26,.74)', offset: 0.53, easing: 'cubic-bezier(.2,.6,.3,1)' },
+  { transform: 'translateY(-10px) scale(.94,1.08)', offset: 0.66, easing: 'cubic-bezier(.35,0,.65,.4)' },
+  { transform: 'translateY(0) scale(1.12,.9)', offset: 0.79, easing: 'cubic-bezier(.3,.5,.4,1)' },
+  { transform: 'translateY(-2px) scale(.98,1.03)', offset: 0.9, easing: 'cubic-bezier(.3,.5,.4,1)' },
+  { transform: 'translateY(0) scale(1,1)', offset: 1 },
+]
+// 阴影：起跳时缩小变淡，落地放大（960ms 同步）。
+const JELLY_SHADOW_FRAMES: Keyframe[] = [
+  { transform: 'scaleX(1)', opacity: 0.55, offset: 0 },
+  { transform: 'scaleX(1.12)', opacity: 0.62, offset: 0.1 },
+  { transform: 'scaleX(.5)', opacity: 0.2, offset: 0.32 },
+  { transform: 'scaleX(1.16)', opacity: 0.62, offset: 0.53 },
+  { transform: 'scaleX(.78)', opacity: 0.34, offset: 0.66 },
+  { transform: 'scaleX(1.06)', opacity: 0.55, offset: 0.79 },
+  { transform: 'scaleX(1)', opacity: 0.55, offset: 1 },
+]
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function cancelJelly(): void {
+  starAnimToken += 1
+  try {
+    starAnim?.cancel()
+    shadowAnim?.cancel()
+  } catch {
+    /* ignore */
+  }
+  starAnim = null
+  shadowAnim = null
+}
+
+/** 弹性果冻：WAAPI 播放 960ms；reduced-motion 或不支持 WAAPI 时降级为即时填色。 */
+function playJelly(): void {
+  if (prefersReducedMotion()) return
+  const star = starRef.value
+  if (!star || typeof star.animate !== 'function') return
+  cancelJelly()
+  const token = ++starAnimToken
+  try {
+    const anim = star.animate(JELLY_FRAMES, { duration: 960, fill: 'none' })
+    starAnim = anim
+    const shadow = starShadowRef.value
+    if (shadow && typeof shadow.animate === 'function') {
+      shadowAnim = shadow.animate(JELLY_SHADOW_FRAMES, { duration: 960, fill: 'none' })
+    }
+    const done = () => {
+      if (starAnimToken !== token) return
+      starAnim = null
+      shadowAnim = null
+    }
+    const finished = anim?.finished
+    if (finished && typeof finished.then === 'function') finished.then(done, done)
+  } catch {
+    /* 降级：直接填色，不播放弹跳 */
+  }
+}
+
+function resetKeyState(): void {
+  cancelJelly()
+  keyPop.value = false
+  keyBusy.value = false
+}
+
+function closeDetail(): void {
+  resetKeyState()
+  detailOpen.value = false
+}
+
 const docFiles = computed(() => filesStore.files.filter((f) => f.documentId === documentId.value))
+
+/** 任务选择：可搜索；label 带任务编号，副文案展示状态/优先级/截止。 */
+const taskOptions = computed<SelectOption[]>(() =>
+  tasksStore.tasks.map((t) => ({
+    value: t.id,
+    label: `${t.code} · ${t.title}`,
+    description: [t.status, `优先级 ${t.priority}`, t.dueAt ? `截止 ${t.dueAt}` : '']
+      .filter(Boolean)
+      .join(' · '),
+    icon: 'task',
+    keywords: [t.code, t.title, t.status, t.priority, t.taskType ?? ''],
+  })),
+)
+
+/** 逻辑文档选择：可搜索；无文档时返回空列表，交由 AppSelect 展示空态（有文档时保留「选择文档」null 项）。 */
+const documentOptions = computed<SelectOption[]>(() => {
+  if (filesStore.documents.length === 0) return []
+  return [
+    { value: null, label: '选择文档', description: '暂不选择逻辑文档' },
+    ...filesStore.documents.map((d) => ({
+      value: d.id,
+      label: d.title,
+      description: `${d.fileCount} 个文件 · ${d.versionCount} 个版本`,
+      icon: 'doc',
+      keywords: [d.title],
+    })),
+  ]
+})
+
+/** 对比版本选择：可搜索；当前版本带状态点与「当前」标识，类型/说明可作为搜索关键词。 */
+const compareVersionOptions = computed<SelectOption[]>(() =>
+  versionsStore.versions.map((v) => {
+    const kindLabel = v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿')
+    return {
+      value: v.id,
+      label: `${v.label ?? `#${v.id}`}（${kindLabel}）`,
+      description: [v.createdAt, v.note].filter(Boolean).join(' · '),
+      meta: v.isCurrent ? '当前' : undefined,
+      dot: v.isCurrent ? 'var(--success)' : undefined,
+      icon: v.isCurrent ? undefined : 'report',
+      keywords: [v.label ?? '', kindLabel, v.note ?? '', v.createdAt],
+    }
+  }),
+)
+
+/** 合并源 / 目标文档选择：可搜索；同名文档由 confirmMerge 校验拦截（不能合并到自身）。 */
+const mergeDocumentOptions = computed<SelectOption[]>(() =>
+  filesStore.documents.map((d) => ({
+    value: d.id,
+    label: d.title,
+    description: `${d.fileCount} 文件 / ${d.versionCount} 版本`,
+    icon: 'doc',
+    keywords: [d.title],
+  })),
+)
 
 onMounted(async () => {
   await versionsStore.subscribeSummaries(onSummaryTerminal)
@@ -81,6 +240,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   versionsStore.unsubscribeSummaries()
+  cancelJelly()
 })
 
 async function onSummaryTerminal() {
@@ -260,8 +420,53 @@ async function submitMark() {
 }
 
 function showDetail(v: Version) {
+  resetKeyState()
   detailVersion.value = v
   detailOpen.value = true
+}
+
+/** 06 星标切换：乐观填色/弹跳 → set_version_key → 刷新版本列表（保持当前文档与详情选中）；失败回滚。 */
+async function toggleKey() {
+  const current = detailVersion.value
+  if (!current || keyBusy.value) return
+  const versionId = current.id
+  const prev = current.protected
+  const next = !prev
+  keyBusy.value = true
+
+  // 乐观更新：详情与版本表/列表同步 protected（失败时回滚）。
+  current.protected = next
+  const storeItem = versionsStore.versions.find((x) => x.id === versionId)
+  if (storeItem) storeItem.protected = next
+
+  if (next) {
+    keyPop.value = !prefersReducedMotion()
+    playJelly()
+  } else {
+    keyPop.value = false
+    cancelJelly()
+  }
+
+  try {
+    const updated = await versionsStore.setVersionKey(versionId, next)
+    // 刷新版本列表并保持当前文档 / 详情选中；表格「关键」tag 由 protected 同步驱动。
+    if (documentId.value != null) await versionsStore.fetchVersions({ documentId: documentId.value })
+    const fresh = versionsStore.versions.find((x) => x.id === versionId) ?? updated
+    detailVersion.value = fresh
+    toast(next ? '已收藏为关键版本' : '已取消关键版本', 'success')
+  } catch (e) {
+    // 回滚（例如：该版本已被成果引用，不能取消关键版本）
+    const item = versionsStore.versions.find((x) => x.id === versionId)
+    if (item) item.protected = prev
+    if (detailVersion.value && detailVersion.value.id === versionId) {
+      detailVersion.value = { ...detailVersion.value, protected: prev }
+    }
+    keyPop.value = false
+    cancelJelly()
+    toast(errorMessage(e), 'error')
+  } finally {
+    keyBusy.value = false
+  }
 }
 
 function askRestore(v: Version) {
@@ -509,15 +714,36 @@ async function refreshAfterDocChange(keepDocId: number) {
   </div>
 
   <div class="toolbar panel" style="margin-bottom:12px">
-    <label class="muted">任务</label>
-    <select v-model.number="taskId">
-      <option v-for="t in tasksStore.tasks" :key="t.id" :value="t.id">{{ t.code }} · {{ t.title }}</option>
-    </select>
-    <label class="muted">逻辑文档</label>
-    <select v-model.number="documentId">
-      <option :value="null">选择文档</option>
-      <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">{{ d.title }}</option>
-    </select>
+    <label class="muted" for="versions-task-select">任务</label>
+    <AppSelect
+      id="versions-task-select"
+      v-model="taskId"
+      class="task-select"
+      :options="taskOptions"
+      searchable
+      aria-label="任务"
+      search-placeholder="搜索任务编号或名称…"
+      placeholder="选择任务"
+      empty-text="暂无可选任务"
+      empty-hint="请先在工作台创建任务，再回到版本中心。"
+      :panel-width="340"
+      :max-height="320"
+    />
+    <label class="muted" for="versions-doc-select">逻辑文档</label>
+    <AppSelect
+      id="versions-doc-select"
+      v-model="documentId"
+      class="doc-select"
+      :options="documentOptions"
+      searchable
+      aria-label="逻辑文档"
+      search-placeholder="搜索文档标题…"
+      placeholder="选择文档"
+      empty-text="暂无可选文档"
+      empty-hint="当前任务还没有逻辑文档；可以先去文件中心，把相关材料归组为逻辑文档。"
+      :panel-width="330"
+      :max-height="320"
+    />
     <div class="spacer"></div>
     <button :disabled="filesStore.documents.length < 2" @click="openMerge">合并文档…</button>
     <button :disabled="documentId == null" @click="openSplit">拆分文档…</button>
@@ -531,17 +757,31 @@ async function refreshAfterDocChange(keepDocId: number) {
     <div v-if="documentId != null" class="comparebar">
       <b>版本对比</b>
       <template v-if="versionsStore.versions.length >= 2">
-        <select v-model.number="compareFromId" aria-label="对比基准版本">
-          <option v-for="v in versionsStore.versions" :key="v.id" :value="v.id">
-            {{ v.label ?? `#${v.id}` }}（{{ v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿') }}）
-          </option>
-        </select>
+        <AppSelect
+          v-model="compareFromId"
+          class="version-select"
+          :options="compareVersionOptions"
+          searchable
+          aria-label="对比基准版本"
+          search-placeholder="搜索版本号、类型或说明…"
+          placeholder="选择基准版本"
+          empty-text="暂无可选版本"
+          :panel-width="300"
+          :max-height="320"
+        />
         <span class="muted">→</span>
-        <select v-model.number="compareToId" aria-label="对比目标版本">
-          <option v-for="v in versionsStore.versions" :key="v.id" :value="v.id">
-            {{ v.label ?? `#${v.id}` }}（{{ v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿') }}）
-          </option>
-        </select>
+        <AppSelect
+          v-model="compareToId"
+          class="version-select"
+          :options="compareVersionOptions"
+          searchable
+          aria-label="对比目标版本"
+          search-placeholder="搜索版本号、类型或说明…"
+          placeholder="选择目标版本"
+          empty-text="暂无可选版本"
+          :panel-width="300"
+          :max-height="320"
+        />
         <button
           type="button"
           class="primary"
@@ -569,11 +809,17 @@ async function refreshAfterDocChange(keepDocId: number) {
       @generate-file="onGenerateFile"
     />
     <EmptyState
-      v-else-if="filesStore.documents.length === 0"
-      title="当前任务暂无逻辑文档"
-      hint="前往文件中心将材料归组为逻辑文档"
+      v-else-if="filesStore.documents.length === 0 || documentId == null"
+      :title="filesStore.documents.length === 0 ? '当前任务暂无逻辑文档' : '未选择逻辑文档'"
+      :hint="
+        filesStore.documents.length === 0
+          ? '前往文件中心将材料归组为逻辑文档'
+          : '请在上方「逻辑文档」中选择一个文档，查看版本历史与对比'
+      "
     >
-      <button class="ghost" style="margin-top:12px" @click="gotoFiles">前往文件中心</button>
+      <button v-if="filesStore.documents.length === 0" class="ghost" style="margin-top:12px" @click="gotoFiles">
+        前往文件中心
+      </button>
     </EmptyState>
   </div>
 
@@ -585,9 +831,15 @@ async function refreshAfterDocChange(keepDocId: number) {
       </label>
       <label>
         版本类型
-        <select v-model="markForm.bizKind">
-          <option v-for="k in BIZ_KINDS" :key="k">{{ k }}</option>
-        </select>
+        <AppSelect
+          id="versions-mark-bizkind"
+          v-model="markForm.bizKind"
+          :options="BIZ_KIND_OPTIONS"
+          aria-label="版本类型"
+          placeholder="选择版本类型"
+          :panel-width="300"
+          :max-height="260"
+        />
       </label>
       <label class="wide">
         版本说明
@@ -600,26 +852,93 @@ async function refreshAfterDocChange(keepDocId: number) {
     </template>
   </AppModal>
 
-  <AppModal :open="detailOpen" title="版本详情" @close="detailOpen = false">
+  <AppModal :open="detailOpen" title="版本详情" @close="closeDetail">
     <template v-if="detailVersion">
-      <div class="field"><label>版本号</label><div>{{ detailVersion.label ?? `#${detailVersion.id}` }}</div></div>
-      <div class="field"><label>版本类型</label><div>{{ detailVersion.bizKind ?? (detailVersion.kind === 'snapshot' ? '快照' : '业务稿') }}</div></div>
-      <div class="field"><label>修改说明</label><div>{{ detailVersion.note ?? '—' }}</div></div>
-      <div class="field"><label>保存时间</label><div>{{ detailVersion.createdAt }}</div></div>
-      <div class="field"><label>来源路径</label><div class="path">{{ detailVersion.sourcePath ?? '—' }}</div></div>
-      <div class="notice">此演示仅展示版本元数据，不包含真实文件内容。</div>
+      <div class="vdetail">
+        <div class="vd-hero">
+          <div class="vd-main">
+            <div class="vd-verline">
+              <b class="vd-ver">{{ detailVersion.label ?? `#${detailVersion.id}` }}</b>
+              <span v-if="detailVersion.isCurrent" class="vd-cur">当前</span>
+              <span v-if="detailVersion.protected" class="vd-keytag" :class="{ pop: keyPop }">★ 关键</span>
+            </div>
+            <p class="vd-note">{{ detailVersion.note ?? '—' }}</p>
+            <div class="vd-meta">
+              <span>版本类型 <b>{{ detailVersion.bizKind ?? (detailVersion.kind === 'snapshot' ? '快照' : '业务稿') }}</b></span>
+              <span>保存时间 <b>{{ detailVersion.createdAt }}</b></span>
+              <span>大小 <b>{{ formatSize(detailVersion.size) }}</b></span>
+            </div>
+          </div>
+          <div class="vd-starwrap">
+            <i ref="starShadowRef" class="vd-shadow" aria-hidden="true"></i>
+            <button
+              ref="starRef"
+              type="button"
+              class="jelly-star"
+              :class="{ on: detailVersion.protected }"
+              :aria-pressed="detailVersion.protected ? 'true' : 'false'"
+              :aria-label="detailVersion.protected ? '取消关键版本' : '收藏为关键版本'"
+              :title="detailVersion.protected ? '取消关键版本' : '收藏为关键版本'"
+              :disabled="keyBusy"
+              @click="toggleKey"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <defs>
+                  <linearGradient id="jellyStarGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#fde68a" />
+                    <stop offset="0.45" stop-color="#fbbf24" />
+                    <stop offset="1" stop-color="#f59e0b" />
+                  </linearGradient>
+                </defs>
+                <path d="M12 2.6l2.86 5.9 6.5.9-4.73 4.57 1.16 6.47L12 17.36l-5.79 3.08 1.16-6.47L2.64 9.4l6.5-.9z" />
+              </svg>
+            </button>
+            <small class="vd-caption">{{ detailVersion.protected ? '取消关键版本' : '收藏为关键版本' }}</small>
+          </div>
+        </div>
+        <div class="vd-rows">
+          <div class="vd-row">
+            <span>版本号</span><b>{{ detailVersion.label ?? `#${detailVersion.id}` }}</b>
+          </div>
+          <div class="vd-row">
+            <span>修改说明</span><b>{{ detailVersion.note ?? '—' }}</b>
+          </div>
+          <div class="vd-row">
+            <span>来源路径</span><code class="vd-path">{{ detailVersion.sourcePath ?? '—' }}</code>
+          </div>
+          <div class="vd-row">
+            <span>保护状态</span>
+            <b :class="detailVersion.protected ? 'ok' : 'warn'">
+              {{ detailVersion.protected ? '已保护 · 不会被容量清理' : '未受保护 · 可能被容量清理' }}
+            </b>
+          </div>
+        </div>
+        <div class="notice">此演示仅展示版本元数据，不包含真实文件内容。</div>
+      </div>
     </template>
   </AppModal>
 
   <AppModal :open="restoreOpen" title="恢复历史版本" @close="restoreOpen = false">
     <template v-if="restoreVersion">
       <p style="color:var(--text)">将版本 <b>{{ restoreVersion.label ?? `#${restoreVersion.id}` }}</b> 作为新的当前版本，保留现有版本及历史快照。</p>
-      <div class="field">
-        <label>恢复方式</label>
-        <select v-model="restoreMode">
-          <option value="save_as">另存为新版本（推荐）</option>
-          <option value="overwrite">覆盖当前文件</option>
-        </select>
+      <div class="field restore-field">
+        <label for="versions-restore-mode">恢复方式</label>
+        <AppSelect
+          id="versions-restore-mode"
+          v-model="restoreMode"
+          :options="RESTORE_MODE_OPTIONS"
+          aria-label="恢复方式"
+          placeholder="选择恢复方式"
+          :panel-width="360"
+          :max-height="280"
+        />
+      </div>
+      <div v-if="restoreMode === 'overwrite'" class="restore-warn" role="alert">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4 21 19.5H3z" />
+          <path d="M12 9.5v4.5M12 16.8h.01" />
+        </svg>
+        <span>将覆盖当前工作文件。当前内容仍保留历史快照，但原文件会被重写；建议先标记关键版本。</span>
       </div>
     </template>
     <template #actions>
@@ -634,21 +953,36 @@ async function refreshAfterDocChange(keepDocId: number) {
     <div class="formgrid">
       <label>
         源文档（合并入目标后删除）
-        <select v-model.number="mergeSourceId">
-          <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">
-            {{ d.title }}（{{ d.fileCount }} 文件 / {{ d.versionCount }} 版本）
-          </option>
-        </select>
+        <AppSelect
+          id="versions-merge-source"
+          v-model="mergeSourceId"
+          :options="mergeDocumentOptions"
+          searchable
+          aria-label="合并源文档"
+          search-placeholder="搜索文档标题…"
+          placeholder="选择源文档"
+          empty-text="暂无可选文档"
+          :panel-width="340"
+          :max-height="300"
+        />
       </label>
       <label>
         目标文档
-        <select v-model.number="mergeTargetId">
-          <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">
-            {{ d.title }}（{{ d.fileCount }} 文件 / {{ d.versionCount }} 版本）
-          </option>
-        </select>
+        <AppSelect
+          id="versions-merge-target"
+          v-model="mergeTargetId"
+          :options="mergeDocumentOptions"
+          searchable
+          aria-label="合并目标文档"
+          search-placeholder="搜索文档标题…"
+          placeholder="选择目标文档"
+          empty-text="暂无可选文档"
+          :panel-width="340"
+          :max-height="300"
+        />
       </label>
     </div>
+    <p class="merge-hint">源文档与目标文档不能相同；合并后源文档的文件与版本将并入目标文档。</p>
     <template #actions>
       <button type="button" class="danger" @click="confirmMerge">确认合并</button>
     </template>
@@ -713,12 +1047,57 @@ async function refreshAfterDocChange(keepDocId: number) {
   font-size: 13px;
   color: var(--text-head);
 }
-.comparebar select {
-  padding: 5px 8px;
-  font-size: 12px;
+.comparebar .version-select {
+  width: 172px;
+  flex: none;
+}
+.comparebar .app-select {
+  flex: none;
 }
 .comparebar small {
   font-size: 11px;
+}
+.toolbar .task-select {
+  width: 270px;
+}
+.toolbar .doc-select {
+  width: 250px;
+}
+.formgrid label {
+  min-width: 0;
+}
+.formgrid .app-select {
+  width: 100%;
+}
+.restore-field .app-select {
+  width: 360px;
+  max-width: 100%;
+}
+.restore-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 4px;
+  padding: 9px 11px;
+  border: 1px solid #f0b8b4;
+  border-radius: 8px;
+  background: var(--danger-subtle);
+  color: var(--danger-emphasis);
+  font-size: 12px;
+  line-height: 1.55;
+  font-weight: 500;
+}
+.restore-warn svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+}
+.merge-hint {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 .docheader {
   padding: 15px 16px;
@@ -740,5 +1119,244 @@ async function refreshAfterDocChange(keepDocId: number) {
   gap: 8px;
   padding: 4px 0;
   cursor: pointer;
+}
+
+/* —— 06 版本详情：星标果冻（42px 圆钮，留足上方空间，不裁切） —— */
+.vdetail {
+  display: grid;
+  gap: 10px;
+}
+.vd-hero {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 16px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--holo-border);
+  background: linear-gradient(120deg, rgba(236, 254, 255, 0.62), rgba(238, 242, 255, 0.68));
+  overflow: visible;
+}
+.vd-main {
+  min-width: 0;
+}
+.vd-verline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.vd-ver {
+  font-family: var(--font-data);
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  background: var(--holo-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.vd-cur {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--holo-grad);
+  color: #fff;
+  font-family: var(--font-data);
+  font-size: 9.5px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+}
+.vd-keytag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #fcd34d;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 10px;
+  font-weight: 700;
+  transform-origin: center;
+  white-space: nowrap;
+}
+.vd-keytag.pop {
+  animation: key-tag-pop 380ms cubic-bezier(0.34, 1.56, 0.64, 1) 670ms both;
+}
+@keyframes key-tag-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  62% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.vd-note {
+  margin: 7px 0 9px;
+  font-size: 13px;
+  color: var(--text-strong);
+  line-height: 1.6;
+}
+.vd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.vd-meta b {
+  color: var(--text-strong);
+  font-weight: 600;
+  font-family: var(--font-data);
+}
+.vd-starwrap {
+  position: relative;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  z-index: 6;
+}
+.jelly-star {
+  position: relative;
+  z-index: 2;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: #94a3b8;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  transition: border-color 180ms ease, box-shadow 180ms ease, color 180ms ease, background-color 180ms ease;
+  will-change: transform;
+}
+.jelly-star svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  overflow: visible;
+  transition: fill 180ms ease, stroke 180ms ease;
+}
+.jelly-star:hover {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #b45309;
+  box-shadow: 0 5px 14px rgba(245, 158, 11, 0.18);
+}
+.jelly-star:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35), 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+.jelly-star:active {
+  transform: none;
+}
+.jelly-star.on {
+  border-color: #fcd34d;
+  background: linear-gradient(180deg, #fffbeb, #fef3c7);
+  color: #f59e0b;
+  box-shadow: 0 6px 18px rgba(245, 158, 11, 0.3);
+}
+.jelly-star.on svg {
+  fill: url(#jellyStarGrad);
+  stroke: #b45309;
+}
+.jelly-star.on:hover {
+  background: linear-gradient(180deg, #fffbeb, #fef3c7);
+  color: #d97706;
+}
+.jelly-star:disabled {
+  opacity: 0.75;
+  cursor: progress;
+}
+.vd-shadow {
+  position: absolute;
+  left: 50%;
+  top: 43px;
+  width: 28px;
+  height: 6px;
+  margin-left: -14px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.22);
+  filter: blur(2.5px);
+  opacity: 0.55;
+  z-index: 1;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.vd-caption {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  line-height: 1.4;
+}
+.vd-rows {
+  display: grid;
+  border-top: 1px solid var(--border-faint);
+  margin-top: 2px;
+}
+.vd-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 2px;
+  border-bottom: 1px dashed var(--border-faint);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.vd-row > span {
+  flex: none;
+  width: 68px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.vd-row > b {
+  min-width: 0;
+  color: var(--text-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vd-row > b.ok {
+  color: var(--success-emphasis);
+}
+.vd-row > b.warn {
+  color: var(--warning-emphasis);
+}
+.vd-path {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-code);
+  font-size: 11.5px;
+  color: #312e81;
+  overflow-wrap: anywhere;
+}
+
+/* reduced-motion：无弹跳/压扁，无标签延迟弹出；星标即时填色 */
+@media (prefers-reduced-motion: reduce) {
+  .vd-keytag.pop {
+    animation: none;
+  }
+  .jelly-star,
+  .jelly-star svg {
+    transition: none;
+  }
 }
 </style>

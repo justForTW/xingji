@@ -7,6 +7,7 @@ import { useSystemStore } from '@/stores/system'
 import { formatSize } from '@/lib/format'
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
+import AppSwitch from '@/components/AppSwitch.vue'
 
 const configStore = useConfigStore()
 const system = useSystemStore()
@@ -156,6 +157,11 @@ async function saveReminderConfig() {
   }
 }
 
+/** 启用提醒关闭时联动关闭系统通知（开关禁用并清空，保存时一并持久化）。 */
+function onReminderEnabledChange(enabled: boolean) {
+  if (!enabled) systemNotifications.value = false
+}
+
 // —— S3：诊断 / 备份 / 恢复 / 日志 ——
 async function refreshDiag() {
   try {
@@ -288,10 +294,12 @@ async function runExportLogs() {
       <h3>版本策略</h3>
       <div class="field">
         <label>自动快照</label>
-        <select v-model="versionAutoSave">
-          <option :value="true">开启</option>
-          <option :value="false">关闭</option>
-        </select>
+        <div class="switchrow">
+          <AppSwitch v-model="versionAutoSave" aria-label="自动快照" />
+          <span class="switchhint">
+            {{ versionAutoSave ? '已开启：文件内容变化时自动生成版本快照' : '已关闭：仅在手动操作时生成版本' }}
+          </span>
+        </div>
       </div>
       <div class="field">
         <label>保留周期（天）</label>
@@ -318,10 +326,12 @@ async function runExportLogs() {
       </p>
       <div class="field">
         <label>启用提醒</label>
-        <select v-model="reminderEnabled" aria-label="启用提醒">
-          <option :value="true">开启</option>
-          <option :value="false">关闭（顶栏铃铛隐藏，list_reminders 返回空）</option>
-        </select>
+        <div class="switchrow">
+          <AppSwitch v-model="reminderEnabled" aria-label="启用提醒" @change="onReminderEnabledChange" />
+          <span class="switchhint">
+            {{ reminderEnabled ? '已开启：顶栏展示按日 / 临期 / 超期提醒' : '已关闭：顶栏铃铛隐藏，list_reminders 返回空' }}
+          </span>
+        </div>
       </div>
       <div class="field">
         <label>临期阈值（天，1–30）</label>
@@ -329,10 +339,18 @@ async function runExportLogs() {
       </div>
       <div class="field">
         <label>系统通知</label>
-        <select v-model="systemNotifications" aria-label="系统通知">
-          <option :value="false">关闭（仅应用内铃铛）</option>
-          <option :value="true">开启（应用关闭期间可选系统级通知）</option>
-        </select>
+        <div class="switchrow">
+          <AppSwitch v-model="systemNotifications" aria-label="系统通知" :disabled="!reminderEnabled" />
+          <span class="switchhint">
+            {{
+              !reminderEnabled
+                ? '启用提醒关闭时不可开启系统通知（仅应用内铃铛）'
+                : systemNotifications
+                  ? '已开启：应用关闭期间可选系统级通知'
+                  : '已关闭：仅应用内铃铛'
+            }}
+          </span>
+        </div>
       </div>
       <div class="field">
         <label>通知权限</label>
@@ -498,6 +516,18 @@ async function runExportLogs() {
 .pathrow input {
   flex: 1;
   min-width: 240px;
+}
+.switchrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 36px;
+}
+.switchhint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 .inline-check {
   display: inline-flex;

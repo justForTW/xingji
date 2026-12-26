@@ -9,6 +9,8 @@ import { useArchiveStore } from '@/stores/archive'
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
+import AppSelect from '@/components/AppSelect.vue'
+import AppSegmented from '@/components/AppSegmented.vue'
 
 const RESULT_TYPES = ['报告', '方案', '制度', '清单', '技术文档', '其他']
 
@@ -21,6 +23,23 @@ const topicFilter = ref<number | ''>('')
 const typeFilter = ref('')
 const keyword = ref('')
 const sort = ref<'desc' | 'asc'>('desc')
+
+const topicOptions = computed(() => [
+  { label: '全部专题', value: '', icon: 'topic' },
+  ...topicsStore.topics.map((t) => ({ label: t.name, value: t.id, icon: 'topic' })),
+])
+const typeOptions = computed(() => [
+  { label: '全部类型', value: '', icon: 'doc' },
+  ...RESULT_TYPES.map((t) => ({ label: t, value: t, icon: 'report' })),
+])
+const sortOptions = [
+  { label: '最新在前', value: 'desc' },
+  { label: '最早在前', value: 'asc' },
+]
+
+function onSortChange(v: string | number) {
+  sort.value = v === 'asc' ? 'asc' : 'desc'
+}
 
 const copyOpen = ref(false)
 const copyResult = ref<Result | null>(null)
@@ -132,20 +151,31 @@ function trace(r: Result) {
   <div class="panel" style="margin-bottom:14px">
     <div class="toolbar">
       <label class="muted">专题</label>
-      <select v-model="topicFilter" aria-label="按专题筛选">
-        <option value="">全部专题</option>
-        <option v-for="t in topicsStore.topics" :key="t.id" :value="t.id">{{ t.name }}</option>
-      </select>
+      <AppSelect
+        v-model="topicFilter"
+        :options="topicOptions"
+        aria-label="按专题筛选"
+        searchable
+        clearable
+        :empty-value="''"
+        class="filter-select"
+      />
       <label class="muted">类型</label>
-      <select v-model="typeFilter" aria-label="按类型筛选">
-        <option value="">全部类型</option>
-        <option v-for="t in RESULT_TYPES" :key="t">{{ t }}</option>
-      </select>
+      <AppSelect
+        v-model="typeFilter"
+        :options="typeOptions"
+        aria-label="按类型筛选"
+        clearable
+        :empty-value="''"
+        class="type-select"
+      />
       <label class="muted">时间</label>
-      <select v-model="sort" aria-label="时间排序">
-        <option value="desc">最新在前</option>
-        <option value="asc">最早在前</option>
-      </select>
+      <AppSegmented
+        :model-value="sort"
+        :options="sortOptions"
+        aria-label="时间排序"
+        @update:model-value="onSortChange"
+      />
       <input class="search" v-model="keyword" placeholder="搜索成果、任务或用途" />
       <div class="spacer"></div>
       <span class="pill">共 {{ filtered.length }} 项成果</span>
@@ -232,5 +262,11 @@ function trace(r: Result) {
   color: var(--holo-bright);
   padding: 4px 8px;
   text-align: left;
+}
+.filter-select {
+  min-width: 170px;
+}
+.type-select {
+  min-width: 140px;
 }
 </style>

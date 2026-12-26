@@ -10,6 +10,7 @@ import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 import AppDatePicker from '@/components/AppDatePicker.vue'
 import VirtualList from '@/components/VirtualList.vue'
+import AppSelect from '@/components/AppSelect.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,6 +27,11 @@ const error = ref('')
 const searched = ref('')
 // 每次查询完成递增：重置虚拟列表滚动位置
 const loadSeq = ref(0)
+
+const topicOptions = computed(() => [
+  { label: '全部专题', value: null, icon: 'topic' },
+  ...topics.topics.map((t) => ({ label: t.name, value: t.id, icon: 'topic' })),
+])
 
 function hitKey(h: SearchHit): string {
   return `${h.kind}-${h.id}`
@@ -167,10 +173,16 @@ onMounted(async () => {
         </button>
       </div>
       <label class="muted">专题</label>
-      <select v-model="topicId" aria-label="搜索专题" @change="load">
-        <option :value="null">全部专题</option>
-        <option v-for="t in topics.topics" :key="t.id" :value="t.id">{{ t.name }}</option>
-      </select>
+      <AppSelect
+        v-model="topicId"
+        :options="topicOptions"
+        aria-label="搜索专题"
+        searchable
+        clearable
+        :empty-value="null"
+        class="topic-select"
+        @change="load"
+      />
       <label class="muted">任务截止</label>
       <AppDatePicker v-model="from" aria-label="搜索起始日期" @change="load" />
       <span class="muted">~</span>
@@ -261,6 +273,9 @@ onMounted(async () => {
   min-width: 240px;
   padding: 9px 11px;
   font-size: 13.5px;
+}
+.topic-select {
+  min-width: 170px;
 }
 .chips {
   display: inline-flex;

@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { ExportFormat, TaskStatus, Topic } from '@/api/types'
 import { TASK_STATUSES } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
+import { STATUS_DOT } from '@/lib/meta'
 import { useConfigStore } from '@/stores/config'
 import { toast } from '@/components/toast'
 import AppModal from './AppModal.vue'
 import AppDatePicker from './AppDatePicker.vue'
+import AppSelect, { type SelectOption } from './AppSelect.vue'
+import AppSegmented, { type SegmentOption, type SegmentValue } from './AppSegmented.vue'
 
 export interface ExportPreset {
   topicId?: number | null
@@ -32,6 +35,31 @@ const emit = defineEmits<{
 const configStore = useConfigStore()
 const tauri = isTauri()
 
+const STATUS_HINT: Record<TaskStatus, string> = {
+  待办: '尚未开始',
+  进行中: '正在推进',
+  待验收: '等待确认',
+  已完成: '已交付验收',
+  已取消: '不计入完成率',
+}
+const topicOptions = computed<SelectOption[]>(() => [
+  { value: null, label: '全部专题', description: '不按专题筛选', icon: 'topic' },
+  ...props.topics.map((t) => ({ value: t.id, label: t.name, icon: 'topic' })),
+])
+const statusOptions: SelectOption[] = [
+  { value: '', label: '全部状态（排除已取消）', description: '未选择时默认排除已取消任务', icon: 'other' },
+  ...TASK_STATUSES.map((s) => ({
+    value: s,
+    label: s,
+    dot: STATUS_DOT[s],
+    description: STATUS_HINT[s],
+  })),
+]
+const FORMAT_OPTIONS: SegmentOption[] = [
+  { value: 'csv', label: 'CSV（逗号分隔）' },
+  { value: 'xlsx', label: 'XLSX（Excel 表格）' },
+]
+
 const form = reactive({
   topicId: null as number | null,
   status: '' as TaskStatus | '',
@@ -43,6 +71,10 @@ const form = reactive({
 const exporting = ref(false)
 const error = ref('')
 const resultPath = ref('')
+
+function onFormatPick(v: SegmentValue) {
+  form.format = v as ExportFormat
+}
 
 async function initForm() {
   error.value = ''
@@ -117,17 +149,25 @@ async function submit() {
     <div class="formgrid" style="margin-top:12px">
       <label>
         专题
-        <select v-model="form.topicId" aria-label="导出专题">
-          <option :value="null">全部专题</option>
-          <option v-for="t in topics" :key="t.id" :value="t.id">{{ t.name }}</option>
-        </select>
+        <AppSelect
+          v-model="form.topicId"
+          :options="topicOptions"
+          searchable
+          clearable
+          aria-label="导出专题"
+          placeholder="全部专题"
+          search-placeholder="搜索专题…"
+        />
       </label>
       <label>
         状态
-        <select v-model="form.status" aria-label="导出状态">
-          <option value="">全部状态（排除已取消）</option>
-          <option v-for="s in TASK_STATUSES" :key="s" :value="s">{{ s }}</option>
-        </select>
+        <AppSelect
+          v-model="form.status"
+          :options="statusOptions"
+          clearable
+          aria-label="导出状态"
+          placeholder="全部状态（排除已取消）"
+        />
       </label>
       <label>
         起始日期（按截止日期）
@@ -139,10 +179,13 @@ async function submit() {
       </label>
       <label>
         导出格式
-        <select v-model="form.format" aria-label="导出格式">
-          <option value="csv">CSV（逗号分隔）</option>
-          <option value="xlsx">XLSX（Excel 表格）</option>
-        </select>
+        <AppSegmented
+          class="formatseg"
+          :model-value="form.format"
+          :options="FORMAT_OPTIONS"
+          aria-label="导出格式"
+          @update:model-value="onFormatPick"
+        />
       </label>
       <label>
         目标目录
@@ -168,6 +211,14 @@ async function submit() {
 </template>
 
 <style scoped>
+.formatseg {
+  width: fit-content;
+  max-width: 100%;
+  justify-self: start;
+}
+.formatseg :deep(button) {
+  padding: 5px 9px;
+}
 .notice.warn {
   background: var(--signal-tint-strong);
   color: var(--signal-bright);

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmHost from './components/ConfirmHost.vue'
 import ToastHost from './components/ToastHost.vue'
 import GlobalSearch from './components/GlobalSearch.vue'
 import ReminderBell from './components/ReminderBell.vue'
-import { client } from './api/client'
+import StatusIsland from './components/StatusIsland.vue'
 import { todayStr, weekdayCn } from './lib/dates'
 
 interface NavItem {
@@ -55,16 +55,9 @@ const stardate = computed(() => {
   return `${d}　${weekdayCn(d)}`
 })
 
-// 顶栏系统状态：文件监听运行指示（读取真实 watch 状态，失败保持在线兜底）
+// 顶栏系统状态：监听运行指示（状态读取/轮询迁移到 StatusIsland，组件通过 update:running 回传；
+// 侧栏底部「本地链路」灯沿用同一状态，读取失败保持在线兜底）
 const watchRunning = ref(true)
-onMounted(async () => {
-  try {
-    const ws = await client.get_watch_status()
-    watchRunning.value = ws.running
-  } catch {
-    watchRunning.value = true
-  }
-})
 </script>
 
 <template>
@@ -112,13 +105,7 @@ onMounted(async () => {
           个人工作空间<span class="sep" aria-hidden="true">/</span><span class="crumbnow">{{ crumb }}</span>
         </div>
         <div class="topright">
-          <div class="sysstat" aria-label="系统状态">
-            <span class="statline">
-              <i class="lamp pulse" :class="watchRunning ? 'on' : 'off'" aria-hidden="true"></i>监听
-              {{ watchRunning ? '运行中' : '未运行' }}
-            </span>
-            <span class="statline"><i class="lamp on pulse" aria-hidden="true"></i>链路 在线</span>
-          </div>
+          <StatusIsland :running="watchRunning" @update:running="watchRunning = $event" />
           <GlobalSearch />
           <ReminderBell />
           <span class="stardate" aria-label="日期">{{ stardate }}</span>
@@ -426,24 +413,6 @@ onMounted(async () => {
   flex: 1 1 auto;
   justify-content: flex-end;
 }
-.sysstat {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 11px;
-  border: 1px solid var(--holo-border);
-  border-radius: 8px;
-  background: linear-gradient(120deg, rgba(236, 254, 255, 0.9), rgba(238, 242, 255, 0.9));
-  font-size: 11.5px;
-  color: #3730a3;
-  white-space: nowrap;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
-}
-.statline {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
 .stardate {
   color: var(--text-muted);
   font-size: 12.5px;
@@ -480,12 +449,7 @@ onMounted(async () => {
   }
 }
 
-/* —— 响应式：窄屏收为图标导航轨，顶栏精简 —— */
-@media (max-width: 1180px) {
-  .sysstat {
-    display: none;
-  }
-}
+/* —— 响应式：窄屏收为图标导航轨，顶栏精简（状态岛 ≤1180 的隐藏在 StatusIsland 内） —— */
 @media (max-width: 960px) {
   .app {
     grid-template-columns: 68px minmax(0, 1fr);

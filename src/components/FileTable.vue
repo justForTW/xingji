@@ -152,7 +152,7 @@ function onDragStart(f: PhysicalFile, e: DragEvent) {
     <EmptyState
       v-if="files.length === 0"
       title="当前目录暂无文件"
-      hint="可点击「新建文件」直接创建，或「关联文件夹」绑定目录后刷新扫描"
+      hint="可新建文件，或用「关联文件夹」绑定目录后刷新扫描"
     />
   </div>
 </template>

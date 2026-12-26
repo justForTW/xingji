@@ -9,6 +9,8 @@ import { confirm } from '@/components/confirm'
 import AppModal from '@/components/AppModal.vue'
 import AppDatePicker from '@/components/AppDatePicker.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import AppSelect from '@/components/AppSelect.vue'
+import AppSegmented from '@/components/AppSegmented.vue'
 
 type Tab = '模型服务' | '场景配置' | '用量监测'
 const TABS: Tab[] = ['模型服务', '场景配置', '用量监测']
@@ -62,11 +64,73 @@ const routeForms = reactive<Record<ModelScenario, RouteForm>>({
   period_summary: blankRouteForm(),
 })
 
+const protocolOptions = [
+  { label: 'OpenAI 兼容', value: 'OpenAI 兼容' },
+  { label: 'DeepSeek', value: 'DeepSeek' },
+]
+
+/** 默认模型：按提供方分组；停用项保留并写明原因。 */
+function defaultModelOptions() {
+  return [
+    { label: '请选择', value: null, icon: 'model' },
+    ...modelsStore.models.map((m) => ({
+      label: m.name,
+      value: m.id,
+      icon: 'model',
+      group: m.provider,
+      description: `模型标识：${m.modelKey}`,
+      disabled: !m.enabled,
+      disabledHint: m.enabled ? undefined : '已停用，不可用于新请求',
+      keywords: [m.provider, m.modelKey],
+    })),
+  ]
+}
+
+/** 备选模型：按提供方分组；停用项、与默认模型相同的项保留并写明原因。 */
+function fallbackModelOptions(key: ModelScenario) {
+  const defaultId = routeForms[key].modelId
+  return [
+    { label: '不启用（默认）', value: null, icon: 'model' },
+    ...modelsStore.models.map((m) => {
+      const sameAsDefault = defaultId != null && m.id === defaultId
+      return {
+        label: m.name,
+        value: m.id,
+        icon: 'model',
+        group: m.provider,
+        description: `模型标识：${m.modelKey}`,
+        disabled: sameAsDefault || !m.enabled,
+        disabledHint: sameAsDefault
+          ? '与默认模型相同，不能作为备选'
+          : m.enabled
+            ? undefined
+            : '已停用，不可用于新请求',
+        keywords: [m.provider, m.modelKey],
+      }
+    }),
+  ]
+}
+
 // —— 用量监测筛选 ——
 const metricModelId = ref<number | ''>('')
 const metricScenario = ref<ModelScenario | ''>('')
 const metricFrom = ref('')
 const metricTo = ref('')
+
+const metricModelOptions = computed(() => [
+  { label: '全部模型', value: '', icon: 'model' },
+  ...modelsStore.models.map((m) => ({
+    label: m.name,
+    value: m.id,
+    icon: 'model',
+    description: `${m.provider} · ${m.modelKey}`,
+    keywords: [m.provider, m.modelKey],
+  })),
+])
+const metricScenarioOptions = computed(() => [
+  { label: '全部场景', value: '', icon: 'task' },
+  ...SCENARIOS.map((s) => ({ label: s.label, value: s.key, icon: 'model' })),
+])
 
 const enabledCount = computed(() => modelsStore.models.filter((m) => m.enabled).length)
 const metrics = computed(() => modelsStore.metrics)
@@ -97,6 +161,19 @@ function syncRouteForms() {
       timeoutSec: cfg.timeoutSec ?? 120,
     }
   }
+}
+
+/** 默认模型变化时：若与备选相同，清空备选（保存校验仍保留）。 */
+function onDefaultModelChange(key: ModelScenario) {
+  const f = routeForms[key]
+  if (f.fallbackId != null && f.fallbackId === f.modelId) f.fallbackId = null
+}
+
+/** 备选授权勾选变化：取消授权即清空备选；未授权时备选控件禁用。 */
+function onFallbackAuthorizedChange(key: ModelScenario, e: Event) {
+  const f = routeForms[key]
+  f.fallbackAuthorized = (e.target as HTMLInputElement).checked
+  if (!f.fallbackAuthorized) f.fallbackId = null
 }
 
 // —— 模型服务操作 ——
@@ -392,26 +469,30 @@ function scenarioLabel(s: ModelScenario): string {
         <div class="formgrid">
           <label>
             默认模型
-            <select v-model.number="routeForms[s.key].modelId">
-              <option :value="null">请选择</option>
-              <option v-for="m in modelsStore.models" :key="m.id" :value="m.id" :disabled="!m.enabled">
-                {{ m.name }}{{ m.enabled ? '' : '（已停用）' }}
-              </option>
-            </select>
+            <AppSelect
+              :model-value="routeForms[s.key].modelId"
+              :options="defaultModelOptions()"
+              aria-label="默认模型"
+              searchable
+              placeholder="请选择"
+              :empty-value="null"
+              @update:model-value="routeForms[s.key].modelId = $event"
+              @change="onDefaultModelChange(s.key)"
+            />
           </label>
           <label>
             备选模型
-            <select v-model.number="routeForms[s.key].fallbackId">
-              <option :value="null">不启用（默认）</option>
-              <option
-                v-for="m in modelsStore.models"
-                :key="m.id"
-                :value="m.id"
-                :disabled="!m.enabled || m.id === routeForms[s.key].modelId"
-              >
-                {{ m.name }}{{ m.enabled ? '' : '（已停用）' }}
-              </option>
-            </select>
+            <AppSelect
+              :model-value="routeForms[s.key].fallbackId"
+              :options="fallbackModelOptions(s.key)"
+              aria-label="备选模型"
+              searchable
+              placeholder="不启用（默认）"
+              :empty-value="null"
+              :disabled="!routeForms[s.key].fallbackAuthorized"
+              disabled-hint="未授权：请先勾选下方「显式授权备选模型同等数据范围」"
+              @update:model-value="routeForms[s.key].fallbackId = $event"
+            />
           </label>
           <label>
             最大并发
@@ -422,7 +503,11 @@ function scenarioLabel(s: ModelScenario): string {
             <input v-model.number="routeForms[s.key].timeoutSec" type="number" min="1" />
           </label>
           <label class="wide inline-check">
-            <input v-model="routeForms[s.key].fallbackAuthorized" type="checkbox" />
+            <input
+              :checked="routeForms[s.key].fallbackAuthorized"
+              type="checkbox"
+              @change="onFallbackAuthorizedChange(s.key, $event)"
+            />
             显式授权备选模型同等数据范围（勾选后方可启用备选）
           </label>
         </div>
@@ -441,15 +526,24 @@ function scenarioLabel(s: ModelScenario): string {
     <div v-else class="info">
       <div class="toolbar" style="padding:0 0 14px">
         <label class="muted">模型</label>
-        <select v-model="metricModelId">
-          <option value="">全部模型</option>
-          <option v-for="m in modelsStore.models" :key="m.id" :value="m.id">{{ m.name }}</option>
-        </select>
+        <AppSelect
+          v-model="metricModelId"
+          :options="metricModelOptions"
+          aria-label="按模型筛选"
+          searchable
+          clearable
+          :empty-value="''"
+          class="metric-select"
+        />
         <label class="muted">场景</label>
-        <select v-model="metricScenario">
-          <option value="">全部场景</option>
-          <option v-for="s in SCENARIOS" :key="s.key" :value="s.key">{{ s.label }}</option>
-        </select>
+        <AppSelect
+          v-model="metricScenario"
+          :options="metricScenarioOptions"
+          aria-label="按场景筛选"
+          clearable
+          :empty-value="''"
+          class="metric-select-sm"
+        />
         <label class="muted">从</label>
         <AppDatePicker v-model="metricFrom" aria-label="起始日期" />
         <label class="muted">至</label>
@@ -515,10 +609,13 @@ function scenarioLabel(s: ModelScenario): string {
       </label>
       <label>
         协议
-        <select v-model="form.protocol">
-          <option>OpenAI 兼容</option>
-          <option>DeepSeek</option>
-        </select>
+        <AppSegmented
+          :model-value="form.protocol"
+          :options="protocolOptions"
+          aria-label="协议"
+          class="protocol-seg"
+          @update:model-value="form.protocol = String($event)"
+        />
       </label>
       <label class="wide">
         Base URL
@@ -605,6 +702,15 @@ function scenarioLabel(s: ModelScenario): string {
   font-size: 16px;
   margin: 0 0 12px;
   color: var(--text-head);
+}
+.metric-select {
+  min-width: 160px;
+}
+.metric-select-sm {
+  min-width: 130px;
+}
+.protocol-seg {
+  justify-self: start;
 }
 .routeblock {
   border: 1px solid var(--border-soft);

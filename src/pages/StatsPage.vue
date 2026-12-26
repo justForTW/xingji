@@ -9,6 +9,7 @@ import { currentMonth, monthRange, todayStr } from '@/lib/dates'
 import { toast } from '@/components/toast'
 import ExportTasksModal from '@/components/ExportTasksModal.vue'
 import AppDatePicker from '@/components/AppDatePicker.vue'
+import AppSelect from '@/components/AppSelect.vue'
 
 const topics = useTopicsStore()
 
@@ -19,6 +20,11 @@ const stats = ref<Stats | null>(null)
 const loading = ref(false)
 const error = ref('')
 const exportOpen = ref(false)
+
+const topicOptions = computed(() => [
+  { label: '全部专题', value: null, icon: 'topic' },
+  ...topics.topics.map((t) => ({ label: t.name, value: t.id, icon: 'topic' })),
+])
 
 // 已生效的筛选（导出沿用）
 const applied = ref<{ from: string; to: string; topicId: number | null }>({ from: '', to: '', topicId: null })
@@ -156,10 +162,15 @@ const exportPreset = computed(() => ({
     <label class="muted">止</label>
     <AppDatePicker v-model="to" aria-label="统计结束日期" />
     <label class="muted">专题</label>
-    <select v-model="topicId" aria-label="统计专题">
-      <option :value="null">全部专题</option>
-      <option v-for="t in topics.topics" :key="t.id" :value="t.id">{{ t.name }}</option>
-    </select>
+    <AppSelect
+      v-model="topicId"
+      :options="topicOptions"
+      aria-label="统计专题"
+      searchable
+      clearable
+      :empty-value="null"
+      class="topic-select"
+    />
     <button type="button" class="primary" :disabled="loading" @click="load">{{ loading ? '统计中…' : '查询' }}</button>
     <button type="button" @click="reset">重置</button>
     <div class="spacer"></div>
@@ -274,6 +285,9 @@ const exportPreset = computed(() => ({
 }
 .statfilter {
   margin-bottom: 10px;
+}
+.topic-select {
+  min-width: 170px;
 }
 .statscope {
   font-size: 12px;

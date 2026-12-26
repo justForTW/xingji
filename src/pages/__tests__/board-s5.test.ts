@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { mockLastExport, resetMockDb } from '@/api/mock'
 import BoardPage from '@/pages/BoardPage.vue'
+import { clickSegmented } from './app-controls'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -140,10 +141,8 @@ describe('BoardPage S5 —— 日历 / 时间线视图', () => {
     await flushPromises()
     expect(document.querySelector('.dialog')?.textContent ?? '').toContain('导出任务')
 
-    const formatSel = document.querySelector('.dialog select[aria-label="导出格式"]') as HTMLSelectElement
-    formatSel.value = 'xlsx'
-    formatSel.dispatchEvent(new Event('change', { bubbles: true }))
-    await flushPromises()
+    // 导出格式：AppSegmented（真实点击 XLSX 分段）
+    await clickSegmented(document, '导出格式', 'XLSX（Excel 表格）')
 
     findDomButton('确认导出')!.click()
     await flushPromises()

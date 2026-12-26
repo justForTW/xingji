@@ -10,6 +10,7 @@ import { useTasksStore } from '@/stores/tasks'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import AppModal from '@/components/AppModal.vue'
+import AppSelect from '@/components/AppSelect.vue'
 
 const QUICK_PROMPTS = [
   '汇总本周与 AI Coding 相关的材料修改',
@@ -31,6 +32,13 @@ const scopeTaskIds = ref<number[]>([])
 const scopePaths = ref<string[]>([])
 const customPath = ref('')
 
+const scopeOptions = [
+  { label: '全部授权目录', value: 'all', icon: 'globe', description: '读取全部已授权工作目录（只读）' },
+  { label: '按专题', value: 'topics', icon: 'topic', description: '按专题限定检索范围，可多选' },
+  { label: '按任务', value: 'tasks', icon: 'task', description: '按任务限定检索范围，可多选' },
+  { label: '指定目录', value: 'paths', icon: 'path', description: '从授权目录中点选或手输路径' },
+]
+
 // 模型 / 输入
 const chatModelId = ref<number | null>(null)
 const draft = ref('')
@@ -51,6 +59,16 @@ const renameError = ref('')
 const messagesEl = ref<HTMLElement | null>(null)
 
 const enabledModels = computed(() => modelsStore.models.filter((m) => m.enabled))
+const modelOptions = computed(() =>
+  enabledModels.value.map((m) => ({
+    label: m.name,
+    value: m.id,
+    icon: 'model',
+    group: m.provider,
+    description: `${m.provider} · ${m.modelKey}`,
+    keywords: [m.provider, m.modelKey],
+  })),
+)
 const modelReady = computed(() => enabledModels.value.length > 0)
 const canRegenerate = computed(() => chat.messages.some((m) => m.role === 'user'))
 
@@ -525,16 +543,23 @@ function roleLabel(m: ChatMessage): string {
         ></textarea>
         <div class="toolbar comp-toolbar">
           <label class="muted">范围</label>
-          <select v-model="scopeKind" aria-label="对话范围">
-            <option value="all">全部授权目录</option>
-            <option value="topics">按专题</option>
-            <option value="tasks">按任务</option>
-            <option value="paths">指定目录</option>
-          </select>
+          <AppSelect
+            v-model="scopeKind"
+            :options="scopeOptions"
+            aria-label="对话范围"
+            class="scope-select"
+          />
           <label class="muted">模型</label>
-          <select v-model="chatModelId" aria-label="对话模型" :disabled="chat.running">
-            <option v-for="m in enabledModels" :key="m.id" :value="m.id">{{ m.name }}</option>
-          </select>
+          <AppSelect
+            v-model="chatModelId"
+            :options="modelOptions"
+            aria-label="对话模型"
+            searchable
+            placeholder="选择模型"
+            :empty-value="null"
+            :disabled="chat.running"
+            class="model-select"
+          />
           <button type="button" @click="openGrants">▱ 授权目录</button>
           <div class="spacer"></div>
           <button v-if="!chat.running" type="button" class="primary" :disabled="!modelReady" @click="send">发送 ↑</button>
@@ -870,6 +895,12 @@ function roleLabel(m: ChatMessage): string {
 }
 .comp-toolbar {
   padding: 10px 0 0;
+}
+.scope-select {
+  width: 165px;
+}
+.model-select {
+  width: 185px;
 }
 .scoperow {
   display: flex;

@@ -3,22 +3,33 @@ import { computed, ref, watch } from 'vue'
 import type { PhysicalFile } from '@/api/types'
 import { client, errorMessage } from '@/api/client'
 import AppModal from './AppModal.vue'
+import AppSelect, { type SelectOption } from './AppSelect.vue'
 
-const FOLDERS: Array<{ value: string; label: string }> = [
-  { value: '01-任务要求', label: '01-任务要求' },
-  { value: '02-参考资料', label: '02-参考资料' },
-  { value: '03-过程材料', label: '03-过程材料' },
-  { value: '04-正式成果', label: '04-正式成果' },
-  { value: '', label: '根目录（工作目录根）' },
+const FOLDERS: Array<{ value: string; label: string; icon: string }> = [
+  { value: '01-任务要求', label: '01-任务要求', icon: 'folder' },
+  { value: '02-参考资料', label: '02-参考资料', icon: 'folder' },
+  { value: '03-过程材料', label: '03-过程材料', icon: 'folder' },
+  { value: '04-正式成果', label: '04-正式成果', icon: 'folder' },
+  { value: '', label: '根目录（工作目录根）', icon: 'home' },
 ]
-const TYPES: Array<{ value: string; label: string }> = [
-  { value: '.docx', label: 'Word 文档（.docx）' },
-  { value: '.xlsx', label: 'Excel 表格（.xlsx）' },
-  { value: '.md', label: 'Markdown（.md）' },
-  { value: '.txt', label: '纯文本（.txt）' },
-  { value: '.csv', label: 'CSV 表格（.csv）' },
-  { value: '.pptx', label: '演示文稿（.pptx）' },
+const TYPES: Array<{ value: string; label: string; icon: string }> = [
+  { value: '.docx', label: 'Word 文档（.docx）', icon: 'doc' },
+  { value: '.xlsx', label: 'Excel 表格（.xlsx）', icon: 'sheet' },
+  { value: '.md', label: 'Markdown（.md）', icon: 'file' },
+  { value: '.txt', label: '纯文本（.txt）', icon: 'file' },
+  { value: '.csv', label: 'CSV 表格（.csv）', icon: 'sheet' },
+  { value: '.pptx', label: '演示文稿（.pptx）', icon: 'slides' },
 ]
+const folderOptions: SelectOption[] = FOLDERS.map((f) => ({
+  value: f.value,
+  label: f.label,
+  icon: f.icon,
+}))
+const typeOptions: SelectOption[] = TYPES.map((t) => ({
+  value: t.value,
+  label: t.label,
+  icon: t.icon,
+}))
 
 const props = withDefaults(
   defineProps<{
@@ -111,15 +122,21 @@ async function submit() {
     <div class="formgrid" style="margin-top: 12px">
       <label>
         目标文件夹
-        <select v-model="folder" aria-label="目标文件夹">
-          <option v-for="f in FOLDERS" :key="f.value" :value="f.value">{{ f.label }}</option>
-        </select>
+        <AppSelect
+          v-model="folder"
+          :options="folderOptions"
+          aria-label="目标文件夹"
+          placeholder="选择目标文件夹"
+        />
       </label>
       <label>
         文件类型
-        <select v-model="type" aria-label="文件类型">
-          <option v-for="t in TYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
-        </select>
+        <AppSelect
+          v-model="type"
+          :options="typeOptions"
+          aria-label="文件类型"
+          placeholder="选择文件类型"
+        />
       </label>
       <label class="wide">
         文件名

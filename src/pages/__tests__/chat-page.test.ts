@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { resetMockDb } from '@/api/mock'
 import ChatPage from '@/pages/ChatPage.vue'
 import { useChatStore } from '@/stores/chat'
+import { closeAppSelect, openAppOptions, pickAppOption } from './app-controls'
 
 // 删除会话/撤销授权使用 confirm 二次确认：测试中直接放行
 vi.mock('@/components/confirm', () => ({
@@ -134,6 +135,8 @@ describe('ChatPage AI 对话', () => {
       async () => {
         await flushPromises()
         expect(wrapper.findAll('button').some((b) => b.text() === '停止')).toBe(true)
+        // 生成中：对话模型选择禁用（running 中不可切换模型）
+        expect(wrapper.find('button[aria-label="对话模型"]').attributes('disabled')).toBeDefined()
       },
       { timeout: 2000, interval: 40 },
     )
@@ -148,6 +151,8 @@ describe('ChatPage AI 对话', () => {
     )
     expect(store.messages.filter((m) => m.role === 'user')).toHaveLength(2) // 种子 1 + 本次 1
     expect(store.messages[store.messages.length - 1].status).toBe('已停止')
+    // 停止后模型选择恢复可用
+    expect(wrapper.find('button[aria-label="对话模型"]').attributes('disabled')).toBeUndefined()
 
     // 重新生成：不追加用户消息，追加新的助手消息
     const regenBtn = wrapper.findAll('button').find((b) => b.text() === '重新生成')!
@@ -198,8 +203,7 @@ describe('ChatPage AI 对话', () => {
     await flushPromises()
 
     // 指定目录范围输入未授权目录并发送 → 拒绝
-    await wrapper.find('select[aria-label="对话范围"]').setValue('paths')
-    await flushPromises()
+    await pickAppOption(wrapper.element, '对话范围', '指定目录')
     await wrapper.find('input.pathinput').setValue('~/Work/未授权目录')
     const addScopeBtn = wrapper.findAll('button').find((b) => b.text() === '加入范围')!
     await addScopeBtn.trigger('click')
@@ -290,6 +294,53 @@ describe('ChatPage AI 对话', () => {
     expect(last.status).toBe('已完成')
     expect(last.citations.length).toBeGreaterThan(0)
     expect(last.citations.every((c) => c.taskId === 1)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('范围/模型 AppSelect：范围带图标与副文案；启用模型按提供方分组，选择后发送使用所选模型', async () => {
+    const { wrapper } = await mountPage()
+    const store = useChatStore()
+
+    // 范围：4 项，带图标与副文案
+    const scopeOpts = await openAppOptions(wrapper.element, '对话范围')
+    expect(scopeOpts).toHaveLength(4)
+    expect(scopeOpts.map((o) => o.querySelector('.app-select-label')?.textContent?.trim())).toEqual([
+      '全部授权目录',
+      '按专题',
+      '按任务',
+      '指定目录',
+    ])
+    expect(scopeOpts.every((o) => o.querySelector('.app-select-desc')?.textContent?.trim())).toBe(true)
+    expect(scopeOpts.every((o) => o.querySelector('.app-select-lead svg'))).toBe(true)
+    await closeAppSelect(wrapper.element, '对话范围')
+
+    // 模型：仅启用模型（2 个），按提供方分组；停用模型不出现
+    const modelOpts = await openAppOptions(wrapper.element, '对话模型')
+    expect(modelOpts.map((o) => o.querySelector('.app-select-label')?.textContent?.trim())).toEqual([
+      '行内 DeepSeek',
+      '本地模型服务',
+    ])
+    const groups = [...document.querySelectorAll('.app-select-panel .app-select-grouplabel')]
+      .map((el) => el.textContent ?? '')
+      .join(' | ')
+    expect(groups).toContain('行内网关')
+    expect(groups).toContain('本地推理')
+    expect(groups).not.toContain('备用网关')
+    await closeAppSelect(wrapper.element, '对话模型')
+
+    // 选择本地模型服务后发送 → 会话与消息按所选模型（id=2）执行
+    await pickAppOption(wrapper.element, '对话模型', '本地模型服务')
+    expect(wrapper.find('button[aria-label="对话模型"]').text()).toContain('本地模型服务')
+    await sendMessage(wrapper, '汇总本周AI Coding推广方案修改了哪些内容')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.text()).toContain('已按范围（全部授权目录）')
+      },
+      { timeout: 5000, interval: 60 },
+    )
+    const active = store.sessions.find((s) => s.id === store.activeSessionId)
+    expect(active?.modelId).toBe(2)
     wrapper.unmount()
   })
 })

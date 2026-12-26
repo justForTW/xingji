@@ -1,12 +1,19 @@
 # 行迹 · 个人工作管理系统（xingji）
 
-> 🌐 项目主页：<https://justfortw.github.io/xingji/> ｜ ⬇️ [下载 v0.1.0](https://github.com/justForTW/xingji/releases) ｜ 📖 [使用说明](docs/release/使用说明.md) ｜ 🎨 [明亮科幻设计纲领](docs/DESIGN-LIGHT-SCI-FI.md) ｜ 📊 [测试报告](docs/release/测试报告.md)
+> 🌐 项目主页：<https://justfortw.github.io/xingji/> ｜ ⬇️ [下载最新版](https://github.com/justForTW/xingji/releases) ｜ 📖 [使用说明](docs/release/使用说明.md) ｜ 🎨 [明亮科幻设计纲领](docs/DESIGN-LIGHT-SCI-FI.md) ｜ 📊 [测试报告](docs/release/测试报告.md)
 >
 
 
 本地优先的个人工作管理系统：专题—任务—工作目录—逻辑文档—版本—成果闭环 + AI 能力。
 设计基线：《个人工作管理系统需求规格书 V1.1》《个人工作台_高保真交互原型.html》《开发计划 V1.0》（位于上级目录）。
 新增范围：周期 AI 工作总结（周/月/季度/半年/年，FR-34 扩展）。
+
+## 近期更新（v0.2.0）
+- **动效**：文件中心右下角液态加号（104px / 45° / 水滴桥）、看板删除粒子消散 + 6s 撤销（2px 取样 / 1.28× 聚回）、顶栏动态岛（80ms 延迟展开运行状态）、AI 变更详情空间折叠（540px / 1.56s）、版本表 AI 分析中流光边框（180° / 2.37s）、版本详情弹性果冻星标（49px / 10px，收藏为关键版本）。
+- **下拉框**：43 处原生 `<select>` 全部替换为自绘 AppSelect / AppSegmented / AppSwitch（可搜索、分组、状态点、清除、键盘/ARIA、浮层翻转防裁切）。
+- **日期**：自绘 AppDatePicker 替换全部原生日期输入（键盘/ARIA、今天/清除、防裁切）。
+- **版本**：生成文件按钮在无上一版本时置灰；上一版副本归档到「源目录/原文件名/」文件夹；新增 `set_version_key` 关键版本星标（被成果引用时禁止取消）。
+- 测试：Rust 83 通过、前端 55 文件 / 367 用例通过；设计与方案见 `docs/mockups/`、`docs/release/Release-v0.2.0.md`。
 
 ## 技术栈
 Tauri 2 + Vue 3 / TypeScript + Pinia + Vue Router；Rust 本地服务；SQLite（WAL）元数据；SHA-256 内容寻址快照仓库（S2）。

@@ -26,18 +26,44 @@ import ActivityTimeline from '@/components/ActivityTimeline.vue'
 import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
 import DeleteChoiceModal from '@/components/DeleteChoiceModal.vue'
 import NewFileModal from '@/components/NewFileModal.vue'
+import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
+import AppSegmented, { type SegmentOption, type SegmentValue } from '@/components/AppSegmented.vue'
 
 type Tab = '任务详情' | '工作文件' | '文档版本' | '办理记录'
 const TABS: Tab[] = ['任务详情', '工作文件', '文档版本', '办理记录']
 const ALL_STATUSES: TaskStatus[] = ['待办', '进行中', '待验收', '已完成', '已取消']
 const ALL_PRIORITIES: Priority[] = ['普通', '高', '紧急']
-const ACTIVITY_KINDS: { value: ActivityKind; label: string }[] = [
-  { value: 'work', label: '办理记录' },
-  { value: 'opinion', label: '意见记录' },
-  { value: 'plan', label: '工作计划' },
-  { value: 'note', label: '备注' },
+const STATUS_HINT: Record<TaskStatus, string> = {
+  待办: '尚未开始',
+  进行中: '正在推进',
+  待验收: '等待确认',
+  已完成: '已交付验收',
+  已取消: '不计入完成率',
+}
+const PRIORITY_DOT: Record<Priority, string> = {
+  普通: '#4338ca',
+  高: '#9a6700',
+  紧急: '#cf222e',
+}
+const PRIORITY_HINT: Record<Priority, string> = {
+  普通: '按常规节奏推进',
+  高: '优先安排资源',
+  紧急: '立即处理并关注风险',
+}
+const ACTIVITY_KINDS: { value: ActivityKind; label: string; icon: string }[] = [
+  { value: 'work', label: '办理记录', icon: 'checklist' },
+  { value: 'opinion', label: '意见记录', icon: 'other' },
+  { value: 'plan', label: '工作计划', icon: 'plan' },
+  { value: 'note', label: '备注', icon: 'doc' },
 ]
-const RESULT_TYPES = ['报告', '方案', '制度', '清单', '技术文档', '其他']
+const RESULT_TYPE_OPTIONS: SelectOption[] = [
+  { value: '报告', label: '报告', icon: 'report' },
+  { value: '方案', label: '方案', icon: 'plan' },
+  { value: '制度', label: '制度', icon: 'policy' },
+  { value: '清单', label: '清单', icon: 'checklist' },
+  { value: '技术文档', label: '技术文档', icon: 'tech' },
+  { value: '其他', label: '其他', icon: 'other' },
+]
 const FILE_FOLDERS = [
   { key: '全部', label: '全部文件' },
   { key: '01-任务要求', label: '01-任务要求' },
@@ -110,7 +136,47 @@ function syncLocal() {
 
 watch(() => detail.value?.task, syncLocal, { immediate: true })
 
-const statusOptions = computed(() => ALL_STATUSES)
+const statusOptions = computed<SelectOption[]>(() =>
+  ALL_STATUSES.map((s) => ({
+    value: s,
+    label: s,
+    dot: STATUS_DOT[s],
+    description: STATUS_HINT[s],
+  })),
+)
+const priorityOptions: SegmentOption[] = ALL_PRIORITIES.map((p) => ({
+  value: p,
+  label: p,
+  dot: PRIORITY_DOT[p],
+  title: PRIORITY_HINT[p],
+}))
+const activityKindOptions: SelectOption[] = ACTIVITY_KINDS.map((k) => ({
+  value: k.value,
+  label: k.label,
+  icon: k.icon,
+}))
+const documentOptions = computed<SelectOption[]>(() =>
+  files.documents.map((d) => ({ value: d.id, label: d.title, icon: 'doc' })),
+)
+/** 成果版本：按文档分组；有可选版本时保留「请选择」空值项（与原生 select 的 null 语义一致）。 */
+const markVersionOptions = computed<SelectOption[]>(() => {
+  const list = markResultForm.versions
+  const opts: SelectOption[] = list.length ? [{ value: null, label: '请选择', icon: 'other' }] : []
+  for (const { version, docTitle } of list) {
+    opts.push({
+      value: version.id,
+      label: `${docTitle} · ${version.label ?? `#${version.id}`}（${version.bizKind ?? '业务稿'}）`,
+      group: docTitle,
+      icon: 'doc',
+      description: version.note ?? undefined,
+    })
+  }
+  return opts
+})
+
+function onPriorityPick(v: SegmentValue) {
+  localPriority.value = v as Priority
+}
 
 onMounted(async () => {
   await versions.subscribeSummaries(onSummaryTerminal)
@@ -681,17 +747,25 @@ async function onCancelSummary(summary: AiChangeSummary) {
             <div class="field">
               <label>办理状态</label>
               <div class="inline">
-                <i class="dot" :style="{ background:STATUS_DOT[detail.task.status] }"></i>
-                <select v-model="localStatus" @change="onStatusChange(localStatus)">
-                  <option v-for="s in statusOptions" :key="s">{{ s }}</option>
-                </select>
+                <AppSelect
+                  v-model="localStatus"
+                  class="statusselect"
+                  :options="statusOptions"
+                  aria-label="办理状态"
+                  @change="onStatusChange"
+                />
               </div>
             </div>
             <div class="field">
               <label>优先级</label>
-              <select v-model="localPriority" @change="changePriority">
-                <option v-for="p in ALL_PRIORITIES" :key="p">{{ p }}</option>
-              </select>
+              <AppSegmented
+                class="priorityseg"
+                :model-value="localPriority"
+                :options="priorityOptions"
+                aria-label="优先级"
+                @update:model-value="onPriorityPick"
+                @change="changePriority"
+              />
             </div>
             <div class="field">
               <label>完成进度</label>
@@ -833,9 +907,15 @@ async function onCancelSummary(summary: AiChangeSummary) {
         <div v-if="files.documents.length" class="doctabs">
           <div class="toolbar">
             <label class="muted">逻辑文档</label>
-            <select v-model.number="docId">
-              <option v-for="d in files.documents" :key="d.id" :value="d.id">{{ d.title }}</option>
-            </select>
+            <AppSelect
+              v-model="docId"
+              class="docselect"
+              :options="documentOptions"
+              searchable
+              aria-label="逻辑文档"
+              placeholder="请选择逻辑文档"
+              search-placeholder="搜索文档…"
+            />
           </div>
           <VersionTable
             v-if="docId != null"
@@ -861,9 +941,13 @@ async function onCancelSummary(summary: AiChangeSummary) {
           <span class="muted">手动记录与系统自动事件（状态变更、成果登记等）按时间倒序留痕</span>
         </div>
         <div class="addact">
-          <select v-model="activityKind" aria-label="记录类型">
-            <option v-for="k in ACTIVITY_KINDS" :key="k.value" :value="k.value">{{ k.label }}</option>
-          </select>
+          <AppSelect
+            v-model="activityKind"
+            class="actkind"
+            :options="activityKindOptions"
+            aria-label="记录类型"
+            placeholder="记录类型"
+          />
           <textarea v-model="activityContent" rows="2" placeholder="记录本次工作、意见或下一步计划…"></textarea>
           <button type="button" class="primary" :disabled="activitySaving" @click="addActivity">添加记录</button>
         </div>
@@ -906,12 +990,15 @@ async function onCancelSummary(summary: AiChangeSummary) {
     <div class="formgrid">
       <label class="wide">
         成果版本（业务版本）
-        <select v-model.number="markResultForm.versionId">
-          <option :value="null">请选择</option>
-          <option v-for="v in markResultForm.versions" :key="v.version.id" :value="v.version.id">
-            {{ v.docTitle }} · {{ v.version.label ?? `#${v.version.id}` }}（{{ v.version.bizKind ?? '业务稿' }}）
-          </option>
-        </select>
+        <AppSelect
+          v-model="markResultForm.versionId"
+          :options="markVersionOptions"
+          searchable
+          aria-label="成果版本"
+          placeholder="请选择"
+          search-placeholder="搜索成果版本…"
+          empty-hint="该任务暂无业务版本，请先在版本中心「标记关键版本」。"
+        />
       </label>
       <label class="wide">
         成果名称
@@ -919,9 +1006,12 @@ async function onCancelSummary(summary: AiChangeSummary) {
       </label>
       <label>
         成果类型
-        <select v-model="markResultForm.resultType">
-          <option v-for="t in RESULT_TYPES" :key="t">{{ t }}</option>
-        </select>
+        <AppSelect
+          v-model="markResultForm.resultType"
+          :options="RESULT_TYPE_OPTIONS"
+          aria-label="成果类型"
+          placeholder="请选择成果类型"
+        />
       </label>
       <label>
         形成时间
@@ -1045,6 +1135,18 @@ async function onCancelSummary(summary: AiChangeSummary) {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.statusselect {
+  width: 132px;
+  flex: none;
+}
+.priorityseg {
+  width: fit-content;
+  max-width: 100%;
+}
+.docselect {
+  width: 240px;
+  max-width: 100%;
 }
 .progrow {
   display: flex;
@@ -1180,8 +1282,9 @@ async function onCancelSummary(summary: AiChangeSummary) {
   align-items: flex-start;
   margin-bottom: 8px;
 }
-.addact select {
+.addact .actkind {
   width: 130px;
+  flex: none;
 }
 .addact textarea {
   flex: 1;

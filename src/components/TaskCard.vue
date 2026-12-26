@@ -8,17 +8,37 @@ const emit = defineEmits<{
   (e: 'delete', task: Task): void
 }>()
 
+/** 粒子消散/撤销动画期间的交互锁（由 particleDissolve 在卡片上写属性）。 */
+function isDissolving(target: EventTarget | null): boolean {
+  const el = target instanceof Element ? target : null
+  return !!el?.closest('[data-dissolving="true"]')
+}
 function onDragStart(e: DragEvent) {
+  if (isDissolving(e.currentTarget)) {
+    e.preventDefault()
+    return
+  }
   if (e.dataTransfer) {
     e.dataTransfer.setData('text/plain', String(props.task.id))
     e.dataTransfer.effectAllowed = 'move'
   }
 }
+function onOpen(e: MouseEvent) {
+  // 滑动/消散/聚回动画期间不触发打开
+  if (isDissolving(e.currentTarget)) return
+  emit('open', props.task)
+}
 function onKeydown(e: KeyboardEvent) {
+  if (isDissolving(e.currentTarget)) return
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault()
     emit('open', props.task)
   }
+}
+function onDeleteClick(e: MouseEvent) {
+  // 待删除任务再次点删除：忽略（BoardPage 另有同 id 守卫）
+  if (isDissolving(e.currentTarget)) return
+  emit('delete', props.task)
 }
 </script>
 
@@ -26,12 +46,14 @@ function onKeydown(e: KeyboardEvent) {
   <article
     class="task"
     :class="PRIORITY_CLASS[task.priority]"
+    :data-task-id="task.id"
+    :data-task-code="task.code"
     tabindex="0"
     role="button"
     :aria-label="`${task.code} ${task.title}`"
     draggable="true"
     @dragstart="onDragStart"
-    @click="emit('open', task)"
+    @click="onOpen"
     @keydown="onKeydown"
   >
     <div class="tasktop">
@@ -43,7 +65,7 @@ function onKeydown(e: KeyboardEvent) {
           class="carddel"
           aria-label="删除任务"
           :title="`删除任务 ${task.code}`"
-          @click.stop="emit('delete', task)"
+          @click.stop="onDeleteClick"
           @keydown.stop
         >
           ✕
@@ -104,6 +126,18 @@ function onKeydown(e: KeyboardEvent) {
 }
 .task:active {
   cursor: grabbing;
+}
+/* 消散 / 聚回期间：锁住点击打开、拖拽与二次删除；撤销/回滚后属性移除即恢复 */
+.task[data-dissolving='true'] {
+  pointer-events: none;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.task[data-dissolving='true']:hover,
+.task[data-dissolving='true']:focus-visible {
+  transform: none;
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .tasktop,
 .meta {

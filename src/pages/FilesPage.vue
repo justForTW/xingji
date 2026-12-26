@@ -15,6 +15,9 @@ import FileTable from '@/components/FileTable.vue'
 import AppModal from '@/components/AppModal.vue'
 import DeleteChoiceModal from '@/components/DeleteChoiceModal.vue'
 import NewFileModal from '@/components/NewFileModal.vue'
+import LiquidAddFab from '@/components/LiquidAddFab.vue'
+import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
+import AppSegmented, { type SegmentOption } from '@/components/AppSegmented.vue'
 
 type FolderItem = { key: string; label: string }
 
@@ -49,6 +52,33 @@ const suggestLoading = ref(false)
 // 归组到文档
 const showGroup = ref(false)
 const groupForm = reactive({ mode: 'existing' as 'existing' | 'new', documentId: null as number | null, newTitle: '' })
+
+const GROUP_MODE_OPTIONS: SegmentOption[] = [
+  { label: '加入已有文档', value: 'existing' },
+  { label: '新建逻辑文档', value: 'new' },
+]
+
+const taskOptions = computed<SelectOption[]>(() =>
+  tasksStore.tasks.map((t) => ({
+    value: t.id,
+    label: `${t.code} · ${t.title}`,
+    description: [t.status, `优先级 ${t.priority}`, t.dueAt ? `截止 ${t.dueAt}` : '']
+      .filter(Boolean)
+      .join(' · '),
+    icon: 'task',
+    keywords: [t.code, t.title, t.status, t.priority, t.taskType ?? ''],
+  })),
+)
+
+const groupDocumentOptions = computed<SelectOption[]>(() =>
+  filesStore.documents.map((d) => ({
+    value: d.id,
+    label: d.title,
+    description: `${d.fileCount} 个文件 · ${d.versionCount} 个版本`,
+    icon: 'doc',
+    keywords: [d.title],
+  })),
+)
 
 const basePath = computed(() => tasksStore.detail?.workspace?.rootPath ?? '')
 
@@ -422,16 +452,25 @@ async function ungroupFile(f: PhysicalFile) {
     </div>
     <div class="heading-actions">
       <button type="button" @click="askAi">AI 对话</button>
-      <button type="button" @click="openBind">＋ 关联文件夹</button>
-      <button type="button" class="primary" @click="openNewFile">＋ 新建文件</button>
     </div>
   </div>
 
   <div class="toolbar panel" style="margin-bottom:12px">
-    <label class="muted">任务</label>
-    <select v-model.number="taskId">
-      <option v-for="t in tasksStore.tasks" :key="t.id" :value="t.id">{{ t.code }} · {{ t.title }}</option>
-    </select>
+    <label class="muted" for="files-task-select">任务</label>
+    <AppSelect
+      id="files-task-select"
+      v-model="taskId"
+      class="files-task-select"
+      :options="taskOptions"
+      searchable
+      aria-label="任务"
+      search-placeholder="搜索任务编号或名称…"
+      placeholder="选择任务"
+      empty-text="暂无可选任务"
+      empty-hint="请先在工作台创建任务，再回到文件中心。"
+      :panel-width="340"
+      :max-height="320"
+    />
     <div class="spacer"></div>
     <button :disabled="selectedIds.length === 0" @click="openGroup">归组到文档…</button>
     <button @click="openSuggest">归组建议…</button>
@@ -575,16 +614,25 @@ async function ungroupFile(f: PhysicalFile) {
     <div class="formgrid">
       <label class="wide">
         归组方式
-        <select v-model="groupForm.mode">
-          <option value="existing">加入已有文档</option>
-          <option value="new">新建逻辑文档</option>
-        </select>
+        <AppSegmented
+          :model-value="groupForm.mode"
+          :options="GROUP_MODE_OPTIONS"
+          aria-label="归组方式"
+          @update:model-value="(v) => (groupForm.mode = v as 'existing' | 'new')"
+        />
       </label>
       <label v-if="groupForm.mode === 'existing'" class="wide">
         目标文档
-        <select v-model.number="groupForm.documentId">
-          <option v-for="d in filesStore.documents" :key="d.id" :value="d.id">{{ d.title }}</option>
-        </select>
+        <AppSelect
+          v-model="groupForm.documentId"
+          :options="groupDocumentOptions"
+          searchable
+          aria-label="目标文档"
+          search-placeholder="搜索文档标题…"
+          placeholder="选择文档"
+          empty-text="暂无可选文档"
+          empty-hint="可切换为「新建逻辑文档」"
+        />
       </label>
       <label v-else class="wide">
         新文档名称
@@ -618,6 +666,12 @@ async function ungroupFile(f: PhysicalFile) {
     @close="newFileOpen = false"
     @created="onFileCreated"
   />
+
+  <!-- 01 液态融合：原「＋ 关联文件夹」「＋ 新建文件」两按钮收进右下角加号；两动作仍打开原弹窗 -->
+  <LiquidAddFab @new-file="openNewFile" @bind-folder="openBind" />
+
+  <!-- 右下角 FAB 净空：保证文件表最后一行可滚动到 FAB 上方，不被遮挡 -->
+  <div class="fab-safe" aria-hidden="true"></div>
 </template>
 
 <style scoped>
@@ -696,6 +750,11 @@ async function ungroupFile(f: PhysicalFile) {
   gap: 8px;
   flex-shrink: 0;
 }
+/* 悬浮加号（48px + 文字提示）净空，避免遮挡文件表末行操作 */
+.fab-safe {
+  height: 84px;
+  pointer-events: none;
+}
 .subgrid {
   display: grid;
   grid-template-columns: 200px 1fr;
@@ -749,5 +808,22 @@ async function ungroupFile(f: PhysicalFile) {
     grid-template-columns: 1fr;
     min-height: 0;
   }
+}
+@media (max-width: 500px) {
+  .heading {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .heading-actions {
+    justify-content: flex-start;
+  }
+  .fab-safe {
+    height: 72px;
+  }
+}
+
+.files-task-select {
+  min-width: 260px;
+  max-width: 380px;
 }
 </style>

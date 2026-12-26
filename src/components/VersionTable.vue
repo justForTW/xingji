@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import type { AiChangeSummary, Version } from '@/api/types'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import type { AiChangeSummary, SummaryStatus, Version } from '@/api/types'
 import { formatSize, shortDate } from '@/lib/format'
 import { useVirtualList } from '@/composables/useVirtualList'
 import EmptyState from './EmptyState.vue'
+import AiBeamCard from './AiBeamCard.vue'
 
 const props = withDefaults(
   defineProps<{ versions: Version[]; summaries?: AiChangeSummary[]; generatingId?: number | null }>(),
@@ -50,6 +51,66 @@ const summaryMap = computed(() => {
 function summaryFor(v: Version): AiChangeSummary | null {
   return summaryMap.value.get(v.id) ?? null
 }
+
+// 05 流光边框：分析中 → 已完成时，父级需在 0.38s 光束淡出期间保持 AiBeamCard 挂载，
+// 由 AiBeamCard 淡出完成后 emit('done') 再释放；失败/跳过/取消不进入保持态，直接走原分支。
+const BEAM_FADE_MS = 380
+const beamHold = ref<Record<number, boolean>>({})
+const seenStatus = new Map<number, SummaryStatus>()
+const beamTimers = new Map<number, ReturnType<typeof setTimeout>>()
+
+function clearBeamTimer(id: number): void {
+  const t = beamTimers.get(id)
+  if (t != null) {
+    clearTimeout(t)
+    beamTimers.delete(id)
+  }
+}
+
+function releaseBeam(id: number): void {
+  clearBeamTimer(id)
+  if (beamHold.value[id]) {
+    const next = { ...beamHold.value }
+    delete next[id]
+    beamHold.value = next
+  }
+}
+
+function holdBeam(id: number): void {
+  if (!beamHold.value[id]) beamHold.value = { ...beamHold.value, [id]: true }
+  clearBeamTimer(id)
+  // 兜底：即使子组件未 emit done（如被异常卸载），淡出时长后也释放，避免卡在流光态。
+  beamTimers.set(
+    id,
+    setTimeout(() => releaseBeam(id), BEAM_FADE_MS + 260),
+  )
+}
+
+watch(
+  () => props.summaries.map((s) => `${s.id}:${s.status}`).join('|'),
+  () => {
+    const alive = new Set<number>()
+    for (const s of props.summaries) {
+      alive.add(s.id)
+      const prev = seenStatus.get(s.id)
+      seenStatus.set(s.id, s.status)
+      if (prev === '分析中' && s.status === '已完成') holdBeam(s.id)
+      else if (beamHold.value[s.id] && s.status !== '已完成') releaseBeam(s.id)
+    }
+    for (const id of [...seenStatus.keys()]) {
+      if (!alive.has(id)) {
+        seenStatus.delete(id)
+        releaseBeam(id)
+      }
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  for (const t of beamTimers.values()) clearTimeout(t)
+  beamTimers.clear()
+})
 
 const rows = computed(() =>
   visible.value.map((v) => ({ v, prev: prevOfVersion(v), summary: summaryFor(v) })),
@@ -107,7 +168,15 @@ const rows = computed(() =>
               <span class="muted">无前一版本</span>
             </template>
             <template v-else-if="row.summary">
-              <template v-if="row.summary.status === '已完成'">
+              <template v-if="row.summary.status === '分析中' || beamHold[row.summary.id]">
+                <AiBeamCard
+                  :summary="row.summary"
+                  @view-summary="emit('view-summary', $event)"
+                  @cancel-summary="emit('cancel-summary', $event)"
+                  @done="releaseBeam(row.summary.id)"
+                />
+              </template>
+              <template v-else-if="row.summary.status === '已完成'">
                 <div class="ai-overview" :title="row.summary.summaryJson?.overview ?? '已完成'">
                   {{ row.summary.summaryJson?.overview ?? '已完成' }}
                 </div>
@@ -117,10 +186,6 @@ const rows = computed(() =>
                 <span class="tag urgent">失败</span>
                 <div class="muted ai-err" :title="row.summary.error ?? ''">{{ row.summary.error || '分析失败' }}</div>
                 <button class="ghost op" type="button" @click="emit('retry-summary', row.summary)">重试</button>
-              </template>
-              <template v-else-if="row.summary.status === '分析中'">
-                <span class="tag high">分析中…</span>
-                <button class="ghost op" type="button" @click="emit('cancel-summary', row.summary)">取消</button>
               </template>
               <template v-else-if="row.summary.status === '待处理'">
                 <span class="tag">待处理</span>

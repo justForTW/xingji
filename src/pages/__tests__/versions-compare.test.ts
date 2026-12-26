@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { resetMockDb } from '@/api/mock'
 import { client } from '@/api/client'
 import VersionsPage from '@/pages/VersionsPage.vue'
+import { pickAppOption } from './app-controls'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -39,9 +40,6 @@ function dialogText(): string {
   return document.querySelector('.dialog')?.textContent ?? ''
 }
 
-function selectByOptionText(wrapper: ReturnType<typeof mount>, text: string) {
-  return wrapper.findAll('select').find((s) => s.findAll('option').some((o) => o.text().includes(text)))!
-}
 
 beforeEach(() => {
   resetMockDb()
@@ -54,8 +52,8 @@ describe('VersionsPage S5 —— 版本对比', () => {
     const { wrapper } = await mountPage()
     const bar = wrapper.find('.comparebar')
     expect(bar.exists()).toBe(true)
-    expect((wrapper.find('select[aria-label="对比基准版本"]').element as HTMLSelectElement).value).toBe('3')
-    expect((wrapper.find('select[aria-label="对比目标版本"]').element as HTMLSelectElement).value).toBe('4')
+    expect(wrapper.find('button[aria-label="对比基准版本"]').text()).toContain('V0.3')
+    expect(wrapper.find('button[aria-label="对比目标版本"]').text()).toContain('V0.4')
 
     await wrapper.find('.comparebar button.primary').trigger('click')
     await flushPromises()
@@ -112,22 +110,14 @@ describe('VersionsPage S5 —— 版本对比', () => {
     const spy = vi.spyOn(client, 'open_path')
 
     // 切到任务 4（制度建设）→ 文档 2（单版本，不可对比）→ 文档 4（pptx 二进制，两版本）
-    const taskSel = selectByOptionText(wrapper, 'W-029')
-    await taskSel.setValue('4')
-    await flushPromises()
-    await flushPromises()
-    await flushPromises()
-    await flushPromises()
+    await pickAppOption(wrapper.element, '任务', 'W-029')
+    for (let i = 0; i < 4; i++) await flushPromises()
     expect(wrapper.find('.comparebar').text()).toContain('不足两个版本')
 
-    const docSel = selectByOptionText(wrapper, '大模型准入培训材料（演示）')
-    await docSel.setValue('4')
-    await flushPromises()
-    await flushPromises()
-    await flushPromises()
-    await flushPromises()
-    expect((wrapper.find('select[aria-label="对比基准版本"]').element as HTMLSelectElement).value).toBe('7')
-    expect((wrapper.find('select[aria-label="对比目标版本"]').element as HTMLSelectElement).value).toBe('8')
+    await pickAppOption(wrapper.element, '逻辑文档', '大模型准入培训材料（演示）')
+    for (let i = 0; i < 4; i++) await flushPromises()
+    expect(wrapper.find('button[aria-label="对比基准版本"]').text()).toContain('V0.1')
+    expect(wrapper.find('button[aria-label="对比目标版本"]').text()).toContain('V1.0')
 
     await wrapper.find('.comparebar button.primary').trigger('click')
     await flushPromises()
@@ -165,8 +155,7 @@ describe('VersionsPage S5 —— 版本对比', () => {
   it('从搜索结果定位版本：/versions?taskId=4&versionId=8 自动选中文档并打开版本详情', async () => {
     const { wrapper } = await mountPage('/versions?taskId=4&versionId=8')
     for (let i = 0; i < 4; i++) await flushPromises()
-    const docSel = selectByOptionText(wrapper, '大模型准入培训材料（演示）') as unknown as { element: HTMLSelectElement }
-    expect(docSel.element.value).toBe('4')
+    expect(wrapper.find('button[aria-label="逻辑文档"]').text()).toContain('大模型准入培训材料（演示）')
     const text = document.body.textContent ?? ''
     expect(text).toContain('版本详情')
     expect(text).toContain('补充准入流程与案例（24 页）')

@@ -6,6 +6,7 @@ import { resetMockDb } from '@/api/mock'
 import { client } from '@/api/client'
 import SearchPage from '@/pages/SearchPage.vue'
 import type { SearchHit } from '@/api/types'
+import { clearAppSelect, pickAppOption } from './app-controls'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -112,11 +113,16 @@ describe('SearchPage 搜索结果页', () => {
     expect(wrapper.findAll('.hit')).toHaveLength(6)
 
     // 专题 2（模型与算力）无匹配 → 空态
-    await wrapper.find('select[aria-label="搜索专题"]').setValue('2')
+    await pickAppOption(wrapper.element, '搜索专题', '模型与算力')
     await flushPromises()
     await flushPromises()
     expect(wrapper.findAll('.hit')).toHaveLength(0)
     expect(wrapper.text()).toContain('未找到匹配结果')
+    // 清除专题筛选 → 立即重新查询并恢复 6 条命中
+    await clearAppSelect(wrapper.element, '搜索专题')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.findAll('.hit')).toHaveLength(6)
     wrapper.unmount()
   })
 

@@ -2951,6 +2951,21 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       return ok(v)
     }
 
+    case 'set_version_key': {
+      const v = db.versions.find((x) => x.id === Number(args.versionId))
+      if (!v) return err('NOT_FOUND', '版本不存在')
+      const key = Boolean(args.key)
+      if (!key) {
+        // 守卫：被正式成果引用的版本不能取消关键版本（与后端 set_version_key 一致）。
+        const referenced = db.results.some((r) => r.versionId === v.id)
+        if (referenced) return err('VALIDATION', '该版本已被成果引用，不能取消关键版本')
+      }
+      v.protected = key
+      save()
+      const doc = db.documents.find((d) => d.id === v.documentId)
+      return ok<Version>({ ...v, isCurrent: doc != null && doc.currentVersionId === v.id })
+    }
+
     case 'restore_version': {
       const v = db.versions.find((x) => x.id === Number(args.versionId))
       if (!v) return err('NOT_FOUND', '版本不存在')

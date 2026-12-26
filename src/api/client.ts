@@ -187,6 +187,9 @@ export const client = {
     call<Document>('split_document', { documentId, fileIds, title }),
   list_versions: (input: ListVersionsInput) => call<Version[]>('list_versions', cleanArgs(input)),
   mark_version: (input: MarkVersionInput) => call<Version>('mark_version', cleanArgs(input)),
+  /** 关键版本星标：key=true 收藏为关键版本；key=false 取消（被成果引用时后端 VALIDATION 拒绝）。 */
+  set_version_key: (versionId: number, key: boolean) =>
+    call<Version>('set_version_key', { versionId, key }),
   restore_version: (input: RestoreVersionInput) =>
     call<{ newVersionId: number; path: string; hash: string }>('restore_version', cleanArgs(input)),
   set_version_config: (input: SetVersionConfigInput) =>

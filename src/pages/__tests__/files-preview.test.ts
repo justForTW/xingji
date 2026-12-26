@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { resetMockDb } from '@/api/mock'
 import { client } from '@/api/client'
 import FilesPage from '@/pages/FilesPage.vue'
+import { pickAppOption } from './app-controls'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -98,8 +99,7 @@ describe('FilesPage S5 —— 文件预览', () => {
     const { wrapper } = await mountPage()
 
     // 切到任务 4（制度建设）工作目录（含 txt / png / pptx）
-    const taskSel = wrapper.findAll('select').find((s) => s.findAll('option').some((o) => o.text().includes('W-029')))!
-    await taskSel.setValue('4')
+    await pickAppOption(wrapper.element, '任务', 'W-029')
     for (let i = 0; i < 4; i++) await flushPromises()
     expect(wrapper.findAll('tbody tr')).toHaveLength(3)
 
@@ -141,8 +141,7 @@ describe('FilesPage S5 —— 文件预览', () => {
 
   it('从搜索结果定位文件：/files?taskId=4&file=任务要求说明.txt 自动切任务并过滤', async () => {
     const { wrapper } = await mountPage('/files?taskId=4&file=任务要求说明.txt')
-    const taskSel = wrapper.findAll('select').find((s) => s.findAll('option').some((o) => o.text().includes('W-029')))!
-    expect((taskSel.element as HTMLSelectElement).value).toBe('4')
+    expect(wrapper.find('button[aria-label="任务"]').text()).toContain('W-029')
     const searchInput = wrapper.find('input[placeholder="搜索文件名称"]')
     expect((searchInput.element as HTMLInputElement).value).toBe('任务要求说明.txt')
 

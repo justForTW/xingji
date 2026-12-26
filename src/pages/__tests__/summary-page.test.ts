@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { resetMockDb } from '@/api/mock'
 import SummaryPage from '@/pages/SummaryPage.vue'
 import { usePeriodSummariesStore } from '@/stores/periodSummaries'
+import { clearAppSelect, pickAppOption } from './app-controls'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -206,6 +207,32 @@ describe('SummaryPage 工作总结页', () => {
     expect(dialogText).toContain('本期（2026-12-01 至 2026-12-31')
     expect(dialogText).not.toContain('人工编辑后的概览')
     expect(dialogText).not.toContain('人工备注：重点关注 W-028 验收')
+    wrapper.unmount()
+  })
+
+  it('历史总结按周期 AppSelect 筛选（可清除、可选回全部周期）', async () => {
+    const { wrapper } = await mountPage()
+    expect(wrapper.findAll('.histitem')).toHaveLength(3)
+
+    // 周 → 仅周总结
+    await pickAppOption(wrapper.element, '按周期筛选', '周')
+    await flushPromises()
+    expect(wrapper.findAll('.histitem')).toHaveLength(1)
+    expect(wrapper.find('.histitem').text()).toContain('周总结')
+
+    // 清除 → 恢复 3 条
+    await clearAppSelect(wrapper.element, '按周期筛选')
+    await flushPromises()
+    expect(wrapper.findAll('.histitem')).toHaveLength(3)
+
+    // 月 → 仅月总结；再从下拉选回「全部周期」恢复
+    await pickAppOption(wrapper.element, '按周期筛选', '月')
+    await flushPromises()
+    expect(wrapper.findAll('.histitem')).toHaveLength(1)
+    expect(wrapper.find('.histitem').text()).toContain('月总结')
+    await pickAppOption(wrapper.element, '按周期筛选', '全部周期')
+    await flushPromises()
+    expect(wrapper.findAll('.histitem')).toHaveLength(3)
     wrapper.unmount()
   })
 })

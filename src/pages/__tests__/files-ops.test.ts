@@ -9,6 +9,7 @@ import { useVersionsStore } from '@/stores/versions'
 import FilesPage from '@/pages/FilesPage.vue'
 import TaskDetailPage from '@/pages/TaskDetailPage.vue'
 import type { Document, PhysicalFile, SearchHit, Version } from '@/api/types'
+import { pickAppOption } from './app-controls'
 
 function makeRouter() {
   const Stub = { template: '<div />' }
@@ -62,13 +63,43 @@ function setInput(aria: string, value: string) {
   el.value = value
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }
-function setSelect(aria: string, value: string) {
-  const el = document.querySelector(`.dialog [aria-label="${aria}"]`) as HTMLSelectElement
-  el.value = value
-  el.dispatchEvent(new Event('change', { bubbles: true }))
+/** 新建文件弹窗的 AppSelect 选项文案（按 value 映射到实际 label）。 */
+const OPTION_LABELS: Record<string, Record<string, string>> = {
+  目标文件夹: { '': '根目录（工作目录根）' },
+  文件类型: {
+    '.docx': 'Word 文档（.docx）',
+    '.xlsx': 'Excel 表格（.xlsx）',
+    '.md': 'Markdown（.md）',
+    '.txt': '纯文本（.txt）',
+    '.csv': 'CSV 表格（.csv）',
+    '.pptx': '演示文稿（.pptx）',
+  },
+}
+/** 真实 UI 交互：点击 AppSelect 触发器 → 点选选项（替代原原生 select.setValue）。 */
+async function setSelect(aria: string, value: string) {
+  const label = OPTION_LABELS[aria]?.[value] ?? value
+  await pickAppOption(document, aria, label)
 }
 function rowBy(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('tbody tr').find((r) => r.text().includes(text))!
+}
+
+/**
+ * FilesPage 的「新建文件」入口已收进右下角液态加号（LiquidAddFab）：
+ * 先展开加号，再点击左侧圆钮「新建文件」，后续弹窗流程与旧标题按钮一致。
+ * 注：FAB 用 Teleport 挂到 body（避免被内容区祖先的 transform 劫持 fixed 定位），
+ * 因此从 document 查询 `.fab-core` / `[data-action="new-file"]` 后点击。
+ */
+async function openNewFileViaFab(wrapper: ReturnType<typeof mount>) {
+  expect(wrapper.exists()).toBe(true)
+  const core = document.querySelector('.fab-core') as HTMLButtonElement | null
+  expect(core).not.toBeNull()
+  core!.click()
+  await flushPromises()
+  const sat = document.querySelector('[data-action="new-file"]') as HTMLButtonElement | null
+  expect(sat).not.toBeNull()
+  sat!.click()
+  await flushPromises()
 }
 
 beforeEach(() => {
@@ -202,11 +233,10 @@ describe('S6 FilesPage —— 新建文件', () => {
   it('新建 Markdown 文件：自动补扩展名、写入初始内容、生成初始版本 V1.0，并选中新文件', async () => {
     const { wrapper } = await mountFiles('/files?taskId=4')
     const files = useFilesStore()
-    await wrapper.findAll('button').find((b) => b.text() === '＋ 新建文件')!.trigger('click')
-    await flushPromises()
+    await openNewFileViaFab(wrapper)
     expect(dialogText()).toContain('新建文件')
-    setSelect('目标文件夹', '02-参考资料')
-    setSelect('文件类型', '.md')
+    await setSelect('目标文件夹', '02-参考资料')
+    await setSelect('文件类型', '.md')
     setInput('文件名', '调研笔记')
     setInput('初始内容', '# 准入调研\n\n准入流程 调研笔记内容')
     await flushPromises()
@@ -248,10 +278,9 @@ describe('S6 FilesPage —— 新建文件', () => {
     const { wrapper } = await mountFiles('/files?taskId=4')
     const files = useFilesStore()
     // 根目录 + 纯文本
-    await wrapper.findAll('button').find((b) => b.text() === '＋ 新建文件')!.trigger('click')
-    await flushPromises()
-    setSelect('目标文件夹', '')
-    setSelect('文件类型', '.txt')
+    await openNewFileViaFab(wrapper)
+    await setSelect('目标文件夹', '')
+    await setSelect('文件类型', '.txt')
     setInput('文件名', '随手记')
     await flushPromises()
     expect(dialogText()).toContain('随手记.txt')
@@ -265,10 +294,9 @@ describe('S6 FilesPage —— 新建文件', () => {
     if (all.ok) expect(all.data.some((f) => f.relativePath === '随手记.txt')).toBe(true)
 
     // 冲突：同名 '任务要求说明.txt'
-    await wrapper.findAll('button').find((b) => b.text() === '＋ 新建文件')!.trigger('click')
-    await flushPromises()
-    setSelect('目标文件夹', '01-任务要求')
-    setSelect('文件类型', '.txt')
+    await openNewFileViaFab(wrapper)
+    await setSelect('目标文件夹', '01-任务要求')
+    await setSelect('文件类型', '.txt')
     setInput('文件名', '任务要求说明.txt')
     await flushPromises()
     dialogButton('创建文件')!.click()
@@ -290,8 +318,8 @@ describe('S6 TaskDetail「工作文件」—— 新建文件 / 拖动归类 / �
     expect(wrapper.text()).toContain('＋ 新建文件')
     await wrapper.findAll('button').find((b) => b.text() === '＋ 新建文件')!.trigger('click')
     await flushPromises()
-    setSelect('目标文件夹', '03-过程材料')
-    setSelect('文件类型', '.md')
+    await setSelect('目标文件夹', '03-过程材料')
+    await setSelect('文件类型', '.md')
     setInput('文件名', '会议纪要')
     setInput('初始内容', '会议纪要 正文')
     await flushPromises()
