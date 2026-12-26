@@ -155,6 +155,7 @@ pub fn run() {
             commands::search,
             commands::list_calendar,
             commands::list_timeline,
+            commands::get_work_timeline,
             commands::list_reminders,
             commands::snooze_reminder,
             commands::dismiss_reminder,

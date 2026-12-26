@@ -48,6 +48,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '成果归档', nav: 'archive' },
   },
   {
+    path: '/timeline',
+    name: 'timeline',
+    component: () => import('./pages/TimelinePage.vue'),
+    meta: { title: '工作轨迹', nav: 'timeline' },
+  },
+  {
     path: '/chat',
     name: 'chat',
     component: () => import('./pages/ChatPage.vue'),

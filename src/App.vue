@@ -28,6 +28,7 @@ const NAV: NavGroup[] = [
       { key: 'files', to: '/files', icon: '▰', label: '文件中心' },
       { key: 'versions', to: '/versions', icon: '◷', label: '版本中心' },
       { key: 'archive', to: '/archive', icon: '□', label: '成果归档' },
+      { key: 'timeline', to: '/timeline', icon: '◈', label: '工作轨迹' },
     ],
   },
   {

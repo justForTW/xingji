@@ -43,6 +43,74 @@ fn tool_defs() -> Value {
             "name": "query_summaries",
             "description": "查询授权且会话范围内的变更/周期总结（只读）。",
             "inputSchema": { "type": "object", "properties": { "documentId": { "type": "integer" } } }
+        },
+        {
+            "name": "search_document_content",
+            "description": "在授权且会话范围内的文档正文中搜索关键词（只读，大小写不敏感）。返回命中 [{fileId, documentId, taskId, title, name, path, snippet}] 与 truncated；snippet 约 300 字符内，最多扫描 500 个活跃文件。query 不能为空（最长 200 字符）；可用 taskId 限定任务（须在范围内），limit 默认 10、最大 50。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "minLength": 1, "description": "搜索关键词（非空，最长 200 字符）" },
+                    "taskId": { "type": "integer", "minimum": 1, "description": "可选：仅搜索该任务（须在授权且会话范围内）" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "最多返回条数，默认 10" }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "compare_versions",
+            "description": "对比两个文档版本（只读）：返回 fromLabel/toLabel、counts{added,removed,modified}、精简 sample（最多 8 项、每段最多 200 字符）、limitations 与 truncated，不返回全文。两个版本所属任务都须在授权且会话范围内。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "fromVersionId": { "type": "integer", "minimum": 1 },
+                    "toVersionId": { "type": "integer", "minimum": 1 }
+                },
+                "required": ["fromVersionId", "toVersionId"]
+            }
+        },
+        {
+            "name": "get_task_progress",
+            "description": "任务进度摘要（只读）：传 taskId 返回 {task, subtasks, subtaskTotal, subtasksTruncated, today}，其中 task 含 code/title/status/progress/dueAt/startAt/overdue 等（任务须在授权且会话范围内）；不传 taskId 返回范围内任务列表（最多 100 条）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "taskId": { "type": "integer", "minimum": 1 } }
+            }
+        },
+        {
+            "name": "get_task_history",
+            "description": "任务办理历史（只读）：返回该任务（须在授权且会话范围内）最近 10 条 activity（正文限长）、版本摘要与成果摘要（各最多 10 条），附总数与 truncated。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "taskId": { "type": "integer", "minimum": 1 } },
+                "required": ["taskId"]
+            }
+        },
+        {
+            "name": "get_pending_tasks",
+            "description": "未完成任务列表（只读）：返回授权且会话范围内非「已完成/已取消」的任务，按 dueAt 升序（无 dueAt 置后），最多 100 条。overdueOnly=true 仅返回已超期任务。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "overdueOnly": { "type": "boolean", "description": "仅返回已超期任务，默认 false" }
+                }
+            }
+        },
+        {
+            "name": "search_similar_documents",
+            "description": "按名称/正文相似度查找候选文档（只读，字符 bigram 相似度）：提供 fileId 时以该文件为基准（须在授权且会话范围内），或提供 query 文本；均提供时合并。返回精简候选 [{fileId, documentId, taskId, title, name, path, score}]，不含正文。limit 默认 5、最大 20。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "fileId": { "type": "integer", "minimum": 1 },
+                    "query": { "type": "string", "minLength": 1 },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 20 }
+                },
+                "anyOf": [
+                    { "required": ["fileId"] },
+                    { "required": ["query"] }
+                ]
+            }
         }
     ])
 }

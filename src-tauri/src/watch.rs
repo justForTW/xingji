@@ -153,12 +153,12 @@ impl WatchManager {
                 // 读取最新监听根，涵盖运行中新绑定的目录。
                 let roots_now = { self.inner.lock().unwrap().watched_roots.clone() };
                 let targets = if due.all {
-                    roots_now
+                    roots_now.clone()
                 } else {
                     affected_roots(&roots_now, &due.paths)
                 };
                 if !targets.is_empty() {
-                    self.rescan(&db_path, &targets, &app);
+                    self.rescan(&db_path, &targets, &due.paths, due.all, &app);
                 }
                 let mut g = self.inner.lock().unwrap();
                 g.pending_rescan = !debouncer.is_empty();
@@ -196,10 +196,17 @@ impl WatchManager {
         g.watcher = None;
     }
 
-    /// 对每个工作目录执行一次补扫（复用 scan_workspace 逻辑）。
-    fn rescan(&self, db_path: &str, roots: &[String], app: &tauri::AppHandle) {
+    /// 对每个工作目录执行一次补扫：受影响文件走逐文件增量，目录/根路径/无法判定回退全量。
+    fn rescan(
+        &self,
+        db_path: &str,
+        roots: &[String],
+        paths: &[PathBuf],
+        all: bool,
+        app: &tauri::AppHandle,
+    ) {
         for attempt in 0..3 {
-            match rescan_once(db_path, roots, app) {
+            match rescan_once(db_path, roots, paths, all, app) {
                 Ok(()) => return,
                 Err(e) => {
                     if attempt == 2 {
@@ -221,22 +228,15 @@ fn path_under_root(path: &Path, root: &str) -> bool {
     if path.starts_with(root_path) {
         return true;
     }
-    let Ok(root_canon) = root_path.canonicalize() else {
-        return false;
-    };
-    if let Ok(p) = path.canonicalize() {
-        if p.starts_with(&root_canon) {
-            return true;
-        }
+    // 规范化兜底（含缺失尾部）：覆盖 macOS `/tmp`→`/private/tmp` 符号链接差异、
+    // root 自身事件，以及父目录已删除的深层路径。
+    match (
+        crate::services::file::canonicalize_lenient(path),
+        crate::services::file::canonicalize_lenient(root_path),
+    ) {
+        (Some(p), Some(r)) => p.starts_with(&r),
+        _ => false,
     }
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-        if let Ok(p) = parent.canonicalize() {
-            if p.join(name).starts_with(&root_canon) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// 纯函数：由 notify 事件路径计算「受影响 watched roots」。
@@ -257,6 +257,107 @@ fn affected_roots(roots: &[String], paths: &[PathBuf]) -> Vec<String> {
         }
     }
     out
+}
+
+/// 稳定后补扫计划（纯数据，便于单测）：
+/// - `incremental`：逐文件增量（按 root 分组，组内全部路径均可安全增量）；
+/// - `full`：回退 `scan_workspace_sync` 全量的 root（含目录/根路径/无法判定路径，或 due.all）。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RescanPlan {
+    /// (root, 该 root 下可增量的稳定路径)；按 roots 顺序、路径去重排序。
+    incremental: Vec<(String, Vec<PathBuf>)>,
+    /// 需全量补扫的 root；按 roots 顺序，去重。
+    full: Vec<String>,
+}
+
+/// 单条稳定路径的增量可行性判定（约定见 `scan_paths_sync` 文档）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DuePathKind {
+    /// 现存普通文件（是否隐藏/忽略/快照目录由 scan_paths_sync 跳过，不影响增量）。
+    File,
+    /// 磁盘上已不存在，但 DB 曾登记为文件 → 可增量标记 missing。
+    DeletedFile,
+    /// 目录 / 根路径 / 符号链接或特殊文件 / 元数据不可读 / 无 DB 记录的消失路径 → 回退全量。
+    NeedsFull,
+}
+
+fn classify_due_path(
+    path: &Path,
+    root: &str,
+    was_tracked: &dyn Fn(&str, &Path) -> bool,
+) -> DuePathKind {
+    let root_path = Path::new(root);
+    // 根目录自身事件（或 root 的祖先）→ 回退全量。
+    if path == root_path || root_path.starts_with(path) {
+        return DuePathKind::NeedsFull;
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => DuePathKind::File,
+        // 目录（新增/删除/重命名）、符号链接、设备等 → 回退全量。
+        Ok(_) => DuePathKind::NeedsFull,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // 已删除路径：只有 DB 登记过（确认是文件而非被删目录）才可增量；
+            // 递归删除目录可能只上报目录路径（DB 无该目录记录）→ 无法判定 → 全量兜底，
+            // 否则目录内未单独上报的文件会漏标 missing。
+            if was_tracked(root, path) {
+                DuePathKind::DeletedFile
+            } else {
+                DuePathKind::NeedsFull
+            }
+        }
+        // 无权限等：无法判定 → 全量。
+        Err(_) => DuePathKind::NeedsFull,
+    }
+}
+
+fn unique_roots(roots: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in roots {
+        if !out.iter().any(|x| x == r) {
+            out.push(r.clone());
+        }
+    }
+    out
+}
+
+/// 纯函数：把稳定后的 due 工作分成「逐文件增量」与「回退全量」两类。
+/// - `all=true`（`due.all`，无路径事件/监听错误）→ 所有 roots 全量；
+/// - 否则按 `path_under_root` 把路径分到各 root（不匹配的路径忽略）；
+/// - 组内只要有一条是目录 / 根路径 / 无法判定 → 整个 root 回退全量（宁可多扫，不可漏扫）；
+/// - 组内全部为现存普通文件或 DB 已登记的已删除文件 → 该 root 走逐文件增量。
+fn plan_rescan(
+    roots: &[String],
+    paths: &[PathBuf],
+    all: bool,
+    was_tracked: &dyn Fn(&str, &Path) -> bool,
+) -> RescanPlan {
+    let mut plan = RescanPlan::default();
+    let unique = unique_roots(roots);
+    if all {
+        plan.full = unique;
+        return plan;
+    }
+    for root in unique {
+        let mut group: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| path_under_root(p, &root))
+            .cloned()
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let needs_full = group
+            .iter()
+            .any(|p| classify_due_path(p, &root, was_tracked) == DuePathKind::NeedsFull);
+        if needs_full {
+            plan.full.push(root);
+        } else {
+            group.sort();
+            group.dedup();
+            plan.incremental.push((root, group));
+        }
+    }
+    plan
 }
 
 /// 一批已稳定的补扫工作：`paths` 为已稳定路径；`all=true` 表示无路径事件到期、回退全量补扫。
@@ -343,28 +444,76 @@ impl WatchDebouncer {
     }
 }
 
-fn rescan_once(db_path: &str, roots: &[String], app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+fn workspaces_for_root(
+    conn: &rusqlite::Connection,
+    root: &str,
+) -> Result<Vec<(i64, i64)>, Box<dyn std::error::Error>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, task_id FROM workspace WHERE root_path = ?1 AND mode = 'primary'",
+    )?;
+    let rows = stmt.query_map([root], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn emit_files_changed(app: &tauri::AppHandle, workspace_id: i64, task_id: i64) {
     use tauri::Emitter;
+    let _ = app.emit(
+        "files://changed",
+        serde_json::json!({ "workspaceId": workspace_id, "taskId": task_id, "lastScanAt": now_str() }),
+    );
+}
+
+fn rescan_once(
+    db_path: &str,
+    roots: &[String],
+    paths: &[PathBuf],
+    all: bool,
+    app: &tauri::AppHandle,
+) -> Result<(), Box<dyn std::error::Error>> {
     let conn = crate::db::open(std::path::Path::new(db_path))?;
-    for root in roots {
-        let workspaces: Vec<(i64, i64)> = {
-            let mut stmt = conn.prepare(
-                "SELECT id, task_id FROM workspace WHERE root_path = ?1 AND mode = 'primary'",
-            )?;
-            let rows = stmt.query_map([root], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
+
+    // 已删除路径是否曾登记为文件：DB 有 (root, rel) 的 physical_file 记录才算「已删除文件」，
+    // 否则无法区分「新文件建后即删」与「被递归删除的目录」→ 交给 plan 回退全量。
+    let was_tracked = |root: &str, p: &Path| -> bool {
+        let Some(rel) = crate::services::file::rel_under_root(root, p) else {
+            return false;
         };
+        let has: rusqlite::Result<i64> = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
+             WHERE w.root_path = ?1 AND w.mode = 'primary' AND pf.relative_path = ?2)",
+            rusqlite::params![root, rel],
+            |r| r.get(0),
+        );
+        matches!(has, Ok(1))
+    };
+    let plan = plan_rescan(roots, paths, all, &was_tracked);
+
+    // 1) 逐文件增量：只处理受影响 root 的稳定文件路径，不重哈希未提及文件。
+    for (root, root_paths) in &plan.incremental {
+        let abs: Vec<String> = root_paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        for (workspace_id, task_id) in workspaces_for_root(&conn, root)? {
+            let mut progress = |p: Progress| {
+                let _ = p;
+            };
+            crate::services::file::scan_paths_sync(&conn, task_id, &abs, &mut progress, &|| false)?;
+            // 补扫成功 → 通知前端实时刷新（自动版本）；轮询兜底
+            emit_files_changed(app, workspace_id, task_id);
+        }
+    }
+
+    // 2) 回退全量：目录/根路径/无法判定/`due.all`。
+    for root in &plan.full {
+        let workspaces = workspaces_for_root(&conn, root)?;
         for (workspace_id, task_id) in workspaces {
             let mut progress = |p: Progress| {
                 let _ = p;
             };
             crate::services::file::scan_workspace_sync(&conn, task_id, &mut progress, &|| false)?;
             // 补扫成功 → 通知前端实时刷新（自动版本）；轮询兜底
-            let last_scan_at = now_str();
-            let _ = app.emit(
-                "files://changed",
-                serde_json::json!({ "workspaceId": workspace_id, "taskId": task_id, "lastScanAt": last_scan_at }),
-            );
+            emit_files_changed(app, workspace_id, task_id);
         }
     }
     // V1.1 P0 #1：补扫可能自动入队变更总结（record_snapshot → maybe_auto_enqueue）。
@@ -525,5 +674,108 @@ mod tests {
         d.take_due(t0 + Duration::from_millis(5000));
         assert_eq!(d.next_due(), Some(t0 + Duration::from_millis(7000)));
         assert!(WatchDebouncer::new(PATH_STABLE).next_due().is_none());
+    }
+
+    // ===== 稳定后补扫计划：逐文件增量 vs 回退全量（纯函数 + 临时目录）=====
+
+    fn root_str(dir: &tempfile::TempDir) -> String {
+        dir.path().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn plan_rescan_groups_existing_files_by_root_for_incremental() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let a1 = a.path().join("01-任务要求").join("甲.txt");
+        std::fs::create_dir_all(a1.parent().unwrap()).unwrap();
+        std::fs::write(&a1, "甲").unwrap();
+        let a2 = a.path().join("03-过程材料").join("乙.txt");
+        std::fs::create_dir_all(a2.parent().unwrap()).unwrap();
+        std::fs::write(&a2, "乙").unwrap();
+        let b1 = b.path().join("丙.txt");
+        std::fs::write(&b1, "丙").unwrap();
+        let roots = vec![root_str(&a), root_str(&b)];
+        let paths = vec![a2.clone(), b1.clone(), a1.clone(), a2.clone()];
+        let plan = plan_rescan(&roots, &paths, false, &|_, _| false);
+        assert_eq!(
+            plan,
+            RescanPlan {
+                incremental: vec![
+                    (roots[0].clone(), vec![a1, a2]),
+                    (roots[1].clone(), vec![b1]),
+                ],
+                full: vec![],
+            }
+        );
+
+        // 不匹配任何 root 的路径被忽略，不触发补扫
+        let plan2 = plan_rescan(&roots, &[p("/other/place/x.txt")], false, &|_, _| false);
+        assert_eq!(plan2, RescanPlan::default());
+    }
+
+    #[test]
+    fn plan_rescan_falls_back_whole_root_on_directory_or_root_event() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let fa = a.path().join("文件.txt");
+        std::fs::write(&fa, "x").unwrap();
+        let fb = b.path().join("文件.txt");
+        std::fs::write(&fb, "x").unwrap();
+        let sub = a.path().join("新增目录");
+        std::fs::create_dir(&sub).unwrap();
+        let roots = vec![root_str(&a), root_str(&b)];
+
+        // root a 同时有文件与目录事件 → a 回退全量；root b 仍走逐文件增量
+        let plan = plan_rescan(
+            &roots,
+            &[fa.clone(), sub.clone(), fb.clone()],
+            false,
+            &|_, _| false,
+        );
+        assert_eq!(plan.full, vec![roots[0].clone()]);
+        assert_eq!(plan.incremental, vec![(roots[1].clone(), vec![fb.clone()])]);
+
+        // root 自身事件（根目录事件）→ 该 root 全量
+        let plan_root = plan_rescan(
+            &roots,
+            &[a.path().to_path_buf(), fb.clone()],
+            false,
+            &|_, _| false,
+        );
+        assert_eq!(plan_root.full, vec![roots[0].clone()]);
+        assert_eq!(plan_root.incremental, vec![(roots[1].clone(), vec![fb.clone()])]);
+
+        // 已删除目录路径（不在磁盘、DB 无记录）→ 无法判定 → 全量
+        let plan_dir_gone = plan_rescan(&roots, &[sub.clone()], false, &|_, _| false);
+        assert_eq!(plan_dir_gone.full, vec![roots[0].clone()]);
+        assert!(plan_dir_gone.incremental.is_empty());
+    }
+
+    #[test]
+    fn plan_rescan_deleted_path_incremental_only_when_tracked() {
+        let a = tempfile::tempdir().unwrap();
+        let roots = vec![root_str(&a)];
+        let gone = a.path().join("已删除.txt");
+        // DB 曾登记 → 已删除文件 → 增量
+        let tracked = |_r: &str, x: &Path| x == gone;
+        let plan = plan_rescan(&roots, &[gone.clone()], false, &tracked);
+        assert_eq!(plan.incremental, vec![(roots[0].clone(), vec![gone.clone()])]);
+        assert!(plan.full.is_empty());
+        // DB 无记录 → 无法判定（可能是被删目录）→ 全量
+        let plan_unknown = plan_rescan(&roots, &[gone.clone()], false, &|_, _| false);
+        assert_eq!(plan_unknown.full, roots);
+        assert!(plan_unknown.incremental.is_empty());
+    }
+
+    #[test]
+    fn plan_rescan_all_falls_back_to_full_for_every_root() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let fa = a.path().join("文件.txt");
+        std::fs::write(&fa, "x").unwrap();
+        let roots = vec![root_str(&a), root_str(&b), root_str(&a)];
+        let plan = plan_rescan(&roots, &[fa], true, &|_, _| false);
+        assert_eq!(plan.full, vec![root_str(&a), root_str(&b)]);
+        assert!(plan.incremental.is_empty());
     }
 }

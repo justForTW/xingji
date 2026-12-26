@@ -824,6 +824,43 @@ export interface TimelineTask {
   completedAt: string | null
 }
 
+// —— 工作时间轴（v0.4） ——
+export type TimelineKind = 'version' | 'file' | 'activity' | 'chat' | 'result' | 'task'
+
+/** 工作时间轴条目：at 为 'YYYY-MM-DD HH:MM:SS'，items 由后端按 at desc, id desc 排序。 */
+export interface TimelineItem {
+  id: string
+  kind: TimelineKind
+  at: string
+  title: string
+  detail: string | null
+  taskId: number | null
+  taskCode: string | null
+  taskTitle: string | null
+  documentId: number | null
+  fileId: number | null
+  versionId: number | null
+  versionLabel: string | null
+}
+
+export interface TimelineKindCount {
+  kind: string
+  count: number
+}
+
+export interface TimelineResult {
+  items: TimelineItem[]
+  total: number
+  counts: TimelineKindCount[]
+}
+
+export interface TimelineQuery {
+  from?: string
+  to?: string
+  taskId?: number
+  kinds?: TimelineKind[]
+}
+
 // —— 提醒（FR-09） ——
 export type ReminderKind = 'daily' | 'due_soon' | 'overdue'
 

@@ -69,6 +69,8 @@ import type {
   Task,
   TaskDetail,
   TestResult,
+  TimelineQuery,
+  TimelineResult,
   TimelineTask,
   Topic,
   TransitionTaskInput,
@@ -271,6 +273,10 @@ export const client = {
   diff_versions: (fromVersionId: number, toVersionId: number) =>
     call<VersionDiff>('diff_versions', { fromVersionId, toVersionId }),
   get_stats: (input: StatsQuery = {}) => call<Stats>('get_stats', cleanArgs(input)),
+
+  // ===== v0.4：工作时间轴 =====
+  get_work_timeline: (input: TimelineQuery) =>
+    call<TimelineResult>('get_work_timeline', cleanArgs(input)),
 }
 
 /** 订阅 job://progress 长任务进度；Tauri 走事件监听，浏览器走 mock 发布订阅。返回取消订阅函数。 */

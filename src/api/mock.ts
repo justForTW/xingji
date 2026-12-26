@@ -61,6 +61,10 @@ import type {
   TaskDetail,
   TaskStatus,
   TestResult,
+  TimelineItem,
+  TimelineKind,
+  TimelineKindCount,
+  TimelineResult,
   TimelineTask,
   Topic,
   Version,
@@ -2531,6 +2535,225 @@ function buildStats(input: { from?: string; to?: string; topicId?: number | null
   return { byStatus, byTopic, completedOnTime, overdue, completionRate, resultCount }
 }
 
+// —— v0.4：工作时间轴 ——
+// 契约：counts 在 from/to/taskId 过滤后、kinds 过滤前统计（固定顺序六项，含 0）；
+// total 为本次 filters 命中的全部条数（items 已按 at desc, id desc 排序）。
+const TIMELINE_KINDS: TimelineKind[] = ['version', 'file', 'activity', 'chat', 'result', 'task']
+
+// 以下文案/时间口径与后端 services/timeline.rs 对齐，保证浏览器 mock 与桌面端展示一致。
+function timelineTrim(v: string | null | undefined): string | null {
+  if (v == null) return null
+  const s = v.trim()
+  return s ? s : null
+}
+
+/** 规范化为 'YYYY-MM-DD HH:MM:SS'（纯日期补 00:00:00，'T' 分隔与毫秒兼容）。 */
+function timelineAt(raw: string | null | undefined): string {
+  const s = (raw ?? '').trim().replace('T', ' ')
+  if (!s) return ''
+  const date = s.slice(0, 10)
+  if (!DATE_RE.test(date)) return s.slice(0, 19)
+  const rest = s.slice(10).trimStart()
+  let time = rest.slice(0, 8)
+  if (time.length === 0) time = '00:00:00'
+  else if (time.length === 5) time = `${time}:00`
+  return `${date} ${time}`
+}
+
+/** 折叠空白并截断为至多 maxChars 个字符（超长时以 … 结尾，总长仍 ≤ maxChars）。 */
+function timelineExcerpt(raw: string, maxChars: number): string {
+  const collapsed = raw.split(/\s+/).filter(Boolean).join(' ')
+  const chars = [...collapsed]
+  if (chars.length <= maxChars) return collapsed
+  return `${chars.slice(0, Math.max(0, maxChars - 1)).join('')}…`
+}
+
+function isTimelineYmd(s: string): boolean {
+  if (!DATE_RE.test(s)) return false
+  const [y, m, d] = s.split('-').map(Number)
+  const dt = new Date(y, m - 1, d)
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d
+}
+
+function timelineTaskFields(taskId: number | null | undefined): Pick<TimelineItem, 'taskId' | 'taskCode' | 'taskTitle'> {
+  const task = taskId != null ? findTask(taskId) : undefined
+  if (!task) return { taskId: null, taskCode: null, taskTitle: null }
+  return { taskId: task.id, taskCode: task.code, taskTitle: task.title }
+}
+
+function buildWorkTimeline(input: {
+  from?: string
+  to?: string
+  taskId?: number | null
+  kinds?: unknown
+}): TimelineResult {
+  const all: TimelineItem[] = []
+
+  // 版本：排除 trigger='before-restore' 自动快照噪声；
+  // title = `版本 {label 或 v{id}}：{note 或 biz_kind}`，detail = 文档标题。
+  for (const v of db.versions) {
+    if ((v.trigger ?? '') === 'before-restore') continue
+    const doc = db.documents.find((d) => d.id === v.documentId)
+    if (!doc) continue
+    const label = timelineTrim(v.label)
+    const labelText = label ?? `v${v.id}`
+    const desc = timelineTrim(v.note) ?? timelineTrim(v.bizKind)
+    all.push({
+      id: `version:${v.id}`,
+      kind: 'version',
+      at: timelineAt(v.createdAt),
+      title: desc ? `版本 ${labelText}：${desc}` : `版本 ${labelText}`,
+      detail: timelineTrim(doc.title),
+      ...timelineTaskFields(doc.taskId),
+      documentId: v.documentId,
+      fileId: v.fileId,
+      versionId: v.id,
+      versionLabel: label,
+    })
+  }
+
+  // 文件：physical_file.created_at 记「新增文件」；title = `新增文件：{name}`；detail = relative_path。
+  for (const f of db.physicalFiles) {
+    const ws = db.workspaces.find((w) => w.id === f.workspaceId)
+    const rel = (f.relativePath ?? '').trim()
+    const name = rel.split(/[\\/]/).filter(Boolean).pop() ?? rel
+    all.push({
+      id: `file:${f.id}`,
+      kind: 'file',
+      at: timelineAt(f.createdAt),
+      title: `新增文件：${name}`,
+      detail: timelineTrim(rel),
+      ...timelineTaskFields(ws?.taskId ?? null),
+      documentId: f.documentId,
+      fileId: f.id,
+      versionId: null,
+      versionLabel: null,
+    })
+  }
+
+  // 办理记录：title = action；detail = summary（缺失时回退 content，避免手动记录丢失正文）。
+  for (const a of db.activities) {
+    all.push({
+      id: `activity:${a.id}`,
+      kind: 'activity',
+      at: timelineAt(a.occurredAt),
+      title: timelineTrim(a.action) ?? '办理记录',
+      detail: timelineTrim(a.summary) ?? timelineTrim(a.content),
+      ...timelineTaskFields(a.taskId),
+      documentId: null,
+      fileId: null,
+      versionId: null,
+      versionLabel: null,
+    })
+  }
+
+  // 对话：每个有消息的会话一条（空会话不产生事件）；
+  // title = `AI 对话：{会话标题 或 首条用户消息摘要}`；detail = 首条 user 消息摘要（≤100 字）；
+  // at = 最后一条消息时间；任务关联：单任务 scope → 引用最多 task → scope 首个有效任务。
+  for (const s of db.chatSessions) {
+    const msgs = db.chatMessages
+      .filter((m) => m.sessionId === s.id)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)
+    if (msgs.length === 0) continue
+    const firstUser = msgs.find((m) => m.role === 'user')
+    const userExcerpt = firstUser ? timelineExcerpt(firstUser.content ?? '', 100) : ''
+    const scopeTasks = (s.scope?.taskIds ?? []).filter((id) => !!findTask(id))
+    let linkedTaskId: number | null = scopeTasks.length === 1 ? scopeTasks[0] : null
+    if (linkedTaskId == null) {
+      const citedCounts = new Map<number, number>()
+      for (const m of msgs) {
+        for (const c of m.citations ?? []) {
+          if (c.taskId != null && findTask(c.taskId)) {
+            citedCounts.set(c.taskId, (citedCounts.get(c.taskId) ?? 0) + 1)
+          }
+        }
+      }
+      const ranked = [...citedCounts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])
+      if (ranked.length > 0) linkedTaskId = ranked[0][0]
+    }
+    if (linkedTaskId == null && scopeTasks.length > 0) linkedTaskId = scopeTasks[0]
+    const sessionTitle = timelineTrim(s.title)
+    const name = (sessionTitle && sessionTitle !== '新会话' ? sessionTitle : null) ?? (userExcerpt || null) ?? '未命名会话'
+    const last = msgs[msgs.length - 1]
+    all.push({
+      id: `chat:${s.id}`,
+      kind: 'chat',
+      at: timelineAt(timelineTrim(last.createdAt) ?? s.createdAt),
+      title: `AI 对话：${name}`,
+      detail: userExcerpt || null,
+      ...timelineTaskFields(linkedTaskId),
+      documentId: null,
+      fileId: null,
+      versionId: null,
+      versionLabel: null,
+    })
+  }
+
+  // 成果：title = `成果归档：{name}`；detail = result_type（+ 用途）；at = formed_at 或 created_at。
+  for (const r of db.results) {
+    const v = db.versions.find((x) => x.id === r.versionId)
+    const parts: string[] = []
+    const resultType = timelineTrim(r.resultType)
+    if (resultType) parts.push(resultType)
+    const purpose = timelineTrim(r.purpose)
+    if (purpose) parts.push(`用途：${purpose}`)
+    all.push({
+      id: `result:${r.id}`,
+      kind: 'result',
+      at: timelineAt(timelineTrim(r.formedAt) ?? r.createdAt),
+      title: `成果归档：${timelineTrim(r.name) ?? '未命名成果'}`,
+      detail: parts.length > 0 ? parts.join(' · ') : null,
+      ...timelineTaskFields(r.taskId),
+      documentId: v?.documentId ?? null,
+      fileId: v?.fileId ?? null,
+      versionId: r.versionId,
+      versionLabel: timelineTrim(v?.label),
+    })
+  }
+
+  // 任务：task.created_at 记「创建任务」；已有创建类办理记录的任务不重复生成。
+  for (const t of db.tasks) {
+    const hasCreateActivity = db.activities.some(
+      (a) => a.taskId === t.id && (a.action === '创建' || (a.action ?? '').includes('创建任务')),
+    )
+    if (hasCreateActivity) continue
+    all.push({
+      id: `task:${t.id}`,
+      kind: 'task',
+      at: timelineAt(t.createdAt),
+      title: '创建任务',
+      detail: timelineTrim(t.title),
+      ...timelineTaskFields(t.id),
+      documentId: null,
+      fileId: null,
+      versionId: null,
+      versionLabel: null,
+    })
+  }
+
+  const from = input.from?.trim() ?? ''
+  const to = input.to?.trim() ?? ''
+  const taskId = input.taskId ?? null
+  const rawKinds = Array.isArray(input.kinds) ? input.kinds : []
+  // kinds：空 / 全空白 = 全部；其他按小写精确匹配（未知 kind 被忽略 → 空 items）。
+  const wanted = new Set(rawKinds.map((k) => String(k).trim().toLowerCase()).filter(Boolean))
+
+  const scoped = all.filter((it) => {
+    if (from && datePart(it.at) < from) return false
+    if (to && datePart(it.at) > to) return false
+    if (taskId != null && it.taskId !== taskId) return false
+    return true
+  })
+  const counts: TimelineKindCount[] = TIMELINE_KINDS.map((kind) => ({
+    kind,
+    count: scoped.filter((it) => it.kind === kind).length,
+  }))
+  const items = scoped
+    .filter((it) => wanted.size === 0 || wanted.has(it.kind))
+    .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+  return { items, total: items.length, counts }
+}
+
 /** 测试用：读取最近一次导出的 mock 内容（真实后端会落盘）。 */
 export function mockLastExport(): MockExport | null {
   return db.lastExport ? cloneJson(db.lastExport) : null
@@ -4367,6 +4590,20 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         if (!db.topics.some((t) => t.id === topicId)) return err('NOT_FOUND', '专题不存在')
       }
       return ok(buildStats({ from, to, topicId }))
+    }
+
+    case 'get_work_timeline': {
+      const from = args.from != null ? String(args.from).trim() : ''
+      const to = args.to != null ? String(args.to).trim() : ''
+      if (from && !isTimelineYmd(from)) return err('INVALID_ARG', '起始日期须为 YYYY-MM-DD')
+      if (to && !isTimelineYmd(to)) return err('INVALID_ARG', '结束日期须为 YYYY-MM-DD')
+      if (from && to && from > to) return err('VALIDATION', '起始日期不能晚于结束日期')
+      let taskId: number | null = null
+      if (args.taskId != null && args.taskId !== '') {
+        taskId = Number(args.taskId)
+        if (!Number.isFinite(taskId)) return err('INVALID_ARG', 'taskId 须为数字')
+      }
+      return ok(buildWorkTimeline({ from, to, taskId, kinds: args.kinds }))
     }
 
     default:

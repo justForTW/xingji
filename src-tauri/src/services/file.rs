@@ -184,6 +184,74 @@ fn is_history_path(rel: &str) -> bool {
     rel.starts_with("99-历史版本/") || rel.starts_with("99-历史版本\\")
 }
 
+/// 规范化路径；若路径（或尾部若干级）已不存在，则从最近存在的祖先规范化后拼回缺失尾部。
+/// 用于 macOS `/tmp`→`/private/tmp`、`/var`→`/private/var` 的符号链接差异，以及已删除路径的归属判断。
+pub(crate) fn canonicalize_lenient(path: &Path) -> Option<PathBuf> {
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            let mut out = c;
+            for part in tail.iter().rev() {
+                out.push(part);
+            }
+            return Some(out);
+        }
+        let name = cur.file_name()?.to_os_string();
+        tail.push(name);
+        cur = cur.parent()?;
+    }
+}
+
+fn normalize_rel(rel: &Path) -> Option<String> {
+    if rel.as_os_str().is_empty() {
+        return None;
+    }
+    // 只接受 root 内、不含 `..`/根组件的相对路径（notify 不会给出越界路径，防御性校验）。
+    if !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    Some(rel.to_string_lossy().into_owned())
+}
+
+/// 把绝对路径解析为 workspace root 内的相对路径；不在 root 内（或就是 root 自身）返回 None。
+/// 优先按路径组件直接 strip；符号链接差异或父目录已删除时，用 `canonicalize_lenient` 兜底。
+pub(crate) fn rel_under_root(root: &str, abs: &Path) -> Option<String> {
+    let root_path = Path::new(root);
+    if let Ok(rel) = abs.strip_prefix(root_path) {
+        if let Some(rel) = normalize_rel(rel) {
+            return Some(rel);
+        }
+    }
+    let root_canon = canonicalize_lenient(root_path)?;
+    let abs_canon = canonicalize_lenient(abs)?;
+    normalize_rel(abs_canon.strip_prefix(&root_canon).ok()?)
+}
+
+/// 相对路径是否命中全量扫描的排除规则（任一组件为隐藏项，或命中配置的忽略规则）。
+fn is_excluded_rel(rel: &str, rules: &[String]) -> bool {
+    Path::new(rel).components().any(|c| match c {
+        std::path::Component::Normal(name) => {
+            let name = name.to_string_lossy();
+            name.starts_with('.') || rules.iter().any(|r| matches_rule(&name, r))
+        }
+        _ => false,
+    })
+}
+
+/// 绝对路径是否落在快照目录内（与全量扫描 walk_dir 的 skip_prefix 语义一致）。
+fn is_in_snapshot_dir(abs: &Path, skip_prefix: Option<&Path>) -> bool {
+    let Some(sp) = skip_prefix else {
+        return false;
+    };
+    if abs.starts_with(sp) {
+        return true;
+    }
+    canonicalize_lenient(abs)
+        .map(|p| p.starts_with(sp))
+        .unwrap_or(false)
+}
+
 /// 单文件扫描结果（用于累计 ScanResult 计数）。
 struct ScannedFile {
     file_id: i64,
@@ -384,6 +452,152 @@ pub fn scan_workspace_sync(
     )?;
     // S5：扫描后仅增量索引变更/新增/缺失的文件（best-effort，避免全量重建 FTS）
     changed_ids.extend(missing_ids);
+    changed_ids.sort_unstable();
+    changed_ids.dedup();
+    for fid in changed_ids {
+        let _ = crate::services::search::index_file(conn, fid);
+    }
+    Ok(ScanResult {
+        added,
+        updated,
+        missing,
+        snapshotted,
+    })
+}
+
+/// 逐文件增量补扫（V1.1 P1 #8）：只处理 `paths` 中列出的绝对路径，
+/// **不遍历目录、不重新哈希未提及文件、也不把未提及文件判为缺失**。
+///
+/// 约定（watch 等调用方依赖）：
+/// - 仅接受绝对路径；相对路径、root 外路径、无法解析为 root 内相对路径的路径 → 跳过（不计数）。
+/// - 现存普通文件 → 复用稳定副本 → 哈希 → `scan_one_file` 原子入库（added/updated/snapshotted）。
+///   隐藏项（任一组件以 `.` 开头）、命中 ignore 规则、快照目录内、符号链接等非普通文件 → 跳过。
+/// - 磁盘上已不存在的路径 → 仅当 DB 存在 (ws_id, rel) 的 physical_file 且当前为 active 时
+///   标记 missing 并重建该文件索引；无记录或已 missing → 忽略（不计数）。
+///   已删除目录的路径不属于「已删除文件」：本函数不递归，调用方（watch）对目录/无法判定事件
+///   回退 `scan_workspace_sync` 全量，以标出目录内未单独上报的文件。
+/// - 目录路径 / root 自身 → 跳过（不计数）；调用方需按约定回退全量扫描。
+/// - 只更新受影响文件的 FTS 索引与 workspace.scanned_at；未提及文件不读盘、不写库。
+/// - 元数据读取出现 NotFound 之外的错误 → 返回 Err（不误标 missing）；cancelled → Err("任务已取消")。
+pub fn scan_paths_sync(
+    conn: &Connection,
+    task_id: i64,
+    paths: &[String],
+    progress: &mut dyn FnMut(Progress),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ScanResult> {
+    let ws = workspace::primary_for_task(conn, task_id)?
+        .ok_or_else(|| AppError::NotFound("任务未绑定工作目录".into()))?;
+    let root = PathBuf::from(&ws.root_path);
+    if !root.exists() {
+        return Err(AppError::NotFound(format!("工作目录不存在：{}", ws.root_path)));
+    }
+    let snapshot_dir = config::get(conn, config::KEY_SNAPSHOT_DIR)?.unwrap_or_default();
+    let skip_prefix = std::fs::canonicalize(&snapshot_dir).ok();
+    let ignore_rules = config::get_ignore_rules(conn);
+
+    let total = paths.len();
+    let mut added: i64 = 0;
+    let mut updated: i64 = 0;
+    let mut missing: i64 = 0;
+    let mut snapshotted: i64 = 0;
+    // 仅索引本次新增/内容变化/缺失的受影响文件（未变化文件不重建 FTS）。
+    let mut changed_ids: Vec<i64> = Vec::new();
+    let mut handled: HashSet<String> = HashSet::new();
+
+    progress(Progress::new("scanning", 0, total, "增量补扫受影响文件"));
+    for (i, raw) in paths.iter().enumerate() {
+        if cancelled() {
+            return Err(AppError::Internal("任务已取消".into()));
+        }
+        let abs = Path::new(raw.as_str());
+        if !abs.is_absolute() {
+            continue;
+        }
+        let Some(rel) = rel_under_root(&ws.root_path, abs) else {
+            continue;
+        };
+        // 同一次调用内同一相对路径只处理一次。
+        if !handled.insert(rel.clone()) {
+            continue;
+        }
+        progress(Progress::new("hashing", i + 1, total, &format!("检查：{rel}")));
+        let meta = match std::fs::symlink_metadata(abs) {
+            Ok(m) => Some(m),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // 无权限等非 NotFound 错误：无法判定是否真实删除，返回 Err 而非误标 missing。
+            Err(e) => return Err(AppError::Io(e)),
+        };
+        let Some(meta) = meta else {
+            // 不存在于磁盘的路径：只处理 DB 曾登记的 active 文件；无记录/已 missing → 忽略。
+            let existing: Option<(i64, String)> = conn
+                .query_row(
+                    "SELECT id, state FROM physical_file WHERE workspace_id = ?1 AND relative_path = ?2",
+                    params![ws.id, rel],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            if let Some((fid, state)) = existing {
+                if state == "active" {
+                    conn.execute(
+                        "UPDATE physical_file SET state = 'missing' WHERE id = ?1",
+                        [fid],
+                    )?;
+                    missing += 1;
+                    changed_ids.push(fid);
+                }
+            }
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            // 目录 / 符号链接 / 设备等：不在此处理（调用方对目录/无法判定事件回退全量）。
+            continue;
+        }
+        if is_excluded_rel(&rel, &ignore_rules) || is_in_snapshot_dir(abs, skip_prefix.as_deref()) {
+            continue;
+        }
+        let mtime = mtime_str(&meta);
+        // 先稳定读取到临时文件，再对临时文件哈希/写 CAS（与全量扫描一致，防边写边算）。
+        let stable_path = stable_copy_to_temp(abs)?;
+        let outcome = (|| -> Result<ScannedFile> {
+            let hash = cas::hash_file(&stable_path)?;
+            let size = std::fs::metadata(&stable_path)?.len() as i64;
+            scan_one_file(
+                conn,
+                ws.id,
+                ws.task_id,
+                &snapshot_dir,
+                &rel,
+                &stable_path,
+                &hash,
+                size,
+                mtime.as_deref(),
+            )
+        })();
+        let _ = std::fs::remove_file(&stable_path);
+        let outcome = outcome?;
+        if outcome.content_changed {
+            changed_ids.push(outcome.file_id);
+        }
+        if outcome.added {
+            added += 1;
+        }
+        if outcome.updated {
+            updated += 1;
+        }
+        if outcome.snapshotted {
+            snapshotted += 1;
+        }
+    }
+
+    if cancelled() {
+        return Err(AppError::Internal("任务已取消".into()));
+    }
+    progress(Progress::new("snapshotting", total, total, "更新索引与扫描时间"));
+    conn.execute(
+        "UPDATE workspace SET scanned_at = datetime('now') WHERE id = ?1",
+        [ws.id],
+    )?;
     changed_ids.sort_unstable();
     changed_ids.dedup();
     for fid in changed_ids {

@@ -897,6 +897,44 @@ pub struct TimelineTask {
     pub unplanned: bool,
 }
 
+// ===== v0.4 工作时间轴 DTO（固定契约，字段名/形状不得改动）=====
+
+/// 统一时间线条目。`id` 形如 `version:4` / `file:3` / `activity:5` / `chat:6` / `result:2` / `task:1`。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineItem {
+    pub id: String,
+    pub kind: String,
+    /// `YYYY-MM-DD HH:MM:SS`
+    pub at: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub task_id: Option<i64>,
+    pub task_code: Option<String>,
+    pub task_title: Option<String>,
+    pub document_id: Option<i64>,
+    pub file_id: Option<i64>,
+    pub version_id: Option<i64>,
+    pub version_label: Option<String>,
+}
+
+/// 各 kind 的条数（固定六项顺序、含 0；from/to/taskId 过滤后、kinds 过滤前统计）。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineCount {
+    pub kind: String,
+    pub count: i64,
+}
+
+/// 工作时间轴响应：`{ items, total, counts }`。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineResult {
+    pub items: Vec<TimelineItem>,
+    pub total: i64,
+    pub counts: Vec<TimelineCount>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reminder {

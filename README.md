@@ -8,6 +8,12 @@
 设计基线：《个人工作管理系统需求规格书 V1.1》《个人工作台_高保真交互原型.html》《开发计划 V1.0》（位于上级目录）。
 新增范围：周期 AI 工作总结（周/月/季度/半年/年，FR-34 扩展）。
 
+## 近期更新（v0.4.0）
+- **工作时间轴（工作轨迹）**：新页面 `/timeline`，把版本、文件、办理记录、AI 对话、成果归档按日聚合成时间线；今日/本周/本月/全部 + 类型筛选；点击回到任务/文档版本。后端 `get_work_timeline({from,to,taskId,kinds}) → {items,total,counts}`。
+- **逐文件哈希增量**：`file::scan_paths_sync` + watcher `RescanPlan`——普通保存/删除只扫变更路径，不再重哈希整个工作目录；目录/根事件等回退全量。
+- **AI 只读工具扩展**：`search_document_content`、`compare_versions`、`get_task_progress`、`get_task_history`、`get_pending_tasks`、`search_similar_documents`（全部遵守 scope 交集）。
+- 测试：Rust 166 passed（1 ignored）+ 前端 58 文件/393 用例；版本号统一 0.4.0；仅推送源码（不发 Release）。详见 `docs/release/Release-v0.4.0.md`。
+
 ## 近期更新（v0.3.0）
 - **按 V1.1 审查意见整改**：快照写入原子顺序（失败不丢版本）、`_v1` 用户文件不再误判为副本、另存恢复唯一命名不覆盖、常驻 AI 总结 Worker（保存后自动消费，失败有界重试）、聊天模型选择真正生效（本轮/会话/默认，去除 mock 回落）、会话 scope 下传 MCP 工具层（全局授权 ∩ 会话范围）、AI 直读 DOCX/XLSX/PPTX 正文。
 - **性能/灾备**：大文档 diff 位并行 LCS（10000×10000 峰值 763MiB→0.25MiB）、监听只补扫受影响 root + 逐路径 5s 去抖、备份恢复 originals 还原 + 工作根重映射 + restore-report + FTS 重建。
@@ -58,4 +64,4 @@ cd src-tauri && cargo tauri dev   # 桌面调试（需 pnpm dev 或 beforeDevCom
 
 ## 迭代路线
 S0 验证+骨架 → S1 任务闭环(AC-01) → S2 文件与版本(AC-02~05,07) → S3 归档备份(AC-06,08) → S4 AI(AC-09~15，含周期总结) → S5 增强发布。
-当前：v0.3.0（S0–S5 已交付；按 V1.1 审查完成 P0/P1 可靠性整改；下一版 v0.4.0：工作时间轴/智能归组/AI 工具扩展）。
+当前：v0.4.0（S0–S5 + V1.1 审查 P0/P1 整改 + 工作时间轴/逐文件增量/AI 只读工具；下一版：智能归组增强、AI 写工具等）。

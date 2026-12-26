@@ -22,6 +22,7 @@ pub mod search;
 pub mod stats;
 pub mod summary;
 pub mod task;
+pub mod timeline;
 pub mod tools;
 pub mod topic;
 pub mod version;

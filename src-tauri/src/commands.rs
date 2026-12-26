@@ -7,8 +7,8 @@ use crate::models::{
         GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
     GeneratedVersionFile, OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
     Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
-    TaskDetail, TaskResult, TestResult, TimelineTask, Topic, UpdateTaskInput, VerifyResult, Version,
-    VersionDiff, WatchStatus, Workspace,
+    TaskDetail, TaskResult, TestResult, TimelineResult, TimelineTask, Topic, UpdateTaskInput,
+    VerifyResult, Version, VersionDiff, WatchStatus, Workspace,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -1205,6 +1205,27 @@ pub fn list_calendar(state: State<Db>, from: String, to: String) -> CmdResult<Ve
 #[command(rename_all = "camelCase")]
 pub fn list_timeline(state: State<Db>, topic_id: Option<i64>) -> CmdResult<Vec<TimelineTask>> {
     handle(&state, |c| services::calendar::list_timeline(c, topic_id))
+}
+
+/// v0.4 工作时间轴：聚合版本/文件/办理记录/对话/成果/任务创建。
+/// 参数与前端固定契约一致：`from`、`to`（YYYY-MM-DD，含当日）、`taskId`、`kinds`（空=全部）。
+#[command(rename_all = "camelCase")]
+pub fn get_work_timeline(
+    state: State<Db>,
+    from: Option<String>,
+    to: Option<String>,
+    task_id: Option<i64>,
+    kinds: Option<Vec<String>>,
+) -> CmdResult<TimelineResult> {
+    handle(&state, |c| {
+        services::timeline::get_work_timeline(
+            c,
+            from.as_deref(),
+            to.as_deref(),
+            task_id,
+            kinds.as_deref(),
+        )
+    })
 }
 
 #[command(rename_all = "camelCase")]
