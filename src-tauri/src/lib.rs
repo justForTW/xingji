@@ -102,6 +102,7 @@ pub fn run() {
             commands::split_document,
             commands::list_versions,
             commands::mark_version,
+            commands::set_version_key,
             commands::restore_version,
             commands::set_version_config,
             commands::cleanup_snapshots,

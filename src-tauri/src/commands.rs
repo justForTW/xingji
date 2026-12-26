@@ -454,6 +454,11 @@ pub fn mark_version(
 }
 
 #[command(rename_all = "camelCase")]
+pub fn set_version_key(state: State<Db>, version_id: i64, key: bool) -> CmdResult<Version> {
+    handle(&state, |c| services::version::set_version_key(c, version_id, key))
+}
+
+#[command(rename_all = "camelCase")]
 pub fn restore_version(
     state: State<Db>,
     version_id: i64,

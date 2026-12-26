@@ -355,6 +355,27 @@ pub fn mark_version(
     version_by_id(conn, vid)
 }
 
+/// S5 task-31：关键/收藏星标。复用 protected 字段（key=true→1，false→0），不改变 kind。
+/// 取消守卫：key=false 且被 result 引用 → VALIDATION；不存在 → NOT_FOUND。key=true 始终允许（幂等）。
+pub fn set_version_key(conn: &Connection, version_id: i64, key: bool) -> Result<Version> {
+    version_by_id(conn, version_id)?;
+    if !key {
+        let referenced: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM result WHERE version_id = ?1)",
+            [version_id],
+            |r| r.get(0),
+        )?;
+        if referenced {
+            return Err(AppError::Validation("该版本已被成果引用，不能取消关键版本".into()));
+        }
+    }
+    conn.execute(
+        "UPDATE version SET protected = ?1 WHERE id = ?2",
+        params![if key { 1 } else { 0 }, version_id],
+    )?;
+    version_by_id(conn, version_id)
+}
+
 /// 安全恢复：overwrite 先存当前快照→临时文件原子替换→哈希校验；save_as 直接另存。
 pub fn restore_version(
     conn: &Connection,
