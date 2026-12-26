@@ -1,5 +1,9 @@
 # 行迹 · 个人工作管理系统（xingji）
 
+> 🌐 项目主页：<https://justfortw.github.io/xingji/> ｜ ⬇️ [下载 v0.1.0](https://github.com/justForTW/xingji/releases) ｜ 📖 [使用说明](docs/release/使用说明.md) ｜ 🎨 [明亮科幻设计纲领](docs/DESIGN-LIGHT-SCI-FI.md) ｜ 📊 [测试报告](docs/release/测试报告.md)
+>
+
+
 本地优先的个人工作管理系统：专题—任务—工作目录—逻辑文档—版本—成果闭环 + AI 能力。
 设计基线：《个人工作管理系统需求规格书 V1.1》《个人工作台_高保真交互原型.html》《开发计划 V1.0》（位于上级目录）。
 新增范围：周期 AI 工作总结（周/月/季度/半年/年，FR-34 扩展）。
