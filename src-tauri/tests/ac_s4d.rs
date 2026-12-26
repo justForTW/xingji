@@ -62,7 +62,7 @@ fn create_task_in(conn: &Connection, topic_id: i64, title: &str) -> Task {
 // ===== mock 模型（返回 overview/risks/nextPlan，可配置前 N 次失败）=====
 
 fn handle(mut stream: TcpStream, count: &Arc<AtomicUsize>, fail_first: usize) {
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut req_line = String::new();
     if reader.read_line(&mut req_line).unwrap_or(0) == 0 {

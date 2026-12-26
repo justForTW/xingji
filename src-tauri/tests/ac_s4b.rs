@@ -134,7 +134,7 @@ fn make_docx(paragraphs: &[&str], table: Option<&[&[&str]]>) -> Vec<u8> {
 // ===== mock 模型端点（可配置前 N 次失败）=====
 
 fn handle_summary(mut stream: TcpStream, count: &Arc<AtomicUsize>, fail_first: usize) {
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut req_line = String::new();
     if reader.read_line(&mut req_line).unwrap_or(0) == 0 {

@@ -30,7 +30,7 @@ fn save(conn: &Connection, name: &str, base_url: &str, secret_ref: Option<&str>)
 // ===== 本地 mock HTTP =====
 
 fn handle(mut stream: TcpStream) {
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut req_line = String::new();
     if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
