@@ -47,6 +47,19 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
+      - name: Fetch carrier assets if missing
+        shell: bash
+        run: |
+          if [ ! -d spikes/harness-packaging/node-vendor ] || [ ! -d spikes/harness-packaging/vendor-node ]; then
+            echo "下载载体资源（carrier-v1 release 附件，约 199MB）…"
+            curl -L --fail --retry 3 --retry-delay 2 -o carrier.tgz \
+              "https://github.com/justForTW/xingji/releases/download/carrier-v1/carrier-darwin-arm64-v1.tgz"
+            tar -xzf carrier.tgz -C spikes/harness-packaging
+            rm -f carrier.tgz
+          else
+            echo "载体资源已存在，跳过下载。"
+          fi
+
       - name: Prepare carrier (Node runtime + npm closure + xingji-mcp + slim)
         shell: bash
         run: sh scripts/prepare-carrier.sh --platform ${{ matrix.platform }}

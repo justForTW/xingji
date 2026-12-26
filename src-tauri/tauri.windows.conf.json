@@ -6,13 +6,13 @@
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
       "timestampUrl": "",
-      "webviewInstallMode": { "type": "downloadBootstrapper" }
-    },
-    "nsis": {
-      "installMode": "currentUser",
-      "languages": ["SimpChinese", "English"],
-      "displayLanguageSelector": true,
-      "installerIcon": "icons/icon.ico"
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico"
+      }
     }
   }
 }
