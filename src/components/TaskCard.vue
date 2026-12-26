@@ -70,20 +70,37 @@ function onKeydown(e: KeyboardEvent) {
   height: 170px;
   padding: 13px 14px 12px;
   margin-bottom: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  background: linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9)) padding-box,
+    linear-gradient(
+        135deg,
+        rgba(6, 182, 212, 0.5) 0%,
+        rgba(99, 102, 241, 0.26) 38%,
+        rgba(208, 215, 222, 0.75) 66%,
+        rgba(124, 58, 237, 0.4) 100%
+      )
+      border-box;
+  border: 1px solid transparent;
+  border-radius: 12px;
   cursor: grab;
   overflow: hidden;
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
   transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
-    background-color var(--dur-base) ease;
+    background-color var(--dur-base) ease, transform var(--dur-base) ease;
 }
 .task:hover,
 .task:focus-visible {
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-card-hover);
-  background: var(--surface);
+  border-color: transparent;
+  box-shadow: 0 12px 30px rgba(79, 70, 229, 0.17), 0 2px 6px rgba(15, 23, 42, 0.05);
+  transform: translateY(-2px);
+  background: linear-gradient(rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.97)) padding-box,
+    linear-gradient(
+        135deg,
+        rgba(6, 182, 212, 0.85) 0%,
+        rgba(99, 102, 241, 0.55) 38%,
+        rgba(165, 180, 252, 0.85) 66%,
+        rgba(124, 58, 237, 0.75) 100%
+      )
+      border-box;
 }
 .task:active {
   cursor: grabbing;

@@ -92,7 +92,7 @@ describe('VersionsPage S5 —— 版本对比', () => {
     const rows = wrapper.findAll('tbody tr')
     const rowV03 = rows.find((r) => r.find('td').text().includes('V0.3') && !r.find('td').text().includes('V0.4'))!
     const rowButtons = rowV03.findAll('button')
-    await rowButtons[rowButtons.length - 1].trigger('click')
+    await rowButtons.find((b) => b.text() === '对比')!.trigger('click')
     await flushPromises()
     await flushPromises()
     await flushPromises()

@@ -164,6 +164,14 @@ export interface DeleteFileResult {
   fileDeleted: boolean
 }
 
+/** generate_version_file 结果（S7）：path=生成副本绝对路径；previousMoved=上一版生成副本移入 99-历史版本/ 的绝对路径（无则 null）。 */
+export interface GenerateVersionFileResult {
+  versionId: number
+  path: string
+  fileName: string
+  previousMoved: string | null
+}
+
 /** create_file 入参（S6）：folder 缺省/空 = 工作目录根；name 冲突 → CONFLICT；创建后自动生成初始版本。 */
 export interface CreateFileInput {
   taskId: number

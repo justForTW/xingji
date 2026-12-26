@@ -278,16 +278,14 @@ onMounted(async () => {
   gap: 4px;
 }
 .chip.active {
-  background: var(--holo-tint-strong);
-  color: #0550ae;
-  border-color: #54aeff;
+  background: var(--holo-grad);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.26);
 }
-.chip small {
-  font-size: 10px;
-  background: var(--surface);
-  border-radius: 8px;
-  padding: 0 4px;
-  color: var(--holo-bright);
+.chip.active small {
+  background: #ffffff;
+  color: var(--holo-emphasis);
 }
 .resmeta {
   display: flex;
@@ -329,32 +327,44 @@ onMounted(async () => {
   align-items: flex-start;
   width: 100%;
   text-align: left;
-  border: 1px solid var(--border-soft);
-  border-radius: 10px;
-  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9)) padding-box,
+    linear-gradient(135deg, rgba(6, 182, 212, 0.38), rgba(99, 102, 241, 0.22) 40%, rgba(208, 215, 222, 0.7) 68%, rgba(124, 58, 237, 0.32))
+      border-box;
   padding: 11px 12px;
   color: var(--text);
+  box-shadow: 0 3px 12px rgba(99, 102, 241, 0.06);
+  transition: transform var(--dur-base) ease, box-shadow var(--dur-base) ease,
+    background-color var(--dur-base) ease;
 }
 .hit:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(79, 70, 229, 0.15);
+  background: linear-gradient(rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.98)) padding-box,
+    linear-gradient(135deg, rgba(6, 182, 212, 0.8), rgba(99, 102, 241, 0.5) 40%, rgba(165, 180, 252, 0.8) 68%, rgba(124, 58, 237, 0.7))
+      border-box;
 }
 .hit.inaccessible {
   background: var(--surface-2);
-  border-style: dashed;
+  border: 1px dashed var(--border-strong);
+  box-shadow: none;
 }
 .hit.inaccessible:hover {
   background: var(--surface-2);
+  transform: none;
+  border: 1px dashed var(--border-strong);
 }
 .hitkind {
   flex: none;
   font-size: 10px;
   font-weight: 700;
-  background: var(--holo-tint);
-  color: var(--holo);
-  border-radius: 4px;
-  padding: 2px 5px;
+  background: var(--holo-grad);
+  color: #ffffff;
+  border-radius: 5px;
+  padding: 2px 6px;
   margin-top: 2px;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.22);
 }
 .hitkind.topic {
   background: var(--synth-tint);

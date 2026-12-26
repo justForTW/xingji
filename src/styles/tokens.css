@@ -1,114 +1,126 @@
 /* ============================================================================
-   行迹 · 现代明亮设计令牌（DESIGN-MODERN · GitHub Primer 风）
-   - 白底 #ffffff / 次级 #f6f8fa；文字 #1f2328 / #656d76；边框 #d0d7de
-   - 蓝 #0969da 主操作 / 绿 #1a7f37 成功 / 紫 #8250df AI / 琥珀 #9a6700 警示 / 红 #cf222e 危险
-   - 干净 sans 正文 + monospace 仅用于编号/版本/哈希等代码型数据（小面积）
-   - 柔和阴影、6px 圆角（大卡 12px）、120–160ms 微交互；对比度 ≥ 4.5:1（已校验）
+   行迹 · 明亮全息控制台（Light Holographic Console · DESIGN-LIGHT-SCI-FI）
+   白底/浅灰底不变；青蓝→靛紫全息渐变 + 玻璃面板 + 渐变描边 + 彩色光晕 + 科技细节。
+   - 渐变主色：深青 #0e7490 → 靛蓝 #4f46e5 → 紫 #7c3aed（全部在白底上对比 ≥5.3；
+     白字置于渐变上对比 ≥5.3，满足 AA）
+   - 正文 ≥4.5:1；焦点环青色发光；prefers-reduced-motion 全关。
    ============================================================================ */
 :root {
   color-scheme: light;
 
-  /* —— 核心（DESIGN-MODERN） —— */
+  /* —— 基底（白 / 浅灰不变） —— */
   --bg: #ffffff;
   --bg-subtle: #f6f8fa;
-  --surface: #ffffff;
-  --text: #1f2328;
-  --text-muted: #656d76;
-  --border: #d0d7de;
-  --border-muted: #d8dee4;
-  --primary: #0969da;
-  --primary-hover: #0860ca;
-  --success: #1a7f37;
-  --ai: #8250df;
-  --warning: #9a6700;
-  --danger: #cf222e;
-  --accent-subtle: #ddf4ff;
-
-  /* —— 表面与层级 —— */
   --bg-inset: #f6f8fa;
+  --surface: #ffffff;
   --surface-2: #f6f8fa;
   --surface-3: #eef1f4;
-  --surface-hover: #f3f4f6;
+  --surface-hover: #f3f5ff;
   --surface-inset: #f6f8fa;
   --input-bg: #ffffff;
-  --overlay-bg: rgba(31, 35, 40, 0.45);
+  --overlay-bg: rgba(15, 23, 42, 0.42);
 
-  /* —— 文字（白/次级底对比度 ≥ 4.5:1） —— */
+  /* —— 文字（白/浅灰底对比 ≥4.5:1） —— */
+  --text: #1f2328;
   --text-head: #1f2328;
   --text-strong: #24292f;
-  --text-faint: #656d76; /* 辅助标签；在 #f6f8fa 上 4.93:1 */
-  --text-dim: #8c959f; /* 仅装饰（分隔符/图标），不用于正文 */
-  --ink: #ffffff; /* 蓝/绿/紫/琥珀/红实心填充上的白字（≥ 4.87:1） */
+  --text-muted: #656d76;
+  --text-faint: #656d76;
+  --text-dim: #8c959f; /* 仅装饰（分隔符/图标） */
+  --ink: #ffffff;
 
   /* —— 边框 —— */
+  --border: #d0d7de;
   --border-soft: #d8dee4;
   --border-faint: #eaeef2;
   --border-strong: #afb8c1;
 
-  /* —— accent 与 tint —— */
-  --primary-strong: var(--primary-hover);
-  --primary-soft: var(--accent-subtle);
-  --primary-softer: #f0f8ff;
-  --accent-subtle-strong: #b6e3ff;
+  /* —— 全息渐变（Holo Gradient） —— */
+  --holo-cyan: #06b6d4;
+  --holo-cyan-deep: #0e7490;
+  --holo-indigo: #6366f1;
+  --holo-indigo-deep: #4f46e5;
+  --holo-violet: #7c3aed;
+  --holo-grad: linear-gradient(120deg, #0e7490 0%, #4f46e5 58%, #7c3aed 100%);
+  --holo-grad-hover: linear-gradient(120deg, #0b6279 0%, #4338ca 55%, #6d28d9 100%);
+  --holo-grad-soft: linear-gradient(120deg, #06b6d4 0%, #6366f1 100%);
+  --holo-grad-tint: linear-gradient(120deg, rgba(6, 182, 212, 0.12), rgba(99, 102, 241, 0.12) 55%, rgba(124, 58, 237, 0.1));
+  --holo-emphasis: #4338ca;
+  --holo-border: #c7d2fe;
+  --holo-border-strong: #a5b4fc;
+
+  /* —— 主色（链接/强调；白底 6.0+） —— */
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-strong: #4338ca;
+  --primary-soft: #eef2ff;
+  --primary-softer: #f5f3ff;
+  --accent-subtle: #eef2ff;
+  --accent-subtle-strong: #e0e7ff;
+  --info: #0e7490;
+  --info-subtle: #ecfeff;
+  --info-tint: #ecfeff;
+  --focus-ring: #0891b2;
+
+  /* —— 语义色（绿成功 / 紫 AI / 琥珀警示 / 红危险） —— */
+  --success: #1a7f37;
   --success-subtle: #dafbe1;
   --success-emphasis: #116329;
-  --ai-subtle: #fbefff;
-  --ai-emphasis: #6639ba;
+  --ai: #7c3aed;
+  --ai-subtle: #f5f3ff;
+  --ai-emphasis: #5b21b6;
+  --warning: #9a6700;
   --warning-subtle: #fff8c5;
   --warning-emphasis: #7d4e00;
+  --danger: #cf222e;
   --danger-subtle: #ffebe9;
   --danger-emphasis: #a40e26;
-  --info: var(--primary);
-  --info-subtle: var(--accent-subtle);
-  --focus-ring: var(--primary);
 
-  /* —— 兼容旧令牌名（历史 scoped 样式使用；均指向明亮语义色） —— */
+  /* —— 状态 / 优先级 —— */
+  --status-todo: #64748b;
+  --status-progress: #0e7490;
+  --status-review: #9a6700;
+  --status-done: #1a7f37;
+  --status-cancel: #94a3b8;
+  --prio-urgent: #cf222e;
+  --prio-urgent-bg: #ffebe9;
+  --prio-high: #9a6700;
+  --prio-high-bg: #fff8c5;
+  --prio-normal: #4338ca;
+  --prio-normal-bg: #eef2ff;
+
+  /* —— 导航 —— */
+  --nav-bg: var(--bg-subtle);
+  --nav-hover: #eef2ff;
+  --nav-text: #1f2328;
+  --nav-text-dim: #656d76;
+  --nav-active: var(--primary);
+
+  /* —— 兼容旧令牌名（历史 scoped 样式使用；均指向全息语义） —— */
   --holo: var(--primary);
   --holo-bright: var(--primary);
   --holo-tint: var(--accent-subtle);
-  --holo-tint-strong: #b6e3ff;
+  --holo-tint-strong: var(--accent-subtle-strong);
   --signal: var(--warning);
   --signal-bright: var(--warning);
   --signal-tint: var(--warning-subtle);
-  --signal-tint-strong: #fff8c5;
+  --signal-tint-strong: var(--warning-subtle);
   --synth: var(--ai);
   --synth-bright: var(--ai);
   --synth-tint: var(--ai-subtle);
   --danger-bright: var(--danger);
   --danger-tint: var(--danger-subtle);
-  --danger-tint-strong: #ffebe9;
-  --info-tint: var(--accent-subtle);
+  --danger-tint-strong: var(--danger-subtle);
 
-  /* —— 状态色（待办 / 进行中 / 待验收 / 已完成 / 已取消） —— */
-  --status-todo: #656d76;
-  --status-progress: #0969da;
-  --status-review: #9a6700;
-  --status-done: #1a7f37;
-  --status-cancel: #8c959f;
-
-  /* —— 优先级 —— */
-  --prio-urgent: #cf222e;
-  --prio-urgent-bg: #ffebe9;
-  --prio-high: #9a6700;
-  --prio-high-bg: #fff8c5;
-  --prio-normal: #0969da;
-  --prio-normal-bg: #ddf4ff;
-
-  /* —— 导航 —— */
-  --nav-bg: var(--bg-subtle);
-  --nav-hover: #eaeef2;
-  --nav-text: #1f2328;
-  --nav-text-dim: #656d76;
-  --nav-active: var(--primary);
-
-  /* —— 字体 —— */
+  /* —— 字体：干净 sans 正文 + 技术数字面（编号/版本/日期）+ mono（路径/代码） —— */
   --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Mona Sans', 'Noto Sans SC',
     'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --font-data: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Liberation Mono', monospace;
-  --font-code: var(--font-data);
+  --font-data: 'Bahnschrift', 'DIN Alternate', 'DIN Condensed', 'Chakra Petch', 'Segoe UI',
+    'Helvetica Neue', Arial, sans-serif;
+  --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Liberation Mono', monospace;
 
-  /* —— 字阶（标题 24/600、节题 16/600、正文 14/1.6、辅助 12） —— */
-  --fs-title: 24px;
+  /* —— 字阶 —— */
+  --fs-title: 26px;
   --fs-section: 16px;
   --fs-body: 14px;
   --fs-aux: 12px;
@@ -118,21 +130,30 @@
   /* —— 布局 —— */
   --sidebar-width: 240px;
   --topbar-height: 60px;
-  --content-max: 1600px;
+  --content-max: 1640px;
 
-  /* —— 圆角：6px（大卡 12px） —— */
-  --radius-btn: 6px;
+  /* —— 圆角 —— */
+  --radius-btn: 7px;
   --radius-chip: 6px;
-  --radius-card: 6px;
-  --radius-panel: 12px;
-  --radius-dialog: 12px;
+  --radius-card: 10px;
+  --radius-panel: 14px;
+  --radius-dialog: 16px;
 
-  /* —— 柔和阴影（GitHub 风） —— */
-  --shadow-card: 0 1px 3px rgba(31, 35, 40, 0.08);
-  --shadow-card-hover: 0 3px 8px rgba(31, 35, 40, 0.12);
-  --shadow-dialog: 0 8px 24px rgba(31, 35, 40, 0.16);
+  /* —— 玻璃与光晕 —— */
+  --glass-bg: rgba(255, 255, 255, 0.86);
+  --glass-strong: rgba(255, 255, 255, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.9);
+  --shadow-card: 0 8px 30px rgba(99, 102, 241, 0.1), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 14px 38px rgba(79, 70, 229, 0.16), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-dialog: 0 24px 64px rgba(30, 41, 59, 0.2), 0 0 0 1px rgba(99, 102, 241, 0.08);
+  --glow-holo: 0 8px 26px rgba(99, 102, 241, 0.16);
+  --glow-holo-strong: 0 12px 36px rgba(79, 70, 229, 0.24);
+  --glow-cyan: 0 6px 20px rgba(6, 182, 212, 0.22);
+  --glow-danger: 0 6px 20px rgba(207, 34, 46, 0.2);
+  --holo-ring: rgba(6, 182, 212, 0.24);
+  --grid-line: rgba(99, 102, 241, 0.055);
 
-  /* —— 动效时长（120–160ms） —— */
+  /* —— 动效（120–160ms；整体尊重 reduced-motion） —— */
   --dur-fast: 120ms;
   --dur-base: 160ms;
 }

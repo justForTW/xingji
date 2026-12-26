@@ -7,6 +7,7 @@ import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
+import { generateFileToast } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import VersionTable from '@/components/VersionTable.vue'
@@ -58,6 +59,9 @@ const compareError = ref('')
 const compareDiff = ref<VersionDiff | null>(null)
 const pendingVersionId = ref<number | null>(null)
 const pendingShowVersionId = ref<number | null>(null)
+
+// S7：手动生成版本副本（原文件同目录；上一版副本移入 99-历史版本/）
+const generatingId = ref<number | null>(null)
 
 const docFiles = computed(() => filesStore.files.filter((f) => f.documentId === documentId.value))
 
@@ -318,6 +322,25 @@ async function onRetrySummary(summary: AiChangeSummary) {
   }
 }
 
+/** S7：生成该版本的副本文件 → toast（路径/历史移动）→ 刷新 files/documents/versions。 */
+async function onGenerateFile(version: Version) {
+  if (generatingId.value != null) return
+  generatingId.value = version.id
+  try {
+    const res = await client.generate_version_file(version.id)
+    toast(generateFileToast(res), 'success')
+    const id = taskId.value
+    if (id != null) {
+      await filesStore.fetchFiles(id, undefined, undefined, true)
+      await refreshVersionsAuto()
+    }
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    generatingId.value = null
+  }
+}
+
 async function onGenerateSummary(version: Version, prevVersion: Version) {
   if (documentId.value == null) return
   try {
@@ -535,6 +558,7 @@ async function refreshAfterDocChange(keepDocId: number) {
       v-if="documentId != null"
       :versions="versionsStore.versions"
       :summaries="versionsStore.summaries"
+      :generating-id="generatingId"
       @detail="showDetail"
       @restore="askRestore"
       @view-summary="onViewSummary"
@@ -542,6 +566,7 @@ async function refreshAfterDocChange(keepDocId: number) {
       @generate-summary="onGenerateSummary"
       @cancel-summary="onCancelSummary"
       @compare="compareFromTable"
+      @generate-file="onGenerateFile"
     />
     <EmptyState
       v-else-if="filesStore.documents.length === 0"

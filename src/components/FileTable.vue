@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { PhysicalFile } from '@/api/types'
-import { fileIconClass, formatSize, shortDate } from '@/lib/format'
+import { fileIconClass, formatSize, shortDate, shortVersionLabel } from '@/lib/format'
 import { useVirtualList } from '@/composables/useVirtualList'
 import EmptyState from './EmptyState.vue'
 
@@ -71,12 +71,12 @@ function onDragStart(f: PhysicalFile, e: DragEvent) {
   >
     <table>
       <colgroup>
-        <col v-if="selectable" style="width: 42px" />
-        <col />
-        <col style="width: 96px" />
-        <col style="width: 72px" />
-        <col style="width: 66px" />
-        <col style="width: 268px" />
+        <col v-if="selectable" class="c-check" />
+        <col class="c-name" />
+        <col class="c-time" />
+        <col class="c-size" />
+        <col class="c-ver" />
+        <col class="c-ops" />
       </colgroup>
       <thead>
         <tr>
@@ -89,9 +89,9 @@ function onDragStart(f: PhysicalFile, e: DragEvent) {
             />
           </th>
           <th>名称</th>
-          <th>修改时间</th>
-          <th>大小</th>
-          <th>版本</th>
+          <th class="col-time">修改时间</th>
+          <th class="col-size">大小</th>
+          <th class="col-ver">版本</th>
           <th>操作</th>
         </tr>
       </thead>
@@ -124,9 +124,11 @@ function onDragStart(f: PhysicalFile, e: DragEvent) {
               <span v-else-if="f.documentId != null" class="tag">已归组</span>
             </span>
           </td>
-          <td><small>{{ shortDate(f.mtime) }}</small></td>
-          <td class="numcol"><small>{{ formatSize(f.size) }}</small></td>
-          <td class="numcol"><small>{{ f.currentVersionLabel ?? '—' }}</small></td>
+          <td class="col-time"><small>{{ shortDate(f.mtime) }}</small></td>
+          <td class="col-size numcol"><small>{{ formatSize(f.size) }}</small></td>
+          <td class="col-ver numcol">
+            <small :title="f.currentVersionLabel ?? ''">{{ shortVersionLabel(f.currentVersionLabel) }}</small>
+          </td>
           <td class="ops">
             <button class="ghost op" @click="emit('open', f)">打开</button>
             <button class="ghost op" @click="emit('locate', f)">定位</button>
@@ -156,6 +158,36 @@ function onDragStart(f: PhysicalFile, e: DragEvent) {
 </template>
 
 <style scoped>
+.c-check {
+  width: 42px;
+}
+.c-time {
+  width: 96px;
+}
+.c-size {
+  width: 72px;
+}
+.c-ver {
+  width: 86px;
+}
+.c-ops {
+  width: 268px;
+}
+@media (max-width: 1100px) {
+  .c-size,
+  .col-size {
+    display: none;
+  }
+  .c-time {
+    width: 94px;
+  }
+  .c-ver {
+    width: 74px;
+  }
+  .c-ops {
+    width: 246px;
+  }
+}
 .fileicon {
   display: inline-grid;
   place-items: center;
@@ -163,9 +195,9 @@ function onDragStart(f: PhysicalFile, e: DragEvent) {
   height: 34px;
   flex: none;
   background: var(--accent-subtle);
-  border: 1px solid #b6e3ff;
+  border: 1px solid var(--holo-border);
   border-radius: 5px;
-  color: #0550ae;
+  color: var(--holo-emphasis);
   font-family: var(--font-data);
   font-size: 9.5px;
   font-weight: 800;
@@ -189,8 +221,8 @@ function onDragStart(f: PhysicalFile, e: DragEvent) {
 }
 .fileicon.doc {
   background: var(--accent-subtle);
-  border-color: #b6e3ff;
-  color: #0550ae;
+  border-color: var(--holo-border);
+  color: var(--holo-emphasis);
 }
 .tablewrap.vtable {
   --vrow-h: 52px;

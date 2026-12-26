@@ -1,4 +1,5 @@
 /** 展示层格式化工具。 */
+import type { GenerateVersionFileResult } from '@/api/types'
 export function formatSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
@@ -36,4 +37,25 @@ export function formatLatency(ms: number): string {
 export function formatFailureRate(failed: number, requests: number): string {
   if (!requests) return '未知'
   return `${((failed / requests) * 100).toFixed(1)}%`
+}
+
+
+/** 版本标签展示压缩：自动标签 `YYYY-MM-DD_vN` → `MM-DD_vN`（文件表窄列用；title 保留完整标签）。 */
+export function shortVersionLabel(label: string | null | undefined): string {
+  if (!label) return '—'
+  const m = label.match(/^\d{4}-(\d{2}-\d{2}_v\d+)$/)
+  return m ? m[1] : label
+}
+
+/** 从绝对/相对路径中截出 99-历史版本/… 的相对定位；无则原样返回（统一为正斜杠）。 */
+export function historyLocator(path: string): string {
+  const norm = path.replace(/\\/g, '/')
+  const i = norm.indexOf('99-历史版本')
+  return i >= 0 ? norm.slice(i) : norm
+}
+
+/** S7：生成版本文件结果 → toast 文案（生成路径 + 上一版是否移入历史）。 */
+export function generateFileToast(res: GenerateVersionFileResult): string {
+  const moved = res.previousMoved ? `；上一版副本已移入 ${historyLocator(res.previousMoved)}` : ''
+  return `已生成版本文件：${res.path}${moved}`
 }

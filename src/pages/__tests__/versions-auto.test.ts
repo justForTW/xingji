@@ -72,11 +72,13 @@ describe('S6 自动版本刷新 —— VersionsPage', () => {
       { timeout: 2500, interval: 40 },
     )
     const text = wrapper.text()
-    expect(text).toContain('#9')
+    const current = store.versions.find((v) => v.isCurrent)!
+    expect(current.label).toMatch(/^\d{4}-\d{2}-\d{2}_v1$/)
+    expect(text).toContain(current.label!)
     expect(text).toContain('快照')
-    // 顶部行为新快照且为当前
+    // 顶部行为新快照（自动标签 YYYY-MM-DD_v1）且为当前
     const firstRow = wrapper.findAll('tbody tr')[0]
-    expect(firstRow.text()).toContain('#9')
+    expect(firstRow.text()).toContain(current.label!)
     expect(firstRow.text()).toContain('当前')
     expect(store.versions.filter((v) => v.isCurrent)).toHaveLength(1)
     expect(store.versions.find((v) => v.isCurrent)?.id).toBe(9)
@@ -96,7 +98,9 @@ describe('S6 自动版本刷新 —— VersionsPage', () => {
       await vi.advanceTimersByTimeAsync(8100)
       for (let i = 0; i < 9; i++) await flushPromises()
       expect(wrapper.findAll('tbody tr')).toHaveLength(5)
-      expect(wrapper.text()).toContain('#9')
+      const cur = useVersionsStore().versions.find((v) => v.isCurrent)!
+      expect(cur.label).toMatch(/^\d{4}-\d{2}-\d{2}_v1$/)
+      expect(wrapper.text()).toContain(cur.label!)
       expect(wrapper.text()).toContain('快照')
       wrapper.unmount()
     } finally {
@@ -121,7 +125,9 @@ describe('S6 自动版本刷新 —— TaskDetail 文档版本页签', () => {
       { timeout: 2500, interval: 40 },
     )
     const firstRow = wrapper.findAll('tbody tr')[0]
-    expect(firstRow.text()).toContain('#9')
+    const cur = store.versions.find((v) => v.isCurrent)!
+    expect(cur.label).toMatch(/^\d{4}-\d{2}-\d{2}_v1$/)
+    expect(firstRow.text()).toContain(cur.label!)
     expect(firstRow.text()).toContain('当前')
     expect(store.versions.filter((v) => v.isCurrent)).toHaveLength(1)
     wrapper.unmount()

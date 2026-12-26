@@ -340,7 +340,7 @@ function missingLabel(t: TimelineTask): string {
   z-index: 2;
 }
 .tlbar:hover {
-  box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.24);
+  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.28);
 }
 .tlbar.done {
   opacity: 0.85;

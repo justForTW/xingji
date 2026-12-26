@@ -1764,6 +1764,17 @@ function taskTreeIds(rootId: number): number[] {
 const TARGET_FOLDERS = ['01-任务要求', '02-参考资料', '03-过程材料', '04-正式成果'] as const
 
 /**
+ * 手动「生成文件」副本判定（与后端 is_generated_copy 对齐，并覆盖手动标签）：
+ * stem 以 `_v<数字>` 或 `_V<数字>(.<数字>)?` 结尾（允许再带 `_<数字>` 冲突后缀）→ 只登记不自动版本化。
+ */
+function isGeneratedCopyPath(rel: string): boolean {
+  const name = rel.split(/[\\/]/).pop() ?? rel
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  return /_[vV]\d+(?:\.\d+)?(?:_\d+)?$/.test(stem)
+}
+
+/**
  * 模拟文件被外部修改（watcher 补扫 + 自动版本；对应后端 task-24 自动版本修复）：
  * - 未归组文件：自动创建单文件逻辑文档（不合并多文件）并记录快照；
  * - 已归组文件：在其文档下追加快照版本并设为当前；
@@ -1775,6 +1786,8 @@ export function mockSimulateFileChange(
 ): { documentId: number; versionId: number; lastScanAt: string } | null {
   const f = fileById(fileId)
   if (!f) return null
+  // 与后端 scan 一致：手动生成的版本副本（stem 以 _vN / _VN 结尾）与 99-历史版本/ 下文件只登记，不自动版本化
+  if (isGeneratedCopyPath(f.relativePath) || f.folder === '99-历史版本') return null
   const ws = db.workspaces.find((w) => w.id === f.workspaceId)
   const taskId = ws?.taskId ?? null
   const now = nowStamp()
@@ -1793,6 +1806,14 @@ export function mockSimulateFileChange(
     f.documentId = doc.id
   }
   const priorCurrentId = doc.currentVersionId
+  // 与后端 next_auto_label 一致：自动快照标签为「YYYY-MM-DD_vN」（已有标签中取最大 N + 1）
+  let maxAutoN = 0
+  for (const v of db.versions) {
+    if (v.documentId !== doc.id || !v.label) continue
+    const m = v.label.match(/_v(\d+)$/)
+    if (m) maxAutoN = Math.max(maxAutoN, Number(m[1]))
+  }
+  const autoLabel = `${now.slice(0, 10)}_v${maxAutoN + 1}`
   for (const v of db.versions) {
     if (v.documentId === doc.id) v.isCurrent = false
   }
@@ -1802,7 +1823,7 @@ export function mockSimulateFileChange(
     documentId: doc.id,
     fileId: f.id,
     blobHash: `sha256-auto-${f.id}-${versionId}`,
-    label: null,
+    label: autoLabel,
     kind: 'snapshot',
     note: null,
     trigger: 'scan',
@@ -1821,7 +1842,7 @@ export function mockSimulateFileChange(
   f.mtime = now
   f.hash = version.blobHash
   f.size = version.size
-  f.currentVersionLabel = null
+  f.currentVersionLabel = autoLabel
   if (ws) ws.scannedAt = now
   // 与后端一致：快照成功且存在前一有效版本 → 自动入队 AI 变更总结（best-effort）
   if (priorCurrentId != null) {
@@ -4024,6 +4045,138 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       db.physicalFiles = db.physicalFiles.filter((x) => x.id !== f.id)
       save()
       return ok({ deleted: true, freedBlobs: removedVersionIds.size, fileDeleted: deleteLocal })
+    }
+
+    case 'generate_version_file': {
+      const vid = Number(args.versionId)
+      const v = db.versions.find((x) => x.id === vid)
+      if (!v) return err('NOT_FOUND', '版本不存在')
+      // 定位源文件：version.file_id；缺失时回退到文档首个 active 文件（与后端一致）
+      let src = v.fileId != null ? db.physicalFiles.find((x) => x.id === v.fileId) : undefined
+      if (!src) {
+        src = db.physicalFiles
+          .filter((x) => x.documentId === v.documentId && x.state === 'active')
+          .sort((a, b) => a.id - b.id)[0]
+      }
+      if (!src) return err('NOT_FOUND', '该版本没有关联的物理文件，无法生成文件')
+      const ws = db.workspaces.find((w) => w.id === src!.workspaceId)
+      if (!ws) return err('NOT_FOUND', '工作目录不存在')
+      const now = nowStamp()
+      const dir = src.folder
+      const ext = src.ext ? `.${src.ext}` : ''
+      const stem = src.ext && src.name.toLowerCase().endsWith(`.${src.ext}`)
+        ? src.name.slice(0, -(src.ext.length + 1))
+        : src.name
+      const makeName = (lab: string, n?: number): string => `${stem}_${lab}${n != null ? `_${n}` : ''}${ext}`
+      const label = v.label && v.label.trim() ? v.label.trim() : `v${v.id}`
+      const safeLabel = sanitizeName(label) || `v${v.id}`
+      const genHash = `sha256-gen-${v.blobHash}`
+      const relOf = (folder: string, name: string): string => (folder ? `${folder}/${name}` : name)
+
+      // 目标：源文件同目录「原文件名_版本标签.ext」；已存在同内容 → 复用；内容不同 → 追加 _2/_3…
+      let genName = makeName(safeLabel)
+      let genFile = db.physicalFiles.find(
+        (x) => x.workspaceId === ws!.id && x.relativePath === relOf(dir, genName),
+      )
+      if (genFile && genFile.hash !== genHash) {
+        let n = 2
+        while (true) {
+          const cand = makeName(safeLabel, n)
+          const found = db.physicalFiles.find(
+            (x) => x.workspaceId === ws!.id && x.relativePath === relOf(dir, cand),
+          )
+          if (!found) {
+            genName = cand
+            genFile = undefined
+            break
+          }
+          if (found.hash === genHash) {
+            genName = cand
+            genFile = found
+            break
+          }
+          n += 1
+        }
+      }
+      if (!genFile) {
+        const rel = relOf(dir, genName)
+        genFile = {
+          id: db.nextFileId++,
+          documentId: null,
+          workspaceId: ws.id,
+          relativePath: rel,
+          folder: dir,
+          name: genName,
+          ext: src.ext,
+          size: v.size,
+          mtime: now,
+          hash: genHash,
+          state: 'active',
+          currentVersionLabel: null,
+          createdAt: now,
+        }
+        db.physicalFiles.push(genFile)
+      }
+
+      // 上一版本（同文档 + 同 file_id、id 更小）的生成副本：若仍在源文件同目录 → 移入 99-历史版本/
+      let previousMoved: string | null = null
+      const prev = db.versions
+        .filter(
+          (x) =>
+            x.documentId === v.documentId &&
+            (x.fileId ?? -1) === (v.fileId ?? -1) &&
+            x.id < v.id,
+        )
+        .sort((a, b) => b.id - a.id)[0]
+      if (prev) {
+        const plabel = prev.label && prev.label.trim() ? prev.label.trim() : `v${prev.id}`
+        const psafe = sanitizeName(plabel) || `v${prev.id}`
+        const pname = makeName(psafe)
+        const psrc = db.physicalFiles.find(
+          (x) => x.workspaceId === ws!.id && x.relativePath === relOf(dir, pname),
+        )
+        if (psrc && psrc.id !== genFile.id) {
+          let destRel = `99-历史版本/${pname}`
+          const dest = db.physicalFiles.find(
+            (x) => x.workspaceId === ws!.id && x.relativePath === destRel,
+          )
+          if (dest) {
+            if (dest.hash === psrc.hash) {
+              // 历史已有同内容副本：去重，删除源副本（只删生成副本记录，不动源文件）
+              db.physicalFiles = db.physicalFiles.filter((x) => x.id !== psrc.id)
+            } else {
+              let n = 2
+              while (true) {
+                const cn = makeName(psafe, n)
+                const cr = `99-历史版本/${cn}`
+                if (!db.physicalFiles.some((x) => x.workspaceId === ws!.id && x.relativePath === cr)) {
+                  destRel = cr
+                  break
+                }
+                n += 1
+              }
+              psrc.folder = '99-历史版本'
+              psrc.relativePath = destRel
+              psrc.name = destRel.slice('99-历史版本/'.length)
+            }
+          } else {
+            psrc.folder = '99-历史版本'
+            psrc.relativePath = destRel
+            psrc.name = pname
+          }
+          previousMoved = `${ws.rootPath}/${destRel}`
+        }
+      }
+
+      // 后端 best-effort scan：更新 lastScanAt（本 mock 不重建文档/版本；副本不自动版本化）
+      ws.scannedAt = now
+      save()
+      return ok({
+        versionId: v.id,
+        path: `${ws.rootPath}/${genFile.relativePath}`,
+        fileName: genFile.name,
+        previousMoved,
+      })
     }
 
     case 'search': {

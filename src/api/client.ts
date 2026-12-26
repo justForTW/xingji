@@ -29,6 +29,7 @@ import type {
   ExportTasksInput,
   ExportTasksResult,
   FilesChangedEvent,
+  GenerateVersionFileResult,
   Grant,
   GrantRootInput,
   GroupFilesInput,
@@ -173,6 +174,8 @@ export const client = {
     call<PhysicalFile>('move_file', { fileId, targetFolder }),
   delete_file: (fileId: number, deleteLocal = false) =>
     call<{ deleted: boolean; freedBlobs: number; fileDeleted: boolean }>('delete_file', { fileId, deleteLocal }),
+  generate_version_file: (versionId: number) =>
+    call<GenerateVersionFileResult>('generate_version_file', { versionId }),
   get_watch_status: () => call<WatchStatus>('get_watch_status'),
   suggest_groups: (taskId: number) => call<GroupSuggestion[]>('suggest_groups', { taskId }),
   group_files: (input: GroupFilesInput) => call<Document>('group_files', cleanArgs(input)),

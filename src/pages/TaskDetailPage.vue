@@ -11,6 +11,7 @@ import { useVersionsStore } from '@/stores/versions'
 import { useActivitiesStore } from '@/stores/activities'
 import { useArchiveStore } from '@/stores/archive'
 import { STATUS_DOT } from '@/lib/meta'
+import { generateFileToast } from '@/lib/format'
 import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
@@ -201,6 +202,21 @@ async function locateWorkFile(f: PhysicalFile) {
 function onVersionDetail(v: Version) {
   toast(`${v.label ?? `#${v.id}`}：${v.note ?? '无修改说明'}`, 'info')
 }
+/** S7：生成该版本副本 → toast → 刷新工作文件/文档/版本（保留当前选中文档）。 */
+async function onGenerateVersionFile(version: Version) {
+  if (generatingVersionId.value != null) return
+  generatingVersionId.value = version.id
+  try {
+    const res = await client.generate_version_file(version.id)
+    toast(generateFileToast(res), 'success')
+    await refreshFilesAuto()
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    generatingVersionId.value = null
+  }
+}
+
 function onVersionRestore() {
   router.push({ name: 'versions' })
 }
@@ -472,6 +488,9 @@ const fileDeleteOpen = ref(false)
 const fileDeleteTarget = ref<PhysicalFile | null>(null)
 const fileDeleteBusy = ref(false)
 const fileDeleteError = ref('')
+
+// S7：手动生成版本文件（副本生成 + 上一版移入 99-历史版本）
+const generatingVersionId = ref<number | null>(null)
 
 function openNewFile() {
   if (!detail.value?.workspace) {
@@ -822,12 +841,14 @@ async function onCancelSummary(summary: AiChangeSummary) {
             v-if="docId != null"
             :versions="versions.versions"
             :summaries="versions.summaries"
+            :generating-id="generatingVersionId"
             @detail="onVersionDetail"
             @restore="onVersionRestore"
             @view-summary="openSummaryById"
             @retry-summary="onRetrySummary"
             @generate-summary="onGenerateSummary"
             @cancel-summary="onCancelSummary"
+            @generate-file="onGenerateVersionFile"
           />
         </div>
         <EmptyState v-else title="暂无逻辑文档" hint="在文件中心将工作文件归组为逻辑文档" />
@@ -991,9 +1012,9 @@ async function onCancelSummary(summary: AiChangeSummary) {
 <style scoped>
 .dragtip {
   font-size: 12px;
-  color: #0550ae;
+  color: var(--holo-emphasis);
   background: var(--accent-subtle);
-  border: 1px dashed #54aeff;
+  border: 1px dashed var(--holo-border-strong);
   border-radius: 6px;
   padding: 3px 9px;
   max-width: 320px;
@@ -1103,9 +1124,10 @@ async function onCancelSummary(summary: AiChangeSummary) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 650px) {
+@media (max-width: 1100px) {
   .filetab .subgrid {
     grid-template-columns: 1fr;
+    min-height: 0;
   }
 }
 .timeline {

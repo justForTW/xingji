@@ -5,9 +5,10 @@ import { formatSize, shortDate } from '@/lib/format'
 import { useVirtualList } from '@/composables/useVirtualList'
 import EmptyState from './EmptyState.vue'
 
-const props = withDefaults(defineProps<{ versions: Version[]; summaries?: AiChangeSummary[] }>(), {
-  summaries: () => [],
-})
+const props = withDefaults(
+  defineProps<{ versions: Version[]; summaries?: AiChangeSummary[]; generatingId?: number | null }>(),
+  { summaries: () => [], generatingId: null },
+)
 const emit = defineEmits<{
   (e: 'detail', version: Version): void
   (e: 'restore', version: Version): void
@@ -16,17 +17,18 @@ const emit = defineEmits<{
   (e: 'generate-summary', version: Version, prevVersion: Version): void
   (e: 'cancel-summary', summary: AiChangeSummary): void
   (e: 'compare', base: Version, target: Version): void
+  (e: 'generate-file', version: Version): void
 }>()
 
-// S5 性能：版本表窗口化（>40 行时仅渲染视口内行 + 上下占位行，固定行高 104px）
-const ROW_H = 96
+// S5 性能：版本表窗口化（>40 行时仅渲染视口内行 + 上下占位行，紧凑固定行高 80px）
+const ROW_H = 80
 const VIEWPORT_H = 480
 const VIRTUAL_THRESHOLD = 40
 const scrollEl = ref<HTMLElement | null>(null)
 const { visible, padTop, padBottom, enabled: virtualEnabled } = useVirtualList(
   () => props.versions,
   scrollEl,
-  { itemHeight: ROW_H, maxHeight: VIEWPORT_H, threshold: VIRTUAL_THRESHOLD, overscan: 4 },
+  { itemHeight: ROW_H, maxHeight: VIEWPORT_H, threshold: VIRTUAL_THRESHOLD, overscan: 6 },
 )
 
 function kindLabel(v: Version): string {
@@ -61,25 +63,25 @@ const rows = computed(() =>
     :style="virtualEnabled ? { maxHeight: VIEWPORT_H + 'px' } : undefined"
     :data-virtual="virtualEnabled ? 'on' : 'off'"
   >
-    <table>
+    <table class="vertable">
       <colgroup>
-        <col style="width: 132px" />
-        <col style="width: 84px" />
-        <col style="width: 196px" />
-        <col style="width: 108px" />
-        <col style="width: 78px" />
-        <col style="width: 300px" />
-        <col style="width: 168px" />
+        <col class="c-ver" />
+        <col class="c-kind" />
+        <col class="c-note" />
+        <col class="c-time" />
+        <col class="c-size" />
+        <col class="c-ai" />
+        <col class="c-ops" />
       </colgroup>
       <thead>
         <tr>
           <th>版本号</th>
-          <th>版本类型</th>
-          <th>修改说明</th>
-          <th>保存时间</th>
-          <th>大小</th>
+          <th class="col-kind">版本类型</th>
+          <th class="col-note">修改说明</th>
+          <th class="col-time">保存时间</th>
+          <th class="col-size">大小</th>
           <th>AI 变更总结</th>
-          <th>操作</th>
+          <th class="th-ops">操作</th>
         </tr>
       </thead>
       <tbody>
@@ -88,26 +90,32 @@ const rows = computed(() =>
         </tr>
         <tr v-for="row in rows" :key="row.v.id">
           <td class="vercell">
-            <b class="ver">{{ row.v.label ?? `#${row.v.id}` }}</b>
-            <span v-if="row.v.isCurrent" class="version-stamp">当前</span>
-            <span v-if="row.v.protected" class="tag" style="margin-left: 6px">关键</span>
+            <div class="verwrap">
+              <b class="ver" :title="row.v.label ?? `#${row.v.id}`">{{ row.v.label ?? `#${row.v.id}` }}</b>
+              <span v-if="row.v.isCurrent" class="version-stamp">当前</span>
+              <span v-if="row.v.protected" class="tag keytag">关键</span>
+            </div>
           </td>
-          <td><small>{{ kindLabel(row.v) }}</small></td>
-          <td><span class="ellipsis" :title="row.v.note ?? ''"><small>{{ row.v.note ?? '—' }}</small></span></td>
-          <td><small>{{ shortDate(row.v.createdAt) }}</small></td>
-          <td class="numcol"><small>{{ formatSize(row.v.size) }}</small></td>
+          <td class="col-kind"><small>{{ kindLabel(row.v) }}</small></td>
+          <td class="col-note">
+            <span class="ellipsis" :title="row.v.note ?? ''"><small>{{ row.v.note ?? '—' }}</small></span>
+          </td>
+          <td class="col-time"><small class="time">{{ shortDate(row.v.createdAt) }}</small></td>
+          <td class="col-size numcol"><small>{{ formatSize(row.v.size) }}</small></td>
           <td class="ai-cell">
             <template v-if="!row.prev">
               <span class="muted">无前一版本</span>
             </template>
             <template v-else-if="row.summary">
               <template v-if="row.summary.status === '已完成'">
-                <div class="ai-overview">{{ row.summary.summaryJson?.overview ?? '已完成' }}</div>
+                <div class="ai-overview" :title="row.summary.summaryJson?.overview ?? '已完成'">
+                  {{ row.summary.summaryJson?.overview ?? '已完成' }}
+                </div>
                 <button class="ghost op" type="button" @click="emit('view-summary', row.summary.id)">查看变更</button>
               </template>
               <template v-else-if="row.summary.status === '失败'">
                 <span class="tag urgent">失败</span>
-                <div class="muted ai-err">{{ row.summary.error || '分析失败' }}</div>
+                <div class="muted ai-err" :title="row.summary.error ?? ''">{{ row.summary.error || '分析失败' }}</div>
                 <button class="ghost op" type="button" @click="emit('retry-summary', row.summary)">重试</button>
               </template>
               <template v-else-if="row.summary.status === '分析中'">
@@ -120,7 +128,7 @@ const rows = computed(() =>
               </template>
               <template v-else>
                 <span class="tag cancel">跳过</span>
-                <div class="muted ai-err">{{ row.summary.error || '已跳过' }}</div>
+                <div class="muted ai-err" :title="row.summary.error ?? ''">{{ row.summary.error || '已跳过' }}</div>
                 <button class="ghost op" type="button" @click="emit('retry-summary', row.summary)">重新生成</button>
               </template>
             </template>
@@ -147,6 +155,15 @@ const rows = computed(() =>
             >
               对比
             </button>
+            <button
+              class="ghost op op-gen"
+              type="button"
+              :disabled="generatingId != null"
+              :title="`按该版本内容生成副本文件到源文件目录（${row.v.label ?? `v${row.v.id}`}）`"
+              @click="emit('generate-file', row.v)"
+            >
+              {{ generatingId === row.v.id ? '生成中…' : '生成文件' }}
+            </button>
           </td>
         </tr>
         <tr v-if="virtualEnabled && padBottom > 0" class="vspacer" :style="{ height: padBottom + 'px' }">
@@ -160,31 +177,76 @@ const rows = computed(() =>
 
 <style scoped>
 .tablewrap.vtable {
-  --vrow-h: 96px;
+  --vrow-h: 80px;
 }
-.version-stamp {
-  color: var(--holo-bright);
-  background: var(--holo-tint);
-  border: 1px solid #b6e3ff;
-  border-radius: var(--radius-chip);
-  padding: 2px 7px;
-  margin-left: 6px;
-  font-family: var(--font-data);
-  font-size: 10.5px;
+/* 列宽：1440 完整展示；≤1320 收起次要列（版本类型/修改说明/大小），1024 仍无裁切/无横向溢出 */
+.c-ver {
+  width: 186px;
+}
+.c-kind {
+  width: 78px;
+}
+.c-note {
+  width: 150px;
+}
+.c-time {
+  width: 96px;
+}
+.c-size {
+  width: 66px;
+}
+.c-ai {
+  width: auto;
+}
+.c-ops {
+  width: 216px;
+}
+.verwrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  line-height: 1.25;
 }
 .ver {
   font-family: var(--font-data);
-  font-size: 14px;
-  letter-spacing: 0.02em;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   color: var(--text-head);
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
-.vercell {
+/* 「当前」徽标：全息渐变胶囊（完整展示，不裁切） */
+.version-stamp {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: #ffffff;
+  background: var(--holo-grad);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-family: var(--font-data);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
   white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+}
+.keytag {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  line-height: 1.6;
 }
 .ellipsis {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.time {
   white-space: nowrap;
 }
 .numcol {
@@ -195,12 +257,25 @@ const rows = computed(() =>
   text-align: right;
 }
 .op {
-  padding: 4px 7px;
+  padding: 4px 6px;
   font-size: 12px;
   color: var(--primary);
+  border-radius: 5px;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.op:hover {
+  background: var(--holo-tint);
+  color: var(--primary-hover);
+}
+.op-gen {
+  font-weight: 600;
+}
+.op-gen:disabled {
+  opacity: 0.55;
 }
 .ai-cell {
   overflow: hidden;
+  line-height: 1.35;
 }
 .ai-overview {
   font-size: 12px;
@@ -210,16 +285,35 @@ const rows = computed(() =>
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 .ai-err {
   font-size: 11px;
-  margin: 2px 0;
+  margin: 1px 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ai-cell .tag {
-  margin-bottom: 2px;
+  margin-bottom: 1px;
+}
+@media (max-width: 1320px) {
+  .c-kind,
+  .c-note,
+  .c-size,
+  .col-kind,
+  .col-note,
+  .col-size {
+    display: none;
+  }
+  .c-ver {
+    width: 172px;
+  }
+  .c-time {
+    width: 90px;
+  }
+  .c-ops {
+    width: 214px;
+  }
 }
 </style>

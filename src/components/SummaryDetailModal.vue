@@ -241,6 +241,6 @@ function onRetry() {
 }
 .tag.add {
   background: var(--holo-tint-strong);
-  color: #0550ae;
+  color: var(--holo-emphasis);
 }
 </style>

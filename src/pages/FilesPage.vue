@@ -624,9 +624,9 @@ async function ungroupFile(f: PhysicalFile) {
 <style scoped>
 .dragtip {
   font-size: 12px;
-  color: #0550ae;
+  color: var(--holo-emphasis);
   background: var(--accent-subtle);
-  border: 1px dashed #54aeff;
+  border: 1px dashed var(--holo-border-strong);
   border-radius: 6px;
   padding: 3px 9px;
   max-width: 320px;
@@ -744,9 +744,11 @@ async function ungroupFile(f: PhysicalFile) {
   align-items: center;
   margin-bottom: 6px;
 }
-@media (max-width: 650px) {
+/* ≤1100：目录树改为横向文件树（避免 1024 下文件表列被挤压/裁切） */
+@media (max-width: 1100px) {
   .subgrid {
     grid-template-columns: 1fr;
+    min-height: 0;
   }
 }
 </style>

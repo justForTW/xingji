@@ -71,15 +71,16 @@ function onDrop(f: FolderItem, e: DragEvent) {
 }
 .drop-hint {
   font-size: 11.5px;
-  color: #0550ae;
-  background: var(--accent-subtle);
-  border: 1px dashed #54aeff;
-  border-radius: 6px;
+  color: var(--holo-emphasis);
+  background: linear-gradient(120deg, rgba(236, 254, 255, 0.9), rgba(238, 242, 255, 0.95));
+  border: 1px dashed var(--holo-border-strong);
+  border-radius: 7px;
   padding: 6px 8px;
   margin: 2px 4px 8px;
   line-height: 1.5;
 }
 .tree button {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -87,26 +88,42 @@ function onDrop(f: FolderItem, e: DragEvent) {
   width: 100%;
   text-align: left;
   border: 1px dashed transparent;
+  border-radius: 8px;
   margin: 3px 0;
   color: var(--text-strong);
   background: transparent;
   box-shadow: none;
   padding: 8px 10px;
   font-weight: 500;
+  transition: background-color var(--dur-base) ease, color var(--dur-base) ease,
+    box-shadow var(--dur-base) ease;
 }
 .tree button:hover {
-  background: var(--surface-hover);
+  background: var(--holo-tint);
+  color: var(--holo-emphasis);
 }
 .tree button.active {
-  background: var(--accent-subtle);
-  color: #0550ae;
-  font-weight: 600;
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.14), rgba(99, 102, 241, 0.14) 60%, rgba(124, 58, 237, 0.1));
+  color: var(--holo-emphasis);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--holo-border);
+}
+.tree button.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--holo-grad);
+  box-shadow: 0 0 8px rgba(99, 102, 241, 0.5);
 }
 .tree button.dragover {
   border-color: var(--primary);
-  background: var(--accent-subtle);
-  color: #0550ae;
-  box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.16);
+  background: linear-gradient(120deg, rgba(236, 254, 255, 0.95), rgba(238, 242, 255, 0.95));
+  color: var(--holo-emphasis);
+  box-shadow: 0 0 0 2px var(--holo-ring), 0 6px 16px rgba(99, 102, 241, 0.18);
 }
 .folder-label {
   overflow: hidden;
@@ -116,11 +133,39 @@ function onDrop(f: FolderItem, e: DragEvent) {
 .dropflag {
   flex: none;
   font-size: 10.5px;
-  color: #0550ae;
+  color: var(--holo-emphasis);
   background: #ffffff;
-  border: 1px solid #54aeff;
+  border: 1px solid var(--holo-border-strong);
   border-radius: 6px;
   padding: 0 6px;
   line-height: 1.6;
+}
+/* ≤1100：目录树转为横向可滚动条，释放表格宽度（1024 无裁切） */
+@media (max-width: 1100px) {
+  .tree {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 8px 10px;
+    scrollbar-width: thin;
+  }
+  .tree.dragging {
+    background: linear-gradient(90deg, rgba(236, 254, 255, 0.8), rgba(238, 242, 255, 0.8));
+  }
+  .tree button {
+    width: auto;
+    flex: none;
+    margin: 0;
+    padding: 7px 10px;
+    white-space: nowrap;
+  }
+  .drop-hint {
+    flex: none;
+    margin: 0 6px 0 0;
+    white-space: nowrap;
+  }
 }
 </style>

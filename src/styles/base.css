@@ -1,7 +1,8 @@
 /* ============================================================================
-   行迹 · 现代明亮基础样式（DESIGN-MODERN · GitHub Primer 风）
-   干净白底 + 1px 边框 + 柔和阴影 + 6px/12px 圆角；宽留白；120–160ms 微交互。
-   数据/编号/版本/哈希用 monospace（小面积）；正文与标题用干净 sans。
+   行迹 · 明亮全息基础样式（DESIGN-LIGHT-SCI-FI）
+   白底/浅灰底 + 极淡网格与顶部柔光；玻璃面板 + 渐变描边 + 彩色光晕；青蓝→靛紫
+   渐变用于主按钮/激活导航/标题/Tab 指示/进度；科技角标/状态灯/一次扫描线。
+   文本对比 ≥4.5:1；焦点青色发光；prefers-reduced-motion 全关。
    ============================================================================ */
 
 * {
@@ -49,14 +50,14 @@ a:hover {
   text-underline-offset: 3px;
 }
 ::selection {
-  background: #b6e3ff;
-  color: var(--text-head);
+  background: #c7d2fe;
+  color: #1e1b4b;
 }
 
-/* 轻量滚动条（明亮、不抢视线） */
+/* 轻量滚动条（明亮、细） */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #c9d1d9 transparent;
+  scrollbar-color: #c7d2fe transparent;
 }
 ::-webkit-scrollbar {
   width: 10px;
@@ -66,13 +67,13 @@ a:hover {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c9d1d9;
+  background: #c7d2fe;
   border-radius: 8px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #afb8c1;
+  background: #a5b4fc;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -86,55 +87,68 @@ small,
   font-size: var(--fs-aux);
 }
 
-/* 键盘焦点可见：蓝色焦点环 */
+/* 键盘焦点可见：青色发光焦点环（非文本 ≥3:1，且带光晕） */
 :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(9, 105, 218, 0.16);
+  box-shadow: 0 0 0 4px var(--holo-ring), 0 0 14px rgba(6, 182, 212, 0.35);
   border-radius: var(--radius-btn);
 }
 
-/* —— 代码型数据（任务编号/版本/哈希/路径）：小面积 monospace —— */
+/* —— 技术数字面（编号/版本/日期/指标）与代码面（路径/代码） —— */
 code,
 kbd,
-.path,
+.path {
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.num,
+.ver,
 .version-stamp,
 .tlcode,
 .bcode,
 .code,
-.ver,
-.num,
-.calchip b {
+.calchip b,
+.time,
+.stardate,
+.kpi b,
+.stat2 b {
   font-family: var(--font-data);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0;
+  letter-spacing: 0.01em;
 }
 
 /* —— 按钮 —— */
 button {
+  position: relative;
   border: 1px solid var(--border);
   border-radius: var(--radius-btn);
-  background: var(--bg);
+  background: linear-gradient(180deg, #ffffff, #fbfcff);
   color: var(--text-strong);
   padding: 8px 14px;
   font-weight: 500;
   line-height: 1.4;
-  box-shadow: 0 1px 0 rgba(31, 35, 40, 0.04);
+  box-shadow: 0 1px 2px rgba(31, 35, 40, 0.05);
   transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease,
-    color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+    color var(--dur-base) ease, box-shadow var(--dur-base) ease, transform var(--dur-base) ease,
+    filter var(--dur-base) ease;
 }
 button:hover {
   background: var(--surface-hover);
-  border-color: var(--border-strong);
+  border-color: var(--holo-border-strong);
   color: var(--text-head);
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.14);
 }
 button:active {
-  background: #eaeef2;
+  transform: translateY(1px);
+  box-shadow: 0 1px 2px rgba(31, 35, 40, 0.06);
 }
 button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
   box-shadow: none;
+  transform: none;
 }
 button.small {
   padding: 5px 10px;
@@ -142,24 +156,27 @@ button.small {
 }
 button.primary {
   color: #ffffff;
-  background: var(--primary);
-  border-color: rgba(31, 35, 40, 0.15);
+  background: var(--holo-grad);
+  border-color: transparent;
   font-weight: 600;
-  box-shadow: 0 1px 0 rgba(31, 35, 40, 0.1);
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.28);
 }
 button.primary:hover {
-  background: var(--primary-hover);
-  border-color: rgba(31, 35, 40, 0.15);
+  background: var(--holo-grad-hover);
+  border-color: transparent;
   color: #ffffff;
-  box-shadow: 0 3px 8px rgba(9, 105, 218, 0.24);
+  box-shadow: 0 10px 26px rgba(79, 70, 229, 0.36);
+  transform: translateY(-1px);
+  filter: saturate(1.08);
 }
 button.primary:active {
-  background: #0550ae;
+  transform: translateY(0);
+  filter: brightness(0.96);
 }
 button.active {
-  background: var(--accent-subtle);
-  color: #0550ae;
-  border-color: #54aeff;
+  background: var(--holo-tint);
+  color: var(--holo-emphasis);
+  border-color: var(--holo-border-strong);
 }
 button.ghost {
   border: 1px solid transparent;
@@ -168,43 +185,93 @@ button.ghost {
   box-shadow: none;
 }
 button.ghost:hover {
-  background: var(--surface-hover);
+  background: var(--holo-tint);
   border-color: transparent;
-  color: var(--text-head);
+  color: var(--holo-emphasis);
+  box-shadow: none;
 }
 button.danger {
   color: #ffffff;
-  background: var(--danger);
-  border-color: rgba(31, 35, 40, 0.15);
+  background: linear-gradient(180deg, #d92f3b, #c51f2b);
+  border-color: transparent;
   font-weight: 600;
+  box-shadow: 0 6px 18px rgba(207, 34, 46, 0.26);
 }
 button.danger:hover {
-  background: var(--danger-emphasis);
-  border-color: rgba(31, 35, 40, 0.15);
+  background: linear-gradient(180deg, #c51f2b, #a40e26);
+  border-color: transparent;
   color: #ffffff;
-  box-shadow: 0 3px 8px rgba(207, 34, 46, 0.24);
+  box-shadow: 0 10px 24px rgba(207, 34, 46, 0.34);
+  transform: translateY(-1px);
 }
 button.danger:active {
+  transform: translateY(0);
   background: #82071e;
 }
 
-/* —— 面板（白底 + 1px 边框 + 柔和阴影 + 12px 圆角；无科幻残留） —— */
+/* —— 玻璃面板：半透明白 + 渐变描边 + 彩色光晕 + 科技角标 + hover 微浮 —— */
 .panel {
   position: relative;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: linear-gradient(var(--glass-bg), var(--glass-bg)) padding-box,
+    linear-gradient(
+        135deg,
+        rgba(6, 182, 212, 0.55) 0%,
+        rgba(99, 102, 241, 0.3) 34%,
+        rgba(208, 215, 222, 0.7) 62%,
+        rgba(124, 58, 237, 0.45) 100%
+      )
+      border-box;
+  border: 1px solid transparent;
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+  transition: box-shadow var(--dur-base) ease, transform var(--dur-base) ease;
+}
+/* 科技角标：面板左上/右下细线 L 角 */
+.panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(79, 70, 229, 0.55), rgba(79, 70, 229, 0)) 10px 10px / 18px 2px no-repeat,
+    linear-gradient(180deg, rgba(79, 70, 229, 0.55), rgba(79, 70, 229, 0)) 10px 10px / 2px 18px no-repeat,
+    linear-gradient(270deg, rgba(6, 182, 212, 0.6), rgba(6, 182, 212, 0)) calc(100% - 10px) calc(100% - 10px) /
+      18px 2px no-repeat,
+    linear-gradient(0deg, rgba(6, 182, 212, 0.6), rgba(6, 182, 212, 0)) calc(100% - 10px) calc(100% - 10px) /
+      2px 18px no-repeat;
+  opacity: 0.9;
 }
 .panel .panel {
   box-shadow: none;
+  background: linear-gradient(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.72)) padding-box,
+    linear-gradient(135deg, rgba(208, 215, 222, 0.9), rgba(199, 210, 254, 0.75)) border-box;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.panel .panel::after {
+  display: none;
 }
 .panel h3 {
-  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
   font-size: var(--fs-section);
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text-head);
+}
+.panel h3::before {
+  content: '';
+  width: 4px;
+  height: 15px;
+  border-radius: 2px;
+  flex: none;
+  background: var(--holo-grad);
+  box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
 }
 .panel h4 {
   margin: 0 0 8px;
@@ -213,7 +280,7 @@ button.danger:active {
   color: var(--text-head);
 }
 
-/* HUD chip 兼容类（6px 圆角；页面可在 scoped 中扩展配色） */
+/* chip（6px 圆角；激活态全息浅底） */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -221,20 +288,25 @@ button.danger:active {
   padding: 3px 9px;
   font-size: 12px;
   border-radius: var(--radius-chip);
-  background: var(--bg-subtle);
+  background: rgba(255, 255, 255, 0.78);
   border: 1px solid var(--border);
   color: var(--text-strong);
   transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease,
-    color var(--dur-base) ease;
+    color var(--dur-base) ease, box-shadow var(--dur-base) ease, transform var(--dur-base) ease;
 }
 .chip:hover {
-  border-color: var(--border-strong);
-  color: var(--text-head);
+  border-color: var(--holo-border-strong);
+  color: var(--holo-emphasis);
+  background: var(--holo-tint);
 }
 .chip.active {
-  background: var(--accent-subtle);
-  border-color: #54aeff;
-  color: #0550ae;
+  background: var(--holo-grad);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.26);
+}
+.chip.active small {
+  color: #ffffff;
 }
 
 .toolbar {
@@ -248,7 +320,7 @@ button.danger:active {
   flex: 1;
 }
 
-/* —— 页面标题区（宽留白、清晰层级） —— */
+/* —— 页面标题区：渐变标题 + 渐变装饰线；宽留白节奏 —— */
 .heading {
   display: flex;
   justify-content: space-between;
@@ -257,16 +329,32 @@ button.danger:active {
   margin-bottom: 24px;
 }
 .heading h1 {
+  display: inline-block;
   font-size: var(--fs-title);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-  margin: 0 0 6px;
-  color: var(--text-head);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+  margin: 0 0 4px;
+  background: var(--holo-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
   text-wrap: balance;
+  filter: drop-shadow(0 2px 10px rgba(99, 102, 241, 0.14));
+}
+.heading h1::after {
+  content: '';
+  display: block;
+  width: 52px;
+  height: 3px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: var(--holo-grad);
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.45);
 }
 .heading p {
-  margin: 0;
+  margin: 8px 0 0;
   color: var(--text-muted);
   font-size: 14px;
   line-height: 1.6;
@@ -277,19 +365,21 @@ button.danger:active {
   gap: 8px;
   flex-shrink: 0;
   flex-wrap: wrap;
+  padding-top: 4px;
 }
 
-/* —— 表单控件 —— */
+/* —— 表单控件：玻璃白底 + 青色发光焦点 —— */
 input,
 select,
 textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius-btn);
   padding: 8px 11px;
-  background: var(--input-bg);
+  background: rgba(255, 255, 255, 0.92);
   color: var(--text);
-  box-shadow: inset 0 1px 0 rgba(31, 35, 40, 0.04);
-  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+  box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.04);
+  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
+    background-color var(--dur-base) ease;
 }
 input::placeholder,
 textarea::placeholder {
@@ -298,14 +388,16 @@ textarea::placeholder {
 input:hover,
 select:hover,
 textarea:hover {
-  border-color: var(--border-strong);
+  border-color: var(--holo-border-strong);
+  background: #ffffff;
 }
 input:focus,
 select:focus,
 textarea:focus {
   outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.2);
+  border-color: var(--holo-indigo-deep);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px var(--holo-ring), 0 0 16px rgba(6, 182, 212, 0.18);
 }
 select option {
   background: #ffffff;
@@ -333,7 +425,7 @@ input.search {
   border-radius: var(--radius-btn);
   padding: 8px 12px;
   width: 255px;
-  background: var(--input-bg);
+  background: rgba(255, 255, 255, 0.9);
 }
 .field {
   display: grid;
@@ -368,91 +460,123 @@ input.search {
   margin-top: 20px;
 }
 
-/* —— 页签 / 分段 —— */
+/* —— 页签：全息渐变滑动指示条（激活时从中心展开 + 发光） —— */
 .tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   border-bottom: 1px solid var(--border);
   padding: 0 14px;
+  position: relative;
 }
 .tabs button {
+  position: relative;
   border: 0;
-  border-bottom: 2px solid transparent;
   border-radius: 0;
-  padding: 11px 14px;
+  padding: 12px 15px;
   background: transparent;
   color: var(--text-muted);
   box-shadow: none;
+  font-weight: 500;
 }
 .tabs button:hover {
   background: transparent;
-  color: var(--text-head);
+  color: var(--primary);
+  box-shadow: none;
+  transform: none;
+}
+.tabs button::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--holo-grad);
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.55);
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 0.24s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.16s ease;
 }
 .tabs button.active {
-  border-bottom-color: #fd8c73;
   background: transparent;
-  color: var(--text-head);
-  font-weight: 600;
+  color: var(--primary);
+  font-weight: 700;
   box-shadow: none;
 }
+.tabs button.active::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+/* —— 分段控件：玻璃轨道 + 激活全息渐变胶囊 —— */
 .seg {
   display: flex;
   gap: 2px;
-  background: var(--bg-subtle);
+  background: rgba(246, 248, 250, 0.85);
   padding: 3px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 9px;
+  box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.04);
 }
 .seg button {
   border: 1px solid transparent;
   background: transparent;
-  padding: 5px 12px;
-  border-radius: 5px;
+  padding: 5px 13px;
+  border-radius: 6px;
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 500;
   box-shadow: none;
+  transition: background-color var(--dur-base) ease, color var(--dur-base) ease,
+    box-shadow var(--dur-base) ease, transform var(--dur-base) ease;
 }
 .seg button:hover {
-  background: #eaeef2;
-  color: var(--text-head);
+  background: var(--holo-tint);
+  color: var(--holo-emphasis);
+  box-shadow: none;
+  transform: none;
 }
 .seg button.active {
-  background: #ffffff;
-  border-color: var(--border);
-  box-shadow: 0 1px 2px rgba(31, 35, 40, 0.12);
-  color: var(--text-head);
+  background: var(--holo-grad);
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+  color: #ffffff;
   font-weight: 600;
 }
 
-/* —— 标签 / 徽标（6px 圆角；GitHub label 风） —— */
+/* —— 标签 / 徽标（浅底深字；关键/当前用全息渐变） —— */
 .tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
   background: var(--accent-subtle);
-  border: 1px solid transparent;
+  border: 1px solid var(--holo-border);
   border-radius: var(--radius-chip);
   font-size: var(--fs-small);
-  color: #0550ae;
+  color: var(--holo-emphasis);
   line-height: 1.6;
   white-space: nowrap;
 }
 .tag.urgent {
   background: var(--danger-subtle);
+  border-color: #ffcecb;
   color: var(--danger-emphasis);
 }
 .tag.high {
   background: var(--warning-subtle);
+  border-color: #f0d58c;
   color: var(--warning-emphasis);
 }
 .tag.normal {
   background: var(--accent-subtle);
-  color: #0550ae;
+  border-color: var(--holo-border);
+  color: var(--holo-emphasis);
 }
 .tag.cancel {
   background: #eaeef2;
+  border-color: transparent;
   color: #57606a;
 }
 .badge {
@@ -470,13 +594,12 @@ input.search {
   border-radius: var(--radius-chip);
   padding: 3px 9px;
   background: var(--ai-subtle);
-  border: 1px solid #d8b9ff;
+  border: 1px solid #ddd6fe;
   color: var(--ai-emphasis);
   font-size: var(--fs-small);
   line-height: 1.6;
 }
 
-/* —— 状态圆点 —— */
 .dot {
   width: 8px;
   height: 8px;
@@ -485,7 +608,7 @@ input.search {
   flex: none;
 }
 
-/* —— 表格 —— */
+/* —— 表格：玻璃表头 + 行 hover 全息浅晕 —— */
 .tablewrap {
   overflow: auto;
 }
@@ -496,8 +619,8 @@ table {
   font-size: 13px;
 }
 th {
-  background: var(--bg-subtle);
-  color: var(--text-muted);
+  background: linear-gradient(180deg, #fbfcff, #f2f5ff);
+  color: #57606a;
   font-size: var(--fs-aux);
   font-weight: 600;
   white-space: nowrap;
@@ -512,7 +635,7 @@ tbody tr {
   transition: background-color var(--dur-fast) ease;
 }
 tbody tr:hover td {
-  background: var(--bg-subtle);
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.05), rgba(99, 102, 241, 0.055));
 }
 tr:last-child td {
   border-bottom: none;
@@ -528,7 +651,7 @@ tr:last-child td {
   text-underline-offset: 3px;
 }
 
-/* 虚拟滚动表格：固定行高 + 粘性表头（配合 FileTable / VersionTable 窗口化） */
+/* 虚拟滚动表格：固定行高 + 粘性玻璃表头 */
 .vtable {
   overflow: auto;
   position: relative;
@@ -540,8 +663,8 @@ tr:last-child td {
   position: sticky;
   top: 0;
   z-index: 3;
-  background: var(--bg-subtle);
-  box-shadow: 0 1px 0 var(--border);
+  background: linear-gradient(180deg, #fbfcff, #eef2ff);
+  box-shadow: 0 1px 0 var(--holo-border);
 }
 .vtable tbody tr {
   height: var(--vrow-h, 48px);
@@ -564,7 +687,7 @@ tr:last-child td {
   height: auto !important;
 }
 
-/* —— 进度条 —— */
+/* —— 进度条：全息渐变 + 柔光 —— */
 .progress {
   height: 8px;
   background: #eaeef2;
@@ -574,9 +697,10 @@ tr:last-child td {
 }
 .progress > div {
   height: 100%;
-  background: var(--primary);
+  background: var(--holo-grad);
   border-radius: 8px;
-  transition: width 0.28s cubic-bezier(0.2, 0.7, 0.2, 1);
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.45);
+  transition: width 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 /* —— 路径 / 代码 —— */
@@ -584,9 +708,9 @@ tr:last-child td {
   font-family: var(--font-code);
   font-size: 12px;
   line-height: 1.6;
-  color: #24292f;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  color: #312e81;
+  background: linear-gradient(180deg, rgba(246, 248, 250, 0.95), rgba(238, 242, 255, 0.85));
+  border: 1px solid var(--holo-border);
   padding: 8px 10px;
   border-radius: var(--radius-btn);
   overflow-wrap: anywhere;
@@ -595,10 +719,10 @@ tr:last-child td {
 /* —— 提示 / 空态 —— */
 .notice {
   padding: 10px 14px;
-  background: var(--accent-subtle);
-  border: 1px solid #b6e3ff;
-  border-left: 3px solid var(--primary);
-  color: #0550ae;
+  background: linear-gradient(120deg, rgba(236, 254, 255, 0.95), rgba(238, 242, 255, 0.95));
+  border: 1px solid var(--holo-border);
+  border-left: 3px solid var(--holo-cyan-deep);
+  color: #0e7490;
   font-size: var(--fs-aux);
   line-height: 1.65;
   border-radius: var(--radius-btn);
@@ -632,11 +756,13 @@ tr:last-child td {
   padding: 14px 0;
 }
 
-/* —— 弹窗骨架（配合 AppModal） —— */
+/* —— 弹窗骨架：玻璃面板 + 渐变描边 + 柔和彩色阴影 —— */
 .overlay {
   position: fixed;
   inset: 0;
   background: var(--overlay-bg);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
   z-index: 100;
@@ -646,21 +772,36 @@ tr:last-child td {
 .dialog {
   position: relative;
   width: min(650px, 100%);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: linear-gradient(rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.96)) padding-box,
+    linear-gradient(135deg, rgba(6, 182, 212, 0.65), rgba(99, 102, 241, 0.35) 45%, rgba(124, 58, 237, 0.55))
+      border-box;
+  border: 1px solid transparent;
   border-radius: var(--radius-dialog);
   box-shadow: var(--shadow-dialog);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
   padding: 22px 24px;
   max-height: 90vh;
   overflow: auto;
-  animation: dialog-in var(--dur-base) ease both;
+  animation: dialog-in var(--dur-base) cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 .dialog h2 {
   margin: 0 0 16px;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text-head);
+}
+.dialog h2::before {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  margin-right: 8px;
+  vertical-align: -2px;
+  background: var(--holo-grad);
+  box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
 }
 @keyframes overlay-in {
   from {
@@ -673,7 +814,7 @@ tr:last-child td {
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateY(8px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -681,7 +822,7 @@ tr:last-child td {
   }
 }
 
-/* —— Toast（暗底反色，GitHub 风） —— */
+/* —— Toast（深色反色 + 全息左边条；长路径可换行） —— */
 .toast-host {
   position: fixed;
   bottom: 22px;
@@ -691,25 +832,28 @@ tr:last-child td {
   gap: 8px;
   z-index: 200;
   pointer-events: none;
+  max-width: min(560px, calc(100vw - 40px));
 }
 .toast {
   padding: 10px 16px;
-  background: #24292f;
+  background: linear-gradient(135deg, #1e293b, #312e81);
   color: #ffffff;
-  border: 1px solid rgba(31, 35, 40, 0.2);
-  border-left: 3px solid #58a6ff;
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(31, 35, 40, 0.24);
+  border: 1px solid rgba(165, 180, 252, 0.35);
+  border-left: 3px solid #22d3ee;
+  border-radius: 9px;
+  box-shadow: 0 12px 32px rgba(30, 41, 59, 0.32), 0 0 22px rgba(99, 102, 241, 0.22);
   font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
   animation: toast-in var(--dur-base) ease both;
 }
 .toast.error {
-  background: #82071e;
+  background: linear-gradient(135deg, #7f1d1d, #991b1b);
   border-left-color: #ff8182;
 }
 .toast.success {
-  background: #0f5323;
-  border-left-color: #4ac26b;
+  background: linear-gradient(135deg, #064e3b, #115e59);
+  border-left-color: #5eead4;
 }
 @keyframes toast-in {
   from {
@@ -728,7 +872,7 @@ tr:last-child td {
 }
 .mono-data,
 .mono {
-  font-family: var(--font-data);
+  font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
 }
 .sr-only {
@@ -758,7 +902,7 @@ tr:last-child td {
   }
 }
 
-/* 动效降级：prefers-reduced-motion 全关 */
+/* 动效降级：prefers-reduced-motion 全关（含扫描线、状态灯脉冲、悬浮） */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -767,9 +911,9 @@ tr:last-child td {
     transition: none !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* Safari/WKWebView：确保带 draggable 的元素可起拖（内部 HTML5 拖拽） */
-[draggable='true'] {
-  -webkit-user-drag: element;
+  button:hover,
+  button.primary:hover,
+  button.danger:hover {
+    transform: none !important;
+  }
 }

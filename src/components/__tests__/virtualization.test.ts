@@ -117,7 +117,7 @@ describe('S5 性能 —— 大列表窗口化虚拟滚动', () => {
     expect(wrapper.text()).toContain('V200')
     expect(wrapper.text()).not.toContain('V1修订稿')
 
-    await scrollTo(root.element, 200 * 96)
+    await scrollTo(root.element, 200 * 80)
     expect(wrapper.text()).toContain('V1修订稿')
     expect(wrapper.text()).not.toContain('V200')
     expect(rows().length).toBeLessThan(30)

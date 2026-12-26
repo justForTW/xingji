@@ -648,9 +648,10 @@ async function saveEdit() {
   color: var(--text);
 }
 .chip.active {
-  background: var(--holo-tint-strong);
-  color: #0550ae;
-  border-color: #54aeff;
+  background: var(--holo-grad);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.26);
 }
 .jobbar {
   display: flex;
@@ -682,17 +683,31 @@ async function saveEdit() {
   padding: 20px 10px;
 }
 .histitem {
+  position: relative;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-faint);
   cursor: pointer;
+  transition: background-color var(--dur-base) ease;
 }
 .histitem:hover {
-  background: var(--surface-2);
+  background: var(--holo-tint);
 }
 .histitem.active {
-  background: var(--surface-2);
-  border-left: 3px solid var(--holo);
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.11), rgba(99, 102, 241, 0.11) 60%, rgba(124, 58, 237, 0.07));
+  border-left: 3px solid var(--primary);
   padding-left: 13px;
+  box-shadow: inset 0 0 0 1px rgba(199, 210, 254, 0.6);
+}
+.histitem.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--holo-grad);
+  box-shadow: 0 0 8px rgba(99, 102, 241, 0.5);
 }
 .histtop {
   display: flex;
@@ -712,7 +727,7 @@ async function saveEdit() {
 }
 .histactions .op {
   padding: 3px 8px;
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 .detailpanel {
   min-height: 420px;
@@ -793,7 +808,7 @@ async function saveEdit() {
 }
 .srcchip:hover {
   background: var(--holo-tint-strong);
-  color: #0550ae;
+  color: var(--holo-emphasis);
 }
 .srcchip.static {
   cursor: default;

@@ -187,7 +187,7 @@ watch(
 .topsearch:focus-within {
   background: var(--surface);
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.16);
+  box-shadow: 0 0 0 3px var(--holo-ring);
 }
 .sicon {
   color: var(--text-muted);
@@ -226,7 +226,7 @@ watch(
 }
 .sgo:hover {
   background: var(--holo-tint-strong);
-  color: #0550ae;
+  color: var(--holo-emphasis);
 }
 .sdrop {
   position: absolute;

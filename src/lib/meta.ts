@@ -5,11 +5,11 @@ import type { Priority, TaskStatus } from '@/api/types'
 export const BOARD_ORDER: TaskStatus[] = ['待办', '进行中', '待验收', '已完成']
 
 export const STATUS_DOT: Record<TaskStatus, string> = {
-  待办: '#99aaa1',
-  进行中: '#4d93c7',
-  待验收: '#d6a64b',
-  已完成: '#46987d',
-  已取消: '#99aaa1',
+  待办: '#64748b',
+  进行中: '#0e7490',
+  待验收: '#d97706',
+  已完成: '#1a7f37',
+  已取消: '#94a3b8',
 }
 
 export const PRIORITY_CLASS: Record<Priority, string> = {

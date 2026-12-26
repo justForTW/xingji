@@ -560,6 +560,20 @@ function scenarioLabel(s: ModelScenario): string {
   gap: 8px;
   flex-wrap: wrap;
 }
+.model-tabs button {
+  border-radius: 7px;
+}
+.model-tabs button:hover {
+  background: var(--holo-tint);
+  border-color: var(--holo-border-strong);
+  color: var(--holo-emphasis);
+}
+.model-tabs button.active {
+  background: var(--holo-grad);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+}
 .model-chip {
   display: inline-block;
   max-width: 260px;

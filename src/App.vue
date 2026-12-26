@@ -69,12 +69,15 @@ onMounted(async () => {
 
 <template>
   <div class="app">
+    <!-- 一次载入扫描线（仅应用载入时一次；reduced-motion 关闭） -->
+    <div class="scanline" aria-hidden="true"></div>
+
     <aside class="side">
       <div class="brand">
         <div class="mark" aria-hidden="true">行</div>
         <div class="brandtext">
           <b>行迹</b>
-          <span class="sub">个人工作空间</span>
+          <span class="sub">个人工作空间 · 控制台</span>
         </div>
       </div>
 
@@ -111,10 +114,10 @@ onMounted(async () => {
         <div class="topright">
           <div class="sysstat" aria-label="系统状态">
             <span class="statline">
-              <i class="lamp" :class="watchRunning ? 'on' : 'off'" aria-hidden="true"></i>监听
+              <i class="lamp pulse" :class="watchRunning ? 'on' : 'off'" aria-hidden="true"></i>监听
               {{ watchRunning ? '运行中' : '未运行' }}
             </span>
-            <span class="statline"><i class="lamp on" aria-hidden="true"></i>链路 在线</span>
+            <span class="statline"><i class="lamp on pulse" aria-hidden="true"></i>链路 在线</span>
           </div>
           <GlobalSearch />
           <ReminderBell />
@@ -134,110 +137,198 @@ onMounted(async () => {
 
 <style scoped>
 .app {
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--bg);
+  isolation: isolate;
+}
+/* 环境背景：极淡网格 + 顶部青/靛/紫柔光（保持明亮，绝不深色） */
+.app::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(99, 102, 241, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(99, 102, 241, 0.055) 1px, transparent 1px),
+    radial-gradient(58% 44% at 50% -12%, rgba(6, 182, 212, 0.16), transparent 70%),
+    radial-gradient(42% 38% at 94% -6%, rgba(124, 58, 237, 0.13), transparent 70%),
+    radial-gradient(36% 30% at 6% 4%, rgba(99, 102, 241, 0.1), transparent 72%);
+  background-size: 42px 42px, 42px 42px, 100% 100%, 100% 100%, 100% 100%;
+  background-color: var(--bg);
+}
+/* 一次载入扫描线 */
+.scanline {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  z-index: 90;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(6, 182, 212, 0.85), rgba(99, 102, 241, 0.95), rgba(124, 58, 237, 0.85), transparent);
+  box-shadow: 0 0 18px rgba(99, 102, 241, 0.6), 0 0 36px rgba(6, 182, 212, 0.35);
+  animation: scan-sweep 1.5s cubic-bezier(0.3, 0.6, 0.4, 1) 1 both;
+}
+@keyframes scan-sweep {
+  0% {
+    transform: translateY(-2vh);
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateY(102vh);
+    opacity: 0;
+  }
 }
 
-/* —— 侧栏（GitHub 导航风：浅底 + 激活蓝浅底 + 左蓝条 + 蓝字） —— */
+/* —— 侧栏（浅底玻璃 + 全息渐变激活胶囊） —— */
 .side {
   position: sticky;
   top: 0;
   height: 100vh;
   overflow-y: auto;
-  background: var(--bg-subtle);
+  background: rgba(246, 248, 250, 0.82);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  backdrop-filter: blur(14px) saturate(1.1);
   border-right: 1px solid var(--border);
   padding: 18px 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  z-index: 20;
+}
+.side::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(6, 182, 212, 0.65), rgba(99, 102, 241, 0.45) 45%, rgba(124, 58, 237, 0.55), transparent);
+  opacity: 0.65;
+  pointer-events: none;
 }
 .brand {
   display: flex;
   gap: 10px;
   align-items: center;
-  margin-bottom: 18px;
-  padding: 2px 8px 12px;
+  margin-bottom: 16px;
+  padding: 2px 8px 13px;
   border-bottom: 1px solid var(--border-faint);
 }
 .mark {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   flex: none;
-  background: var(--primary);
+  background: var(--holo-grad);
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 800;
   font-size: 17px;
-  border-radius: 8px;
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.75), transparent) 4px 4px / 7px 1.5px no-repeat,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.75), transparent) 4px 4px / 1.5px 7px no-repeat;
+  opacity: 0.8;
 }
 .brandtext b {
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-head);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   display: block;
   line-height: 1.25;
+  background: var(--holo-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 .brand .sub {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-muted);
+  letter-spacing: 0.01em;
 }
 .navwrap {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .navgroup {
   color: var(--text-muted);
   margin: 14px 10px 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 .nav {
   position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
+  padding: 8px 11px;
+  border-radius: 8px;
   color: var(--text-strong);
   font-size: 14px;
   text-decoration: none;
-  transition: background-color var(--dur-base) ease, color var(--dur-base) ease;
+  transition: background-color var(--dur-base) ease, color var(--dur-base) ease,
+    box-shadow var(--dur-base) ease, transform var(--dur-base) ease;
 }
 .nav:hover {
-  background: var(--nav-hover);
-  color: var(--text-head);
+  background: var(--holo-tint);
+  color: var(--holo-emphasis);
   text-decoration: none;
 }
 .nav.active {
-  background: var(--accent-subtle);
-  color: #0550ae;
-  font-weight: 600;
+  background: var(--holo-grad);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.nav.active:hover {
+  color: #ffffff;
+}
+.nav:focus-visible {
+  box-shadow: 0 0 0 4px var(--holo-ring), 0 6px 18px rgba(79, 70, 229, 0.32);
 }
 .nav.active::before {
   content: '';
   position: absolute;
-  left: -12px;
-  top: 5px;
-  bottom: 5px;
+  left: 7px;
+  top: 50%;
   width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--primary);
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+}
+.nav.active .ico {
+  opacity: 1;
+}
+.nav.active .navlabel {
+  padding-left: 6px;
 }
 .ico {
   width: 18px;
   text-align: center;
   font-size: 14px;
   flex: none;
-  opacity: 0.85;
-}
-.nav.active .ico {
-  opacity: 1;
+  opacity: 0.82;
 }
 .local {
   margin-top: auto;
@@ -246,12 +337,12 @@ onMounted(async () => {
 }
 .local em {
   font-style: normal;
-  color: var(--success);
+  color: var(--success-emphasis);
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   margin-bottom: 4px;
 }
 .local small {
@@ -269,32 +360,60 @@ onMounted(async () => {
   flex: none;
 }
 .lamp.on {
-  background: var(--success);
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
 }
 .lamp.off {
   background: var(--warning);
+  box-shadow: 0 0 0 2px rgba(154, 103, 0, 0.14);
+}
+.lamp.pulse {
+  animation: lamp-pulse 2.6s ease-in-out infinite;
+}
+@keyframes lamp-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16), 0 0 0 rgba(16, 185, 129, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2), 0 0 10px rgba(16, 185, 129, 0.55);
+  }
 }
 
-/* —— 顶栏（白底 + 下边框，GitHub 风） —— */
+/* —— 顶栏：玻璃白底 + 全息渐变下边线 + 状态灯 —— */
 .main {
+  position: relative;
+  z-index: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: transparent;
 }
 .topbar {
   position: sticky;
   top: 0;
   z-index: 40;
   height: var(--topbar-height);
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.8);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
   border-bottom: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 14px;
   padding: 0 32px;
+}
+.topbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.7), rgba(99, 102, 241, 0.6) 45%, rgba(124, 58, 237, 0.55) 70%, transparent);
+  opacity: 0.7;
+  pointer-events: none;
 }
 .crumb {
   color: var(--text-muted);
@@ -310,7 +429,7 @@ onMounted(async () => {
 }
 .crumbnow {
   color: var(--text-head);
-  font-weight: 600;
+  font-weight: 700;
 }
 .topright {
   display: flex;
@@ -324,13 +443,14 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-subtle);
+  padding: 5px 11px;
+  border: 1px solid var(--holo-border);
+  border-radius: 8px;
+  background: linear-gradient(120deg, rgba(236, 254, 255, 0.9), rgba(238, 242, 255, 0.9));
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: #3730a3;
   white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .statline {
   display: inline-flex;
@@ -349,23 +469,23 @@ onMounted(async () => {
   height: 32px;
   flex: none;
   border-radius: 50%;
-  background: var(--accent-subtle);
-  border: 1px solid #b6e3ff;
-  color: #0550ae;
-  font-weight: 600;
+  background: var(--holo-grad);
+  color: #ffffff;
+  font-weight: 700;
   font-size: 13px;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
 }
 .content {
-  padding: 28px 32px 44px;
+  padding: 30px 34px 48px;
   max-width: var(--content-max);
   width: 100%;
   margin: 0 auto;
-  animation: content-in 0.18s ease both;
+  animation: content-in 0.22s ease both;
 }
 @keyframes content-in {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -404,8 +524,11 @@ onMounted(async () => {
     padding: 9px;
     width: 100%;
   }
+  .nav.active .navlabel {
+    display: none;
+  }
   .nav.active::before {
-    left: -9px;
+    display: none;
   }
   .ico {
     width: auto;

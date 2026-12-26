@@ -85,13 +85,26 @@ function onDrop(status: TaskStatus, e: DragEvent) {
 }
 .lane {
   position: relative;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(246, 248, 250, 0.92), rgba(246, 248, 250, 0.66));
+  border: 1px solid rgba(199, 210, 254, 0.75);
+  border-radius: 12px;
   min-height: 400px;
   padding: 10px;
   display: flex;
   flex-direction: column;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 18px rgba(99, 102, 241, 0.06);
+}
+.lane::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, rgba(6, 182, 212, 0.6), rgba(99, 102, 241, 0.68), rgba(124, 58, 237, 0.55), transparent);
+  opacity: 0.8;
+  pointer-events: none;
 }
 .lanehead {
   display: flex;
@@ -107,12 +120,14 @@ function onDrop(status: TaskStatus, e: DragEvent) {
   color: var(--text-head);
 }
 .count {
-  color: #57606a;
-  background: #eaeef2;
-  border-radius: 10px;
-  padding: 1px 8px;
+  color: var(--holo-emphasis);
+  background: var(--holo-tint);
+  border: 1px solid var(--holo-border);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-family: var(--font-data);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 700;
   margin-left: auto;
 }
 .lanebody {
@@ -129,9 +144,10 @@ function onDrop(status: TaskStatus, e: DragEvent) {
   box-shadow: none;
 }
 .add:hover {
-  color: var(--text-head);
-  background: var(--surface);
-  border-color: var(--border-strong);
+  color: var(--holo-emphasis);
+  background: linear-gradient(120deg, rgba(236, 254, 255, 0.85), rgba(238, 242, 255, 0.9));
+  border-color: var(--holo-border-strong);
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.12);
 }
 @media (max-width: 1000px) {
   .board {
