@@ -18,3 +18,4 @@ spikes/harness-packaging/runtime-*/
 spikes/harness-packaging/vendor-node/
 spikes/harness-packaging/*.log
 spikes/harness-packaging/asar-require-builtin.node
+spikes/.npm-cache/
