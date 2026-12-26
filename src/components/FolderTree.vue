@@ -18,7 +18,7 @@ const emit = defineEmits<{
 const dragOverKey = ref<string | null>(null)
 
 function canDrop(f: FolderItem): boolean {
-  return f.key !== '全部'
+  return f.key !== '全部' && f.key !== '99-历史版本'
 }
 function onDragOver(f: FolderItem, e: DragEvent) {
   if (!canDrop(f)) return

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { mockLastExport, resetMockDb } from '@/api/mock'
@@ -18,6 +18,7 @@ function findDomButton(label: string): HTMLButtonElement | undefined {
 
 beforeEach(() => {
   resetMockDb()
+  vi.useFakeTimers({ now: new Date('2026-12-25T09:00:00'), toFake: ['Date'] })
   setActivePinia(createPinia())
   document.body.innerHTML = ''
 })
@@ -143,3 +144,5 @@ describe('StatsPage 工作统计页', () => {
     wrapper.unmount()
   })
 })
+
+afterEach(() => vi.useRealTimers())

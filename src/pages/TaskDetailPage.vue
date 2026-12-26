@@ -42,6 +42,7 @@ const FILE_FOLDERS = [
   { key: '02-参考资料', label: '02-参考资料' },
   { key: '03-过程材料', label: '03-过程材料' },
   { key: '04-正式成果', label: '04-正式成果' },
+  { key: '99-历史版本', label: '99-历史版本' },
 ]
 
 const route = useRoute()

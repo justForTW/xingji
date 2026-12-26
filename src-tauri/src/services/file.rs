@@ -208,7 +208,18 @@ pub fn scan_workspace_sync(
         }
         // 内容变化（含新文件 old_hash None）→ 写 CAS + 快照版本。
         // 未归组文件自动创建单文件逻辑文档（title=文件名）；不合并多文件，多文件归组仍人工确认（FR-19）。
-        if old_hash.as_deref() != Some(hash.as_str()) {
+        // 历史版本目录（99-历史版本/）下的文件只登记，不自动生成版本链（避免历史文件被再次版本化）。
+        let is_history = rel.starts_with("99-历史版本/") || rel.starts_with("99-历史版本\\");
+        if !is_history && old_hash.as_deref() != Some(hash.as_str()) {
+            // 先把上一版本内容另存为 99-历史版本/原文件名_版本标签.ext，保留旧版本文件；
+            // 原文件保持原名并更新为最新内容（新版本覆盖原文件）。
+            if let Some(d) = doc_id {
+                if let Err(e) =
+                    preserve_previous_version_file(conn, d, file_id, &ws.root_path, abs_path)
+                {
+                    let _ = e; // 旧版本另存失败不阻塞新版本快照
+                }
+            }
             let doc = match doc_id {
                 Some(d) => d,
                 None => {
@@ -252,6 +263,82 @@ pub fn scan_workspace_sync(
         missing,
         snapshotted,
     })
+}
+
+/// 将某文件的上一版本（该文件在逻辑文档中的最新版本）内容另存为
+/// `<workspace>/99-历史版本/<原文件名>_<版本标签>.<扩展名>`，用于保留旧版本文件。
+/// 原文件保持原名（新版本覆盖原文件）。
+fn preserve_previous_version_file(
+    conn: &Connection,
+    document_id: i64,
+    file_id: i64,
+    workspace_root: &str,
+    abs_path: &Path,
+) -> Result<()> {
+    let prev = conn
+        .query_row(
+            "SELECT id, label, blob_hash FROM version WHERE document_id=?1 AND file_id=?2 ORDER BY id DESC LIMIT 1",
+            rusqlite::params![document_id, file_id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((vid, label, blob_hash)) = prev else {
+        return Ok(());
+    };
+    let raw_name = match label.as_deref() {
+        Some(l) if !l.trim().is_empty() => l.trim().to_string(),
+        _ => format!("v{vid}"),
+    };
+    // 版本标签做文件名安全清洗（去掉路径分隔符等）
+    let ver_name: String =
+        sanitize_filename(&raw_name).unwrap_or_else(|_| format!("v{vid}"));
+    let stem = abs_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let ext = abs_path
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .filter(|e| !e.is_empty());
+    let mut fname = format!("{stem}_{ver_name}");
+    if let Some(e) = &ext {
+        fname.push('.');
+        fname.push_str(e);
+    }
+    let dir = Path::new(workspace_root).join("99-历史版本");
+    std::fs::create_dir_all(&dir)?;
+    let mut target = dir.join(&fname);
+    if target.exists() {
+        // 已存在同内容文件：无需重复保存
+        if let Ok(h) = cas::hash_file(&target) {
+            if h == blob_hash {
+                return Ok(());
+            }
+        }
+        // 同名但内容不同：追加序号
+        let mut n = 2;
+        loop {
+            let mut cand = format!("{stem}_{ver_name}_{n}");
+            if let Some(e) = &ext {
+                cand.push('.');
+                cand.push_str(e);
+            }
+            let p = dir.join(cand);
+            if !p.exists() {
+                target = p;
+                break;
+            }
+            n += 1;
+        }
+    }
+    cas::materialize_blob(conn, &blob_hash, &target, false)?;
+    Ok(())
 }
 
 /// 返回 (file_id, document_id, old_hash)。

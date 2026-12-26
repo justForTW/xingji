@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -38,6 +38,7 @@ function findDomButton(label: string): HTMLButtonElement | undefined {
 
 beforeEach(() => {
   resetMockDb()
+  vi.useFakeTimers({ now: new Date('2026-12-25T09:00:00'), toFake: ['Date'] })
   setActivePinia(createPinia())
   document.body.innerHTML = ''
 })
@@ -157,3 +158,5 @@ describe('BoardPage S5 —— 日历 / 时间线视图', () => {
     wrapper.unmount()
   })
 })
+
+afterEach(() => vi.useRealTimers())

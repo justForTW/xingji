@@ -15,7 +15,12 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}) {
   return await mockInvoke<T>(cmd, args)
 }
 
-beforeEach(() => resetMockDb())
+const FROZEN_NOW = new Date('2026-12-25T09:00:00')
+
+beforeEach(() => {
+  resetMockDb()
+  vi.useFakeTimers({ now: FROZEN_NOW, toFake: ['Date'] })
+})
 afterEach(() => vi.useRealTimers())
 
 describe('S5 mock —— 全局搜索', () => {

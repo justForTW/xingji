@@ -65,6 +65,28 @@ fn auto_version_for_new_and_modified_ungrouped_file() {
     assert_eq!(v2.len(), 2, "修改应追加版本链");
     assert_eq!(v2[0].label, Some(format!("{today}_v2")), "再次修改应为 日期_v2");
     assert_eq!(version::list_versions(&conn, doc, None).unwrap()[0].file_id, Some(fid));
+
+    // 旧版本文件另存到 99-历史版本/（原文件名_版本标签.ext），原文件保留最新内容
+    let hist_dir = w.join("99-历史版本");
+    let old_v1 = hist_dir.join(format!("note_{today}_v1.txt"));
+    assert!(old_v1.exists(), "上一版本应另存到 99-历史版本: {}", old_v1.display());
+    assert_eq!(std::fs::read_to_string(&old_v1).unwrap(), "第一版");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长");
+
+    // 第三次修改：v2 另存，原文件更新为第三版，版本链递增
+    std::fs::write(&f, "第三版").unwrap();
+    scan(&conn, t.id);
+    let old_v2 = hist_dir.join(format!("note_{today}_v2.txt"));
+    assert!(old_v2.exists(), "第二次修改前的版本应另存为 v2 文件");
+    assert_eq!(std::fs::read_to_string(&old_v2).unwrap(), "第二版-更长");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第三版");
+    let v3 = version::list_versions(&conn, doc, None).unwrap();
+    assert_eq!(v3.len(), 3, "第三次修改应再追加版本");
+    assert_eq!(v3[0].label, Some(format!("{today}_v3")));
+    // 历史版本目录中的文件不应再自动生成版本链
+    let hist_files = file::list_files(&conn, t.id, Some("99-历史版本"), None, false).unwrap();
+    assert!(!hist_files.is_empty());
+    assert!(hist_files.iter().all(|h| h.document_id.is_none()), "历史版本文件不应自动建文档");
 }
 
 #[test]
