@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>行迹 · 本地优先的个人工作管理系统</title>
+<meta name="description" content="行迹（xingji）：本地优先的个人工作管理系统 —— 专题、任务、工作目录、逻辑文档、版本、成果闭环与 AI 能力。Tauri 2 + Vue 3 + Rust + SQLite。" />
+<link rel="icon" href="assets/app-icon.png" />
+<meta property="og:title" content="行迹 · 本地优先的个人工作管理系统" />
+<meta property="og:description" content="专题—任务—工作目录—逻辑文档—版本—成果闭环 + AI 能力。数据驻留本机，版本快照与历史副本落盘。" />
+<meta property="og:image" content="assets/screenshots/board.png" />
+<style>
+:root{
+  --bg:#ffffff; --bg-sub:#f6f8fa; --surface:rgba(255,255,255,.86);
+  --text:#1f2328; --muted:#59636e; --border:#d0d7de; --border-soft:#e6eaef;
+  --primary:#4f46e5; --cyan:#0e7490; --violet:#7c3aed;
+  --grad:linear-gradient(120deg,#0e7490 0%,#4f46e5 55%,#7c3aed 100%);
+  --grad-soft:linear-gradient(120deg,rgba(14,116,144,.10),rgba(79,70,229,.10) 55%,rgba(124,58,237,.10));
+  --glow:0 18px 50px rgba(79,70,229,.14);
+  --radius:18px; --font-data:"Bahnschrift","DIN Alternate","Avenir Next",ui-sans-serif,system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; color:var(--text); background:var(--bg);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",ui-sans-serif,system-ui,sans-serif;
+  line-height:1.65; -webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:""; position:fixed; inset:0; z-index:-2; pointer-events:none;
+  background-image:
+    linear-gradient(rgba(79,70,229,.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(79,70,229,.055) 1px, transparent 1px);
+  background-size:42px 42px;
+}
+body::after{
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+  background:
+    radial-gradient(900px 420px at 82% -8%, rgba(124,58,237,.16), transparent 62%),
+    radial-gradient(760px 380px at 8% -10%, rgba(14,116,144,.16), transparent 62%),
+    linear-gradient(180deg, rgba(255,255,255,.25), rgba(255,255,255,.92) 38%);
+}
+a{color:inherit; text-decoration:none}
+.wrap{max-width:1120px; margin:0 auto; padding:0 24px}
+.grad-text{background:var(--grad); -webkit-background-clip:text; background-clip:text; color:transparent}
+.mono{font-family:var(--font-data); font-variant-numeric:tabular-nums}
+
+/* top nav */
+.nav{
+  position:sticky; top:0; z-index:20; backdrop-filter:blur(14px);
+  background:rgba(255,255,255,.78); border-bottom:1px solid var(--border-soft);
+}
+.nav .wrap{display:flex; align-items:center; gap:18px; height:62px}
+.brand{display:flex; align-items:center; gap:10px; font-weight:800; letter-spacing:-.02em}
+.brand img{width:34px; height:34px; border-radius:10px; box-shadow:0 6px 18px rgba(15,20,26,.28)}
+.brand b{font-size:18px}
+.brand small{display:block; font-weight:500; font-size:11px; color:var(--muted); letter-spacing:.02em; line-height:1.1}
+.navlinks{display:flex; gap:2px; margin-left:auto; align-items:center; flex-wrap:wrap}
+.navlinks a{padding:7px 11px; border-radius:9px; font-size:13.5px; color:#3f4952; transition:background .16s, color .16s}
+.navlinks a:hover{background:rgba(79,70,229,.08); color:var(--primary)}
+.navlinks a.gh{font-weight:700; color:var(--primary)}
+
+/* buttons */
+.btn{display:inline-flex; align-items:center; gap:8px; padding:10px 18px; border-radius:11px; font-weight:700; font-size:14px; border:1px solid var(--border); background:#fff; transition:transform .16s, box-shadow .16s, border-color .16s}
+.btn:hover{transform:translateY(-1px); box-shadow:0 10px 24px rgba(79,70,229,.16); border-color:#b8c7ff}
+.btn.primary{background:var(--grad); color:#fff; border-color:transparent; box-shadow:0 10px 26px rgba(79,70,229,.30)}
+.btn.primary:hover{box-shadow:0 14px 32px rgba(79,70,229,.38)}
+.btn .arrow{font-family:var(--font-data)}
+
+/* hero */
+.hero{padding:84px 0 40px; position:relative}
+.hero-grid{display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:48px; align-items:center}
+.eyebrow{display:inline-flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; letter-spacing:.08em; color:var(--cyan); text-transform:uppercase; margin-bottom:18px}
+.eyebrow i{width:22px; height:2px; background:var(--grad); border-radius:2px; display:inline-block}
+h1{font-size:clamp(34px,4.8vw,56px); line-height:1.1; letter-spacing:-.035em; margin:0 0 18px; font-weight:850}
+.lede{font-size:17px; color:#3d4750; max-width:560px; margin:0 0 28px}
+.lede b{color:var(--text)}
+.hero-actions{display:flex; gap:12px; flex-wrap:wrap; margin-bottom:26px}
+.hero-meta{display:flex; gap:22px; flex-wrap:wrap; color:var(--muted); font-size:12.5px}
+.hero-meta span{display:inline-flex; align-items:center; gap:7px}
+.dot{width:7px; height:7px; border-radius:50%; background:#16a34a; box-shadow:0 0 0 3px rgba(22,163,74,.14)}
+.hero-card{
+  position:relative; border-radius:22px; padding:14px; background:var(--surface);
+  border:1px solid transparent; background-clip:padding-box; box-shadow:var(--glow);
+}
+.hero-card::before{
+  content:""; position:absolute; inset:0; border-radius:22px; padding:1px; pointer-events:none;
+  background:linear-gradient(140deg, rgba(14,116,144,.55), rgba(79,70,229,.35) 45%, rgba(124,58,237,.55));
+  -webkit-mask:linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor; mask-composite:exclude;
+}
+.hero-card img{display:block; width:100%; border-radius:14px; border:1px solid var(--border-soft)}
+.hero-card .cap{display:flex; justify-content:space-between; align-items:center; padding:12px 6px 4px; font-size:12px; color:var(--muted)}
+.cap b{color:var(--primary); font-weight:700}
+
+/* stats strip */
+.stats{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:34px 0 0}
+.stat{border:1px solid var(--border-soft); background:var(--surface); border-radius:14px; padding:16px 18px; position:relative; overflow:hidden}
+.stat::after{content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:var(--grad)}
+.stat b{display:block; font-family:var(--font-data); font-size:24px; letter-spacing:-.01em; line-height:1.2}
+.stat span{font-size:12px; color:var(--muted)}
+
+/* sections */
+section{padding:72px 0 8px}
+.sec-head{display:flex; align-items:flex-end; justify-content:space-between; gap:20px; margin-bottom:26px; flex-wrap:wrap}
+.sec-head h2{font-size:clamp(24px,3vw,32px); letter-spacing:-.025em; margin:0; font-weight:820}
+.sec-head .sub{color:var(--muted); font-size:14px; max-width:560px; margin:8px 0 0}
+.sec-head .tagline{font-size:12px; letter-spacing:.1em; color:var(--cyan); font-weight:700; margin-bottom:8px; text-transform:uppercase}
+.kicker{width:44px; height:3px; background:var(--grad); border-radius:3px; margin-bottom:14px}
+
+/* feature cards */
+.features{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+.feature{position:relative; padding:22px 22px 20px; border-radius:var(--radius); background:var(--surface); border:1px solid var(--border-soft); transition:transform .18s, box-shadow .18s, border-color .18s}
+.feature:hover{transform:translateY(-3px); box-shadow:var(--glow); border-color:#cdd6ff}
+.feature .ico{width:38px; height:38px; border-radius:11px; display:grid; place-items:center; background:var(--grad-soft); color:var(--primary); font-size:18px; margin-bottom:14px; border:1px solid #e2e8ff}
+.feature h3{margin:0 0 8px; font-size:16px; letter-spacing:-.01em}
+.feature p{margin:0; color:#4b5560; font-size:13.5px; line-height:1.65}
+.feature code{font-family:var(--font-data); font-size:12px; background:var(--bg-sub); border:1px solid var(--border-soft); padding:1px 5px; border-radius:5px}
+
+/* screenshots */
+.shots{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px}
+.shot{position:relative; border-radius:16px; background:#fff; border:1px solid var(--border-soft); overflow:hidden; box-shadow:0 12px 34px rgba(31,35,40,.07); transition:transform .18s, box-shadow .18s}
+.shot:hover{transform:translateY(-3px); box-shadow:var(--glow)}
+.shot img{display:block; width:100%; border-bottom:1px solid var(--border-soft)}
+.shot figcaption{display:flex; justify-content:space-between; gap:10px; padding:12px 16px; font-size:13px; color:#3d4750}
+.shot figcaption b{font-weight:700}
+.shot figcaption span{color:var(--muted); font-size:12px; white-space:nowrap}
+.shot.wide{grid-column:1/-1}
+.shot.wide img{max-height:560px; object-fit:cover; object-position:top}
+
+/* docs + quickstart */
+.two{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:18px}
+.panel{border-radius:var(--radius); border:1px solid var(--border-soft); background:var(--surface); padding:24px}
+.panel h3{margin:0 0 14px; font-size:16px}
+.doclist{display:grid; gap:8px}
+.doclink{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 13px; border-radius:11px; border:1px solid var(--border-soft); background:#fff; font-size:13.5px; transition:border-color .16s, box-shadow .16s, transform .16s}
+.doclink:hover{border-color:#b8c7ff; box-shadow:0 8px 20px rgba(79,70,229,.10); transform:translateX(2px)}
+.doclink small{color:var(--muted); font-size:11.5px; font-family:var(--font-data)}
+.doclink .go{color:var(--primary); font-family:var(--font-data)}
+pre.code{margin:0; padding:14px 16px; border-radius:12px; background:#0f172a; color:#e2e8f0; font-size:12.5px; line-height:1.7; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre.code .c{color:#94a3b8}
+pre.code .g{color:#7dd3fc}
+.note{color:var(--muted); font-size:12.5px; margin:12px 0 0}
+.chips{display:flex; flex-wrap:wrap; gap:8px; margin-top:14px}
+.chip{font-size:12px; font-family:var(--font-data); padding:4px 10px; border-radius:999px; border:1px solid #d9e2ff; background:var(--grad-soft); color:#3341a8}
+.badge-new{font-size:10.5px; font-weight:800; letter-spacing:.04em; color:#fff; background:var(--grad); padding:2px 7px; border-radius:999px; margin-left:6px; vertical-align:1px}
+
+/* CTA */
+.cta{margin:64px 0 0; border-radius:24px; padding:38px 34px; position:relative; overflow:hidden; border:1px solid #dbe4ff; background:linear-gradient(120deg,rgba(14,116,144,.10),rgba(79,70,229,.12) 55%,rgba(124,58,237,.12)); box-shadow:var(--glow)}
+.cta::before{content:""; position:absolute; right:-80px; top:-120px; width:360px; height:360px; border-radius:50%; background:radial-gradient(circle, rgba(124,58,237,.22), transparent 65%)}
+.cta h2{margin:0 0 8px; font-size:26px; letter-spacing:-.02em}
+.cta p{margin:0 0 20px; color:#414b55; font-size:14px}
+.cta .hero-actions{margin:0}
+
+/* footer */
+footer{margin-top:72px; border-top:1px solid var(--border-soft); padding:26px 0 40px; color:var(--muted); font-size:12.5px}
+footer .wrap{display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; align-items:center}
+footer a{color:var(--primary)}
+.footbrand{display:flex; align-items:center; gap:9px}
+.footbrand img{width:22px; height:22px; border-radius:6px}
+
+@media (max-width:960px){
+  .hero-grid{grid-template-columns:1fr; gap:30px}
+  .features{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .two{grid-template-columns:1fr}
+  .navlinks a:not(.gh){display:none}
+  .hero{padding-top:54px}
+}
+@media (max-width:640px){
+  .features,.shots{grid-template-columns:1fr}
+  .nav .wrap{height:56px}
+  h1{font-size:34px}
+  .cta{padding:28px 22px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none !important; animation:none !important; scroll-behavior:auto !important}
+}
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="./">
+      <img src="assets/app-icon.png" alt="行迹图标" />
+      <span><b>行迹</b><small>个人工作管理系统 · xingji</small></span>
+    </a>
+    <div class="navlinks">
+      <a href="#features">功能</a>
+      <a href="#shots">界面</a>
+      <a href="#motion">效果示意</a>
+      <a href="#docs">文档</a>
+      <a href="#start">开始</a>
+      <a class="gh" href="https://github.com/justForTW/xingji" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero wrap">
+  <div class="hero-grid">
+    <div>
+      <div class="eyebrow"><i></i>Local-first · 本地优先 · Tauri 2 + Vue 3 + Rust</div>
+      <h1>把工作过程，<br />留在<span class="grad-text">自己的电脑里</span>。</h1>
+      <p class="lede">
+        <b>行迹</b>是一套本地优先的个人工作管理系统：把<b>专题 → 任务 → 工作目录 → 逻辑文档 → 版本 → 成果</b>串成闭环，
+        文件留在你的工作文件夹里，元数据与版本快照留在本机 SQLite；再叠加<b> AI 对话、变更总结、周期总结</b>与全局搜索。
+      </p>
+      <div class="hero-actions">
+        <a class="btn primary" href="https://github.com/justForTW/xingji/releases/latest" target="_blank" rel="noopener">下载应用 <span class="arrow">↓</span></a>
+        <a class="btn" href="https://github.com/justForTW/xingji" target="_blank" rel="noopener">查看源码 <span class="arrow">↗</span></a>
+        <a class="btn" href="#motion">看动效示意</a>
+      </div>
+      <div class="hero-meta">
+        <span><i class="dot"></i>数据驻留本机 · 只读受控访问</span>
+        <span>macOS（.app）· Windows（NSIS/MSI，CI 构建）</span>
+        <span>80 后端测试 · 219 前端测试</span>
+      </div>
+    </div>
+    <div class="hero-card">
+      <img src="assets/screenshots/board.png" alt="行迹任务工作台看板界面" />
+      <div class="cap"><span>任务工作台 · 看板</span><b>看板 / 列表 / 日历 / 时间线</b></div>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b>7</b><span>核心模块闭环：任务 / 文件 / 版本 / 成果 / 搜索 / AI / 统计</span></div>
+    <div class="stat"><b>SHA-256</b><span>内容寻址版本快照与历史副本</span></div>
+    <div class="stat"><b>自动版本</b><span>保存即生成 日期_vN 版本 · 可对比 / 恢复 / 生成文件</span></div>
+    <div class="stat"><b>0 云端</b><span>本地 SQLite + 工作目录，不上传文件</span></div>
+  </div>
+</header>
+
+<section id="features" class="wrap">
+  <div class="sec-head">
+    <div>
+      <div class="kicker"></div>
+      <div class="tagline">What it does</div>
+      <h2>为“把事做完并留下痕迹”而设计</h2>
+      <p class="sub">不只是待办清单：每个任务绑定真实工作文件夹，文件、版本、成果、AI 摘要与统计数据都围绕同一个任务沉淀。</p>
+    </div>
+  </div>
+  <div class="features">
+    <div class="feature"><div class="ico">◫</div><h3>任务工作台</h3><p>四种视图：看板、列表、日历、时间线；拖拽流转状态、子任务、截止日期、优先级与提醒。状态机保证验收/完成路径可追溯。</p></div>
+    <div class="feature"><div class="ico">▱</div><h3>文件中心</h3><p>绑定本地工作目录，按 <code>01-任务要求</code> ~ <code>04-正式成果</code> 模板目录组织；拖拽归类、缺失检测、归组建议、新建文件。</p></div>
+    <div class="feature"><div class="ico">◈</div><h3>版本中心</h3><p>文件保存即自动生成 <code>YYYY-MM-DD_vN</code> 版本快照；支持对比、恢复、标记关键版本；「生成文件」按版本导出副本，上一版自动归档到「原文件名」文件夹。</p></div>
+    <div class="feature"><div class="ico">✦</div><h3>AI 能力</h3><p>AI 对话（MCP 只读工具）、版本变更总结、周/月/季/半年/年周期总结；模型服务与场景路由、用量统计、凭据进系统钥匙串。</p></div>
+    <div class="feature"><div class="ico">⌕</div><h3>全局搜索</h3><p>任务、专题、文件、版本、全文检索（SQLite FTS5 trigram），中文子串可搜；跨模块定位并跳转。</p></div>
+    <div class="feature"><div class="ico">▤</div><h3>统计与成果归档</h3><p>任务统计（完成率/逾期/产出）、成果归档与校验、CSV / XLSX / PDF 导出、备份与恢复。</p></div>
+    <div class="feature"><div class="ico">◐</div><h3>本地优先</h3><p>文件在磁盘、元数据在 SQLite（WAL）；版本快照内容寻址存储；凭据只存钥匙串引用，列表与响应不回显明文。</p></div>
+    <div class="feature"><div class="ico">◩</div><h3>明亮科幻界面</h3><p>白底 + 青蓝→靛紫全息渐变、玻璃面板、淡网格与科技角标；完整键盘可达与 reduced-motion 降级。</p></div>
+    <div class="feature"><div class="ico">⌘</div><h3>桌面端</h3><p>Tauri 2 壳 + 原生文件打开定位、系统通知、文件监听自动补扫；macOS 与 Windows 双平台打包配置。</p></div>
+  </div>
+</section>
+
+<section id="shots" class="wrap">
+  <div class="sec-head">
+    <div>
+      <div class="kicker"></div>
+      <div class="tagline">Screens</div>
+      <h2>界面一览</h2>
+      <p class="sub">真实应用截图（演示数据）。从看板到版本表、统计到周期总结。</p>
+    </div>
+  </div>
+  <div class="shots">
+    <figure class="shot"><img src="assets/screenshots/board.png" alt="任务工作台看板" loading="lazy" /><figcaption><b>任务工作台 · 看板</b><span>拖拽流转 · 状态泳道</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/files.png" alt="文件中心" loading="lazy" /><figcaption><b>文件中心</b><span>01~04 模板目录 · 拖拽归类</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/versions.png" alt="版本中心" loading="lazy" /><figcaption><b>版本中心</b><span>对比 / 恢复 / 生成文件</span></figcaption></figure>
+    <figure class="shot"><img src="assets/screenshots/stats.png" alt="工作统计与日期选择器" loading="lazy" /><figcaption><b>工作统计</b><span>自绘日历 · 周期切换</span></figcaption></figure>
+    <figure class="shot wide"><img src="assets/screenshots/summary.png" alt="工作总结" loading="lazy" /><figcaption><b>工作总结</b><span>周 / 月 / 季 / 半年 / 年 · 引用可追溯</span></figcaption></figure>
+  </div>
+</section>
+
+<section id="motion" class="wrap">
+  <div class="sec-head">
+    <div>
+      <div class="kicker"></div>
+      <div class="tagline">Motion &amp; Controls Lab</div>
+      <h2>效果示意（待确认）</h2>
+      <p class="sub">两套交互升级先以<b>可交互示意页</b>呈现，确认后再合入应用：8 种 UI 动效的落地设计，以及全应用 43 个下拉框的统一组件优化。</p>
+    </div>
+  </div>
+  <div class="two">
+    <div class="panel">
+      <h3>动效示意 <span class="badge-new">LAB</span></h3>
+      <p class="note" style="margin-top:0;color:#4b5560">液态融合、粒子消散、动态岛、空间折叠、流光边框、弹性果冻、层叠卡片、径向主题切换 —— 逐项落到行迹真实场景，附参数与降级策略。</p>
+      <div class="hero-actions" style="margin-top:16px"><a class="btn primary" href="mockups/motion/" target="_blank" rel="noopener">打开动效示意页 ↗</a></div>
+    </div>
+    <div class="panel">
+      <h3>下拉框优化示意 <span class="badge-new">LAB</span></h3>
+      <p class="note" style="margin-top:0;color:#4b5560">统一 AppSelect：可搜索、分组、状态点、键盘/ARIA、浮层翻转防裁切；看板筛选、任务表单、导出、模型路由、设置等真实场景还原。</p>
+      <div class="hero-actions" style="margin-top:16px"><a class="btn primary" href="mockups/dropdown/" target="_blank" rel="noopener">打开下拉框示意页 ↗</a></div>
+    </div>
+  </div>
+</section>
+
+<section id="docs" class="wrap">
+  <div class="sec-head">
+    <div>
+      <div class="kicker"></div>
+      <div class="tagline">Docs</div>
+      <h2>文档</h2>
+      <p class="sub">需求契约、测试方案与报告、使用与构建说明都在仓库内。</p>
+    </div>
+  </div>
+  <div class="two">
+    <div>
+      <div class="doclist">
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/README.md" target="_blank" rel="noopener"><span>README · 项目总览与开发命令</span><span class="go">↗</span></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener"><span>使用说明</span><small>版本 / 文件 / AI / 排查</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md" target="_blank" rel="noopener"><span>测试报告</span><small>80 Rust · 219 前端</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%96%B9%E6%A1%88.md" target="_blank" rel="noopener"><span>测试方案</span><small>AC 验收矩阵</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/DESIGN-LIGHT-SCI-FI.md" target="_blank" rel="noopener"><span>设计纲领 · 明亮科幻</span><small>Light Holographic Console</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/CONTRACT.md" target="_blank" rel="noopener"><span>命令契约与数据模型</span><small>IPC / 错误码 / 类型</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/Windows%E6%9E%84%E5%BB%BA%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener"><span>Windows 构建说明</span><small>NSIS / MSI</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/releases" target="_blank" rel="noopener"><span>发布记录（Release）</span><small>下载与更新日志</small></a>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>技术栈</h3>
+      <div class="chips">
+        <span class="chip">Tauri 2</span><span class="chip">Vue 3</span><span class="chip">TypeScript</span>
+        <span class="chip">Pinia</span><span class="chip">Vue Router</span><span class="chip">Rust</span>
+        <span class="chip">SQLite WAL</span><span class="chip">FTS5 trigram</span><span class="chip">SHA-256 CAS</span>
+        <span class="chip">Vitest</span><span class="chip">Cargo test</span>
+      </div>
+      <h3 style="margin-top:22px">AI 接入</h3>
+      <p class="note" style="margin-top:0">OpenAI 兼容协议（百炼 / Qwen 等），模型服务与场景路由可配置；API Key 仅存入系统钥匙串。AI 能力全部可选，未配置模型时其余功能正常使用。</p>
+      <p class="note">隐私：不内置遥测，不向云端上传任务与文件；仅在你配置模型并触发 AI 能力时，才按需向所选服务发送所需内容。</p>
+    </div>
+  </div>
+</section>
+
+<section id="start" class="wrap">
+  <div class="sec-head">
+    <div>
+      <div class="kicker"></div>
+      <div class="tagline">Get started</div>
+      <h2>下载与开发</h2>
+    </div>
+  </div>
+  <div class="two">
+    <div class="panel">
+      <h3>安装桌面应用</h3>
+      <p class="note" style="margin-top:0">从 <a href="https://github.com/justForTW/xingji/releases/latest" target="_blank" rel="noopener" style="color:var(--primary);font-weight:700">Releases</a> 下载：macOS 为 <code>.app</code> 压缩包；Windows 为 NSIS 安装包 / MSI（CI 构建）。</p>
+      <pre class="code"><span class="c"># macOS：解压后如提示未验证开发者（ad-hoc 签名，未公证）</span>
+xattr -dr com.apple.quarantine <span class="g">行迹.app</span>
+open <span class="g">行迹.app</span></pre>
+      <p class="note">应用数据位于 <code>~/Library/Application Support/com.xingji.workspace/xingji/</code>（SQLite + 快照）；你的文件始终留在自己绑定的工作目录里。</p>
+    </div>
+    <div class="panel">
+      <h3>本地开发</h3>
+      <pre class="code"><span class="c"># 需要 Node 20+ / pnpm / Rust 1.94+</span>
+pnpm install
+pnpm dev            <span class="c"># 浏览器开发（无 Tauri 时自动走 mock）</span>
+pnpm test           <span class="c"># 前端 219 用例</span>
+cd src-tauri && cargo test   <span class="c"># 后端 80 用例</span>
+pnpm tauri build --bundles app   <span class="c"># 构建 macOS .app</span></pre>
+      <p class="note">Windows 构建见 <a href="https://github.com/justForTW/xingji/blob/main/docs/release/Windows%E6%9E%84%E5%BB%BA%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener" style="color:var(--primary)">Windows 构建说明</a> 与 CI（`build.yml`）。</p>
+    </div>
+  </div>
+</section>
+
+<div class="wrap">
+  <div class="cta">
+    <h2>先把过程走一遍，<span class="grad-text">再让 AI 替你总结。</span></h2>
+    <p>本地优先、可追溯、可导出 —— 行迹 v0.1.0 现已开源。</p>
+    <div class="hero-actions">
+      <a class="btn primary" href="https://github.com/justForTW/xingji/releases/latest" target="_blank" rel="noopener">获取 v0.1.0 <span class="arrow">↓</span></a>
+      <a class="btn" href="https://github.com/justForTW/xingji" target="_blank" rel="noopener">Star on GitHub <span class="arrow">↗</span></a>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="footbrand">
+      <img src="assets/app-icon.png" alt="" />
+      <span>行迹 xingji · Copyright @ leaf 2026</span>
+    </div>
+    <div>
+      <a href="https://github.com/justForTW/xingji" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/justForTW/xingji/releases" target="_blank" rel="noopener">Releases</a> ·
+      <a href="#top" onclick="window.scrollTo({top:0,behavior:'smooth'});return false;">回到顶部 ↑</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
