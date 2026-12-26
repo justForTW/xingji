@@ -1,6 +1,6 @@
 use crate::cas;
 use crate::error::{AppError, Result};
-use crate::models::{CleanupResult, Progress, RestoreResult, Version, VersionKind};
+use crate::models::{CleanupResult, GeneratedVersionFile, Progress, RestoreResult, Version, VersionKind};
 use crate::services::{config, file};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
@@ -92,11 +92,156 @@ pub fn next_auto_label(conn: &Connection, document_id: i64) -> Result<String> {
     Ok(format!("{date}_v{}", max_n + 1))
 }
 
+/// 从版本快照手动生成物理副本：在源文件所在目录写 `<stem>_<版本标签>.<ext>`，
+/// 并把该文件的上一版本的生成副本移入 `99-历史版本/`。原工作文件保持不变。
+pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<GeneratedVersionFile> {
+    let v = version_by_id(conn, version_id)?;
+    let row: Option<(String, String, i64)> = conn
+        .query_row(
+            "SELECT w.root_path, pf.relative_path, w.task_id FROM physical_file pf \
+             JOIN workspace w ON w.id = pf.workspace_id WHERE pf.id = ?1",
+            [v.file_id.unwrap_or(-1)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let (root, rel, task_id) = match row {
+        Some(x) => x,
+        None => conn
+            .query_row(
+                "SELECT w.root_path, pf.relative_path, w.task_id FROM physical_file pf \
+                 JOIN workspace w ON w.id = pf.workspace_id \
+                 WHERE pf.document_id = ?1 AND pf.state = 'active' ORDER BY pf.id LIMIT 1",
+                [v.document_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("该版本没有关联的物理文件，无法生成文件".into()))?,
+    };
+    let src_abs = Path::new(&root).join(&rel);
+    let dir = src_abs
+        .parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| AppError::InvalidArg("源文件路径非法".into()))?;
+    let stem = src_abs
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let ext = src_abs
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .filter(|e| !e.is_empty());
+    let label = match v.label.as_deref() {
+        Some(l) if !l.trim().is_empty() => l.trim().to_string(),
+        _ => format!("v{}", v.id),
+    };
+    let safe_label = file::sanitize_filename(&label).unwrap_or_else(|_| format!("v{}", v.id));
+    let make_name = |lab: &str, n: Option<i64>| -> String {
+        let mut s = format!("{stem}_{lab}");
+        if let Some(n) = n {
+            s.push('_');
+            s.push_str(&n.to_string());
+        }
+        if let Some(e) = &ext {
+            s.push('.');
+            s.push_str(e);
+        }
+        s
+    };
+    let mut target = dir.join(make_name(&safe_label, None));
+    if target.exists() {
+        if let Ok(h) = cas::hash_file(&target) {
+            if h != v.blob_hash {
+                let mut n = 2;
+                loop {
+                    let cand = dir.join(make_name(&safe_label, Some(n)));
+                    if !cand.exists() {
+                        target = cand;
+                        break;
+                    }
+                    n += 1;
+                }
+            }
+        }
+    }
+    let need_write = match cas::hash_file(&target) {
+        Ok(h) => h != v.blob_hash,
+        Err(_) => true,
+    };
+    if need_write {
+        cas::materialize_blob(conn, &v.blob_hash, &target, false)?;
+    }
+
+    // 上一版本（同文档 + 同文件、id 更小）的生成副本 → 移入 99-历史版本/
+    let mut previous_moved: Option<String> = None;
+    let prev: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT id, label FROM version WHERE document_id = ?1 \
+             AND COALESCE(file_id,-1) = COALESCE(?2,-1) AND id < ?3 ORDER BY id DESC LIMIT 1",
+            params![v.document_id, v.file_id, v.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((pid, plabel)) = prev {
+        let plab = match plabel.as_deref() {
+            Some(l) if !l.trim().is_empty() => l.trim().to_string(),
+            _ => format!("v{pid}"),
+        };
+        let psafe = file::sanitize_filename(&plab).unwrap_or_else(|_| format!("v{pid}"));
+        let pname = make_name(&psafe, None);
+        let psrc = dir.join(&pname);
+        if psrc.exists() && psrc != target {
+            let hist_dir = dir.join("99-历史版本");
+            std::fs::create_dir_all(&hist_dir)?;
+            let mut dest = hist_dir.join(&pname);
+            if dest.exists() {
+                let same = match (cas::hash_file(&psrc), cas::hash_file(&dest)) {
+                    (Ok(a), Ok(b)) => a == b,
+                    _ => false,
+                };
+                if same {
+                    std::fs::remove_file(&psrc)?;
+                } else {
+                    let mut n = 2;
+                    loop {
+                        let mut base = format!("{stem}_{psafe}_{n}");
+                        if let Some(e) = &ext {
+                            base.push('.');
+                            base.push_str(e);
+                        }
+                        let cand = hist_dir.join(base);
+                        if !cand.exists() {
+                            dest = cand;
+                            break;
+                        }
+                        n += 1;
+                    }
+                    std::fs::rename(&psrc, &dest)?;
+                }
+            } else {
+                std::fs::rename(&psrc, &dest)?;
+            }
+            previous_moved = Some(dest.to_string_lossy().into_owned());
+        }
+    }
+
+    // best-effort 同步扫描，使文件列表反映新文件/移动
+    let mut noop = |_p: Progress| {};
+    let _ = file::scan_workspace_sync(conn, task_id, &mut noop, &|| false);
+
+    Ok(GeneratedVersionFile {
+        version_id: v.id,
+        path: target.to_string_lossy().into_owned(),
+        file_name: target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        previous_moved,
+    })
+}
+
 pub fn list_versions(conn: &Connection, document_id: i64, kind: Option<&str>) -> Result<Vec<Version>> {
     list_versions_paged(conn, document_id, kind, None, None)
 }
-
-/// 分页变体（limit/offset 可选）。
 pub fn list_versions_paged(conn: &Connection, document_id: i64, kind: Option<&str>, limit: Option<i64>, offset: Option<i64>) -> Result<Vec<Version>> {
     let mut sql = format!("{VERSION_SELECT} WHERE v.document_id = ?1");
     let mut vals: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(document_id)];

@@ -977,3 +977,12 @@ pub struct DeleteFileResult {
     pub freed_blobs: i64,
     pub file_deleted: bool,
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedVersionFile {
+    pub version_id: i64,
+    pub path: String,
+    pub file_name: String,
+    pub previous_moved: Option<String>,
+}

@@ -92,6 +92,7 @@ pub fn run() {
             commands::move_file,
             commands::delete_file,
             commands::create_file,
+            commands::generate_version_file,
             commands::get_watch_status,
             commands::suggest_groups,
             commands::group_files,

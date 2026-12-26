@@ -66,27 +66,83 @@ fn auto_version_for_new_and_modified_ungrouped_file() {
     assert_eq!(v2[0].label, Some(format!("{today}_v2")), "再次修改应为 日期_v2");
     assert_eq!(version::list_versions(&conn, doc, None).unwrap()[0].file_id, Some(fid));
 
-    // 旧版本文件另存到 99-历史版本/（原文件名_版本标签.ext），原文件保留最新内容
+    // 保存时不再自动另存历史文件（改由版本行「生成文件」手动触发）
     let hist_dir = w.join("99-历史版本");
-    let old_v1 = hist_dir.join(format!("note_{today}_v1.txt"));
-    assert!(old_v1.exists(), "上一版本应另存到 99-历史版本: {}", old_v1.display());
-    assert_eq!(std::fs::read_to_string(&old_v1).unwrap(), "第一版");
+    assert!(
+        !hist_dir.join(format!("note_{today}_v1.txt")).exists(),
+        "保存时不应自动另存历史版本文件"
+    );
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长");
 
-    // 第三次修改：v2 另存，原文件更新为第三版，版本链递增
+    // 第三次修改：版本链递增到 v3，原文件更新为第三版
     std::fs::write(&f, "第三版").unwrap();
     scan(&conn, t.id);
-    let old_v2 = hist_dir.join(format!("note_{today}_v2.txt"));
-    assert!(old_v2.exists(), "第二次修改前的版本应另存为 v2 文件");
-    assert_eq!(std::fs::read_to_string(&old_v2).unwrap(), "第二版-更长");
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "第三版");
     let v3 = version::list_versions(&conn, doc, None).unwrap();
     assert_eq!(v3.len(), 3, "第三次修改应再追加版本");
     assert_eq!(v3[0].label, Some(format!("{today}_v3")));
-    // 历史版本目录中的文件不应再自动生成版本链
-    let hist_files = file::list_files(&conn, t.id, Some("99-历史版本"), None, false).unwrap();
-    assert!(!hist_files.is_empty());
-    assert!(hist_files.iter().all(|h| h.document_id.is_none()), "历史版本文件不应自动建文档");
+    assert!(!hist_dir.join(format!("note_{today}_v2.txt")).exists());
+}
+
+
+/// task-27：手动「生成文件」——在源文件目录生成版本副本；上一版本的副本移入 99-历史版本；原文件不变；副本不自动版本化。
+#[test]
+fn generate_version_file_copies_version_and_moves_previous() {
+    let (conn, _root) = setup();
+    let t = mk(&conn, "版本文件");
+    let w = ws_path(&conn, t.id);
+    let f = w.join("01-任务要求").join("note.txt");
+    std::fs::write(&f, "第一版").unwrap();
+    scan(&conn, t.id);
+    let fid = fid_by_name(&conn, t.id, "note.txt");
+    let doc = file::list_files(&conn, t.id, None, None, false)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == fid)
+        .unwrap()
+        .document_id
+        .unwrap();
+    std::fs::write(&f, "第二版-更长").unwrap();
+    scan(&conn, t.id);
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let versions = version::list_versions(&conn, doc, None).unwrap();
+    let v2_id = versions[0].id;
+    let v1_id = versions[1].id;
+
+    // 生成 v1 副本：同目录 note_<日期>_v1.txt，内容为第一版；原文件仍为第二版
+    let r1 = version::generate_version_file(&conn, v1_id).unwrap();
+    let p1 = w.join("01-任务要求").join(format!("note_{today}_v1.txt"));
+    assert_eq!(r1.path, p1.to_string_lossy());
+    assert_eq!(std::fs::read_to_string(&p1).unwrap(), "第一版");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长");
+    assert!(r1.previous_moved.is_none());
+
+    // 生成 v2 副本：v2 副本生成；v1 副本移入 99-历史版本/；原文件不变
+    let r2 = version::generate_version_file(&conn, v2_id).unwrap();
+    let p2 = w.join("01-任务要求").join(format!("note_{today}_v2.txt"));
+    assert!(p2.exists(), "v2 副本应生成在源文件目录");
+    assert_eq!(std::fs::read_to_string(&p2).unwrap(), "第二版-更长");
+    assert!(!p1.exists(), "上一版本副本应移出工作目录");
+    let moved = w
+        .join("01-任务要求")
+        .join("99-历史版本")
+        .join(format!("note_{today}_v1.txt"));
+    assert!(moved.exists(), "上一版本副本应移入 99-历史版本: {}", moved.display());
+    assert_eq!(std::fs::read_to_string(&moved).unwrap(), "第一版");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长", "原工作文件不变");
+    assert!(
+        r2.previous_moved.as_deref().map(|p| p.ends_with(&format!("note_{today}_v1.txt"))).unwrap_or(false),
+        "previousMoved 应指向移入历史目录的上一版本副本"
+    );
+
+    // 生成的副本不被自动版本化（只登记文件，不建文档/版本）
+    let files = file::list_files(&conn, t.id, None, None, false).unwrap();
+    let gen_file = files
+        .iter()
+        .find(|x| x.relative_path.ends_with(&format!("note_{today}_v2.txt")))
+        .expect("生成副本应出现在文件列表");
+    assert!(gen_file.document_id.is_none(), "生成副本不应自动建文档");
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 2, "版本链不应被副本影响");
 }
 
 #[test]

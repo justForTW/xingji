@@ -4,8 +4,8 @@ use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CalendarTask, ChatJob,
     CreateTaskInput, DeleteFileResult, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
-    GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
-    OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
+        GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
+    GeneratedVersionFile, OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
     Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
     TaskDetail, TaskResult, TestResult, TimelineTask, Topic, UpdateTaskInput, VerifyResult, Version,
     VersionDiff, WatchStatus, Workspace,
@@ -355,6 +355,11 @@ pub fn move_file(state: State<Db>, file_id: i64, target_folder: String) -> CmdRe
 #[command(rename_all = "camelCase")]
 pub fn delete_file(state: State<Db>, file_id: i64, delete_local: Option<bool>) -> CmdResult<DeleteFileResult> {
     handle(&state, |c| services::file::delete_file(c, file_id, delete_local.unwrap_or(false)))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn generate_version_file(state: State<Db>, version_id: i64) -> CmdResult<GeneratedVersionFile> {
+    handle(&state, |c| services::version::generate_version_file(c, version_id))
 }
 
 #[command(rename_all = "camelCase")]
