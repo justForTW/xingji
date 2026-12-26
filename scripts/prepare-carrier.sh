@@ -39,8 +39,9 @@ case "$PLATFORM" in
     curl -L --fail -o "$ZIP" "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-win-x64.zip"
     # Windows runner 的 Git Bash 没有 unzip；用 PowerShell Expand-Archive（兼容 zip）
     ( cd "$PKG" && powershell -NoProfile -Command "Expand-Archive -Path 'node-win.zip' -DestinationPath '.' -Force" && cp "node-$NODE_VERSION-win-x64/node.exe" node-vendor.exe && rm -rf "node-$NODE_VERSION-win-x64" node-win.zip )
-    # Windows 预编译：在 Windows runner 上 rebuild 拉取 win 平台 .node
-    ( cd "$PKG/vendor-node" && npm rebuild --foreground-scripts )
+    # Windows 平台：按 lockfile 重新安装闭包（拉取 win32 预编译可选依赖：koffi/sharp/node-pty 等）。
+    # 注意：不能只 npm rebuild —— koffi 等平台包是 optionalDependencies，rebuild 会尝试源码编译并失败。
+    ( cd "$PKG/vendor-node" && npm ci --no-audit --no-fund --foreground-scripts )
     # Windows 载体 wrapper（.cmd）：node-vendor.exe 运行 npm 闭包 bin.js
     printf '@echo off\r\nset "HERE=%%~dp0"\r\n"%%HERE%%node-vendor.exe" "%%HERE%%vendor-node\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" %%*\r\n' > "$PKG/dsh-node-wrapper.cmd"
     echo "  -> node-vendor.exe + dsh-node-wrapper.cmd（win 预编译已 rebuild）"
