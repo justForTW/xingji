@@ -4,8 +4,17 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "public/**"
   pull_request:
   workflow_dispatch:
+
+# 同一分支/标签的新提交自动取消旧构建，避免重复排队
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_HOME: ${{ github.workspace }}/.cargo-home
