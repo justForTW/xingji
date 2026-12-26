@@ -7,8 +7,14 @@ import EmptyState from './EmptyState.vue'
 import AiBeamCard from './AiBeamCard.vue'
 
 const props = withDefaults(
-  defineProps<{ versions: Version[]; summaries?: AiChangeSummary[]; generatingId?: number | null }>(),
-  { summaries: () => [], generatingId: null },
+  defineProps<{
+    versions: Version[]
+    summaries?: AiChangeSummary[]
+    generatingId?: number | null
+    /** 从文件「版本」跳转时，高亮该文件对应的版本行 */
+    highlightFileId?: number | null
+  }>(),
+  { summaries: () => [], generatingId: null, highlightFileId: null },
 )
 const emit = defineEmits<{
   (e: 'detail', version: Version): void
@@ -149,7 +155,12 @@ const rows = computed(() =>
         <tr v-if="virtualEnabled && padTop > 0" class="vspacer" :style="{ height: padTop + 'px' }">
           <td colspan="7"></td>
         </tr>
-        <tr v-for="row in rows" :key="row.v.id">
+        <tr
+          v-for="row in rows"
+          :key="row.v.id"
+          :class="{ 'file-hit': highlightFileId != null && row.v.fileId === highlightFileId }"
+          :data-file-id="row.v.fileId ?? undefined"
+        >
           <td class="vercell">
             <div class="verwrap">
               <b class="ver" :title="row.v.label ?? `#${row.v.id}`">{{ row.v.label ?? `#${row.v.id}` }}</b>
@@ -384,5 +395,13 @@ const rows = computed(() =>
   .c-ops {
     width: 214px;
   }
+}
+
+/* 从文件「版本」跳转：高亮该文件的版本行 */
+.vtable tbody tr.file-hit > td {
+  background: linear-gradient(90deg, rgba(79, 70, 229, 0.10), rgba(14, 116, 144, 0.05) 55%, transparent);
+}
+.vtable tbody tr.file-hit > td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary, #4f46e5);
 }
 </style>

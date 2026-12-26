@@ -238,6 +238,23 @@ function previewKindLabel(kind: Preview['kind']): string {
   return 'Office · 本地应用打开'
 }
 
+/** 点击文件「版本」→ 版本中心：携带任务 / 逻辑文档 / 文件，跳转后定位对应文件版本 */
+function openVersions(f: PhysicalFile) {
+  if (taskId.value == null) return
+  if (f.documentId == null) {
+    toast('该文件尚未归组为逻辑文档，暂无版本可查看', 'info')
+    return
+  }
+  void router.push({
+    name: 'versions',
+    query: {
+      taskId: String(taskId.value),
+      documentId: String(f.documentId),
+      fileId: String(f.id),
+    },
+  })
+}
+
 async function openPreview(f: PhysicalFile) {
   previewFile.value = f
   previewOpen.value = true
@@ -552,6 +569,7 @@ async function ungroupFile(f: PhysicalFile) {
         @open="openFile"
         @locate="locateFile"
         @preview="openPreview"
+        @versions="openVersions"
         @delete="openDeleteFile"
         @drag-start="onDragStart"
         @drag-end="onDragEnd"

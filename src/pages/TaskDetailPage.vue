@@ -283,8 +283,34 @@ async function onGenerateVersionFile(version: Version) {
   }
 }
 
-function onVersionRestore() {
-  router.push({ name: 'versions' })
+/** 点击工作文件「版本」→ 版本中心：携带任务 / 逻辑文档 / 文件，跳转后定位对应文件版本 */
+function onOpenVersionsFromFile(file: PhysicalFile) {
+  if (file.documentId == null) {
+    toast('该文件尚未归组为逻辑文档，暂无版本可查看', 'info')
+    return
+  }
+  const id = detail.value?.task.id ?? taskId.value
+  void router.push({
+    name: 'versions',
+    query: {
+      taskId: String(id),
+      documentId: String(file.documentId),
+      fileId: String(file.id),
+    },
+  })
+}
+
+/** 文档版本表「恢复」→ 版本中心对应文档，打开该版本详情（可恢复/对比/生成文件） */
+function onVersionRestore(v: Version) {
+  const id = detail.value?.task.id ?? taskId.value
+  void router.push({
+    name: 'versions',
+    query: {
+      taskId: String(id),
+      ...(docId.value != null ? { documentId: String(docId.value) } : {}),
+      versionId: String(v.id),
+    },
+  })
 }
 
 async function doTransition(status: TaskStatus, r?: string) {
@@ -892,7 +918,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
               :dragging-id="draggingFile?.id ?? null"
               @open="openWorkFile"
               @locate="locateWorkFile"
-              @versions="onVersionRestore"
+              @versions="onOpenVersionsFromFile"
               @delete="openDeleteWorkFile"
               @drag-start="onWorkDragStart"
               @drag-end="onWorkDragEnd"

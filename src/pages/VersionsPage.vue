@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { AiChangeSummary, BizKind, Version, VersionDiff } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
@@ -42,6 +42,27 @@ const versionsStore = useVersionsStore()
 
 const taskId = ref<number | null>(null)
 const documentId = ref<number | null>(null)
+
+// 从文件「版本」跳转：携带 documentId / fileId，选中对应逻辑文档并高亮该文件的版本行
+const pendingDocId = ref<number | null>(null)
+const pendingFileId = ref<number | null>(null)
+const focusFileId = ref<number | null>(null)
+const focusDocId = ref<number | null>(null)
+const focusFileName = computed(() => {
+  if (focusFileId.value == null) return ''
+  return filesStore.files.find((f) => f.id === focusFileId.value)?.name ?? `#${focusFileId.value}`
+})
+function clearFocusFile() {
+  focusFileId.value = null
+  focusDocId.value = null
+}
+function scrollToFocusFile() {
+  if (focusFileId.value == null) return
+  void nextTick(() => {
+    const el = document.querySelector('.vtable tbody tr.file-hit') as HTMLElement | null
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+  })
+}
 
 const markOpen = ref(false)
 const markForm = reactive({ label: 'V1.0', bizKind: '定稿' as BizKind, note: '' })
@@ -231,6 +252,11 @@ onMounted(async () => {
   const qTask = route.query.taskId != null && String(route.query.taskId) !== '' ? Number(route.query.taskId) : null
   const qVersion = route.query.versionId != null && String(route.query.versionId) !== '' ? Number(route.query.versionId) : null
   if (qVersion != null && Number.isFinite(qVersion)) pendingVersionId.value = qVersion
+  // S7：从文件「版本」入口跳转（/versions?taskId=..&documentId=..&fileId=..）
+  const qDoc = route.query.documentId != null && String(route.query.documentId) !== '' ? Number(route.query.documentId) : null
+  const qFile = route.query.fileId != null && String(route.query.fileId) !== '' ? Number(route.query.fileId) : null
+  if (qDoc != null && Number.isFinite(qDoc)) pendingDocId.value = qDoc
+  if (qFile != null && Number.isFinite(qFile)) pendingFileId.value = qFile
   if (qTask != null && Number.isFinite(qTask) && tasksStore.tasks.some((t) => t.id === qTask)) {
     taskId.value = qTask
   } else if (tasksStore.tasks.length > 0) {
@@ -270,6 +296,11 @@ watch(taskId, async (id) => {
   documentId.value = null
   compareOpen.value = false
   compareDiff.value = null
+  clearFocusFile()
+  const wantDoc = pendingDocId.value
+  const wantFile = pendingFileId.value
+  pendingDocId.value = null
+  pendingFileId.value = null
   if (id == null) {
     filesStore.clear()
     versionsStore.clear()
@@ -297,23 +328,39 @@ watch(taskId, async (id) => {
     documentId.value = targetDoc
     return
   }
-  documentId.value = filesStore.documents[0].id
+  // 从文件「版本」进入：优先选指定文档；否则按文件归属文档；再否则第一个文档
+  const wantFileInfo = wantFile != null ? filesStore.files.find((f) => f.id === wantFile) : undefined
+  let targetDoc = filesStore.documents[0].id
+  if (wantDoc != null && filesStore.documents.some((d) => d.id === wantDoc)) {
+    targetDoc = wantDoc
+  } else if (
+    wantFileInfo?.documentId != null &&
+    filesStore.documents.some((d) => d.id === wantFileInfo.documentId)
+  ) {
+    targetDoc = wantFileInfo.documentId
+  }
+  if (wantFileInfo) {
+    focusFileId.value = wantFileInfo.id
+    focusDocId.value = targetDoc
+  }
+  documentId.value = targetDoc
 })
 
-// 任务被删除 / 列表变化：当前任务不存在时切换或清空，避免版本列表残留
+// 任务被删除 / 列表变化：当前任务不存在时切换或清空，避免版本列表残留。
+// 注意：不要在 taskId 为空时抢先选中（mount 时由 onMounted 按 query/tasks[0] 选择），
+// 否则会产生两次 taskId 变化，导致 query 里的 documentId/fileId 定位参数在第一次就被消耗。
 watch(
   () => tasksStore.tasks,
   (list) => {
     const ids = list.map((t) => t.id)
     if (taskId.value != null && !ids.includes(taskId.value)) {
       taskId.value = ids.length > 0 ? ids[0] : null
-    } else if (taskId.value == null && ids.length > 0) {
-      taskId.value = ids[0]
     }
   },
 )
 
 watch(documentId, async (id) => {
+  if (focusDocId.value != null && id !== focusDocId.value) clearFocusFile()
   if (id != null) {
     await versionsStore.fetchVersions({ documentId: id })
     await versionsStore.fetchSummaries(id)
@@ -323,6 +370,12 @@ watch(documentId, async (id) => {
       const v = versionsStore.versions.find((x) => x.id === showId)
       if (v) showDetail(v)
       else toast('目标版本不存在或已变更', 'info')
+    }
+    // 文件不在当前文档的版本链中时不显示定位标识
+    if (focusFileId.value != null && !versionsStore.versions.some((v) => v.fileId === focusFileId.value)) {
+      clearFocusFile()
+    } else {
+      scrollToFocusFile()
     }
   }
 })
@@ -776,6 +829,10 @@ async function refreshAfterDocChange(keepDocId: number) {
     <div v-if="documentId != null" class="docheader">
       <b>{{ filesStore.documents.find((d) => d.id === documentId)?.title ?? '' }}</b>
       <small class="muted">关联任务 W-026 · 逻辑文档组</small>
+      <span v-if="focusFileId != null" class="focus-file" :title="`来自文件：${focusFileName}`">
+        <span class="focus-dot" aria-hidden="true"></span>文件：{{ focusFileName }}
+        <button type="button" class="focus-clear" aria-label="取消文件定位" @click="clearFocusFile">×</button>
+      </span>
     </div>
     <div v-if="documentId != null" class="comparebar">
       <b>版本对比</b>
@@ -822,6 +879,7 @@ async function refreshAfterDocChange(keepDocId: number) {
       :versions="versionsStore.versions"
       :summaries="versionsStore.summaries"
       :generating-id="generatingId"
+      :highlight-file-id="focusFileId"
       @detail="showDetail"
       @restore="askRestore"
       @view-summary="onViewSummary"
@@ -1381,5 +1439,40 @@ async function refreshAfterDocChange(keepDocId: number) {
   .jelly-star svg {
     transition: none;
   }
+}
+
+/* 从文件「版本」跳转：文件定位标识 */
+.docheader .focus-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--primary, #4f46e5);
+  background: var(--holo-tint, rgba(79, 70, 229, 0.08));
+  border: 1px solid var(--holo-border, #c7d2fe);
+  border-radius: 999px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docheader .focus-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary, #4f46e5);
+  flex: none;
+}
+.docheader .focus-clear {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 1px;
+  font-size: 13px;
+  line-height: 1;
+  box-shadow: none;
 }
 </style>
