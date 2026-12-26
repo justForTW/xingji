@@ -200,6 +200,49 @@ fn chat_url(base: &str) -> String {
     }
 }
 
+/// 从服务端错误响应提取可读信息（OpenAI 兼容常见结构：error.message / error / message / detail）。
+fn extract_provider_error(body: &str) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let msg = if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        let pick = |val: &serde_json::Value| -> Option<String> {
+            if let Some(s) = val.as_str() {
+                return Some(s.to_string());
+            }
+            val.get("message")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string())
+        };
+        v.get("error")
+            .and_then(pick)
+            .or_else(|| v.get("message").and_then(|m| m.as_str()).map(|s| s.to_string()))
+            .or_else(|| v.get("detail").and_then(pick))
+    } else {
+        Some(trimmed.lines().next().unwrap_or("").to_string())
+    };
+    msg.map(|s| {
+        let flat = s.trim().replace('\r', " ").replace('\n', " ");
+        if flat.chars().count() > 180 {
+            let mut cut: String = flat.chars().take(180).collect();
+            cut.push('…');
+            cut
+        } else {
+            flat
+        }
+    })
+    .filter(|s| !s.is_empty())
+}
+
+/// 统一 HTTP 错误文案：`HTTP 401：Invalid API-key provided...`（保留服务端原因，便于定位）。
+fn http_error_label(status: u16, body: &str) -> String {
+    match extract_provider_error(body) {
+        Some(m) => format!("HTTP {status}：{m}"),
+        None => format!("HTTP {status}"),
+    }
+}
+
 fn record_metric(
     conn: &Connection,
     model_id: i64,
@@ -266,6 +309,24 @@ pub fn test_model(conn: &Connection, id: i64) -> Result<TestResult> {
         Some(r) => credential::get(r)?,
         None => None,
     };
+    // secret_ref 已配置但钥匙串中取不到 → 明确报「凭据缺失」，避免只显示 HTTP 401 误导排查方向
+    if m.secret_ref.is_some() && secret.is_none() {
+        let result = TestResult {
+            connectivity: false,
+            auth: false,
+            request: false,
+            stream: false,
+            tool_call: None,
+            latency_ms: 0,
+            error: Some(
+                "未在系统钥匙串中找到 API Key（凭据缺失）：请点「编辑」重新填写并保存密钥".into(),
+            ),
+        };
+        let json = serde_json::to_string(&result)
+            .map_err(|e| AppError::Internal(format!("测试结果序列化失败：{e}")))?;
+        conn.execute("UPDATE model SET last_test_json=?1 WHERE id=?2", params![json, id])?;
+        return Ok(result);
+    }
     let url = chat_url(&m.base_url);
     let timeout = Duration::from_millis(m.timeout_ms.unwrap_or(30000).max(1) as u64);
     let start = Instant::now();
@@ -302,13 +363,14 @@ pub fn test_model(conn: &Connection, id: i64) -> Result<TestResult> {
                 output_tokens = v.get("usage").and_then(|u| u.get("completion_tokens")).and_then(|x| x.as_i64());
             }
             if !result.request {
-                result.error = Some(format!("HTTP {status}"));
+                result.error = Some(http_error_label(status, &body_str));
             }
         }
-        Err(ureq::Error::Status(code, _)) => {
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
             result.connectivity = true;
             result.auth = code != 401 && code != 403;
-            result.error = Some(format!("HTTP {code}"));
+            result.error = Some(http_error_label(code, &body));
         }
         Err(ureq::Error::Transport(t)) => {
             result.error = Some(format!("连接失败：{t}"));
@@ -353,6 +415,11 @@ pub fn chat(
         Some(r) => credential::get(r)?,
         None => None,
     };
+    if m.secret_ref.is_some() && secret.is_none() {
+        return Err(AppError::Internal(
+            "未读取到 API Key（系统钥匙串中无此凭据），请重新编辑模型并填写保存密钥".into(),
+        ));
+    }
     let url = chat_url(&m.base_url);
     let timeout = Duration::from_millis(m.timeout_ms.unwrap_or(30000).max(1) as u64);
     let body = serde_json::json!({ "model": m.model_key, "messages": messages, "stream": false });
@@ -363,9 +430,10 @@ pub fn chat(
     }
     let resp = match req.send_json(body) {
         Ok(r) => r,
-        Err(ureq::Error::Status(code, _)) => {
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
             record_metric(conn, model_id, scenario, None, None, start.elapsed().as_millis() as i64, None, "error")?;
-            return Err(AppError::Internal(format!("模型返回 HTTP {code}")));
+            return Err(AppError::Internal(format!("模型返回 {}", http_error_label(code, &body))));
         }
         Err(ureq::Error::Transport(t)) => {
             record_metric(conn, model_id, scenario, None, None, start.elapsed().as_millis() as i64, None, "error")?;
@@ -379,7 +447,7 @@ pub fn chat(
     let latency = start.elapsed().as_millis() as i64;
     if !(200..300).contains(&status) {
         record_metric(conn, model_id, scenario, None, None, latency, None, "error")?;
-        return Err(AppError::Internal(format!("模型返回 HTTP {status}")));
+        return Err(AppError::Internal(format!("模型返回 {}", http_error_label(status, &body_str))));
     }
     let v: serde_json::Value = serde_json::from_str(&body_str)
         .map_err(|e| AppError::Internal(format!("模型响应非 JSON：{e}")))?;

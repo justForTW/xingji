@@ -27,6 +27,17 @@ fn entry(ref_id: &str) -> Result<keyring::Entry> {
 
 /// 写入系统钥匙串；DB 仅存 ref，不存明文。
 pub fn store(ref_id: &str, secret: &str) -> Result<()> {
+    // API Key 常见粘贴问题：首尾空白/换行会让 Authorization 头无效（服务端回 401）。
+    // 入库前规范化为纯 token，并拒绝内部空白/控制字符，避免「看起来已配置但始终 401」。
+    let secret = secret.trim();
+    if secret.is_empty() {
+        return Err(AppError::Validation("API Key 不能为空".into()));
+    }
+    if secret.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AppError::Validation(
+            "API Key 含空白或控制字符，请重新复制粘贴（不要带换行/空格）".into(),
+        ));
+    }
     if with_mock(|m| {
         m.insert(ref_id.to_string(), secret.to_string());
     })
@@ -42,10 +53,11 @@ pub fn store(ref_id: &str, secret: &str) -> Result<()> {
 
 pub fn get(ref_id: &str) -> Result<Option<String>> {
     if let Some(v) = with_mock(|m| m.get(ref_id).cloned()) {
-        return Ok(v);
+        return Ok(v.map(|s| s.trim().to_string()));
     }
     match entry(ref_id)?.get_password() {
-        Ok(s) => Ok(Some(s)),
+        // 兼容历史上带首尾空白保存的密钥：读取时 trim，避免继续 401。
+        Ok(s) => Ok(Some(s.trim().to_string())),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(AppError::Internal(format!("读取钥匙串失败：{e}"))),
     }

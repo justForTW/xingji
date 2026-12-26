@@ -161,9 +161,10 @@ async function submitModel() {
   try {
     // 凭据流程：先 store_credential 写入系统钥匙串（明文不回显、不落库），再 save_model 带 secretRef 关联。
     let secretRef: string | undefined
-    if (form.secret.trim()) {
+    const secret = form.secret.trim()
+    if (secret) {
       secretRef = editingSecretRef.value ?? `model:cred-${Date.now()}`
-      await modelsStore.storeCredential(secretRef, form.secret)
+      await modelsStore.storeCredential(secretRef, secret)
     }
     await modelsStore.saveModel({
       id: editingId.value ?? undefined,
@@ -347,6 +348,11 @@ function scenarioLabel(s: ModelScenario): string {
                 <span v-else-if="m.tested" class="tag">样例通过</span>
                 <span v-else class="tag high">未测试</span>
                 <small v-if="m.tested && m.testResult" class="muted block">{{ m.testResult.latencyMs }}ms</small>
+                <small
+                  v-if="m.tested && m.testResult?.error"
+                  class="muted block testerr"
+                  :title="m.testResult.error"
+                >{{ m.testResult.error }}</small>
               </td>
               <td>
                 <button :class="{ active: m.enabled }" @click="toggleEnabled(m)">
@@ -535,8 +541,9 @@ function scenarioLabel(s: ModelScenario): string {
           v-model="form.secret"
           type="password"
           autocomplete="new-password"
-          placeholder="输入新凭据（留空则不修改；不回显）"
+          placeholder="输入新凭据（留空则不修改；不回显；请勿带空格/换行）"
         />
+        <small class="muted block">如测试报 401：请重新粘贴正确的 API Key 并保存；仍失败时核对密钥是否属于该服务地址。</small>
       </label>
       <label class="wide inline-check">
         <input v-model="form.enabled" type="checkbox" />
@@ -647,5 +654,14 @@ function scenarioLabel(s: ModelScenario): string {
   .stats {
     grid-template-columns: 1fr 1fr;
   }
+}
+.testerr {
+  max-width: 190px;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger, #cf222e);
+  font-size: 11px;
 }
 </style>

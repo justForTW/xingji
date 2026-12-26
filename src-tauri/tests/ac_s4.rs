@@ -225,3 +225,104 @@ fn ac14_test_model_error_path_and_disabled_refusal() {
     let tr2 = model::test_model(&conn, m.id).unwrap();
     assert!(tr2.error.as_deref().unwrap_or("").contains("停用"));
 }
+
+// ===== 模型配置报错可诊断性（401 显式原因 / 凭据缺失 / 密钥空白规范化）=====
+
+/// mock：始终返回 401 + OpenAI 兼容错误体（验证服务端原因被透出）。
+fn handle_401(mut stream: TcpStream) {
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut req_line = String::new();
+    if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let mut content_length = 0usize;
+    loop {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).unwrap_or(0);
+        if n == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        let lower = line.to_lowercase();
+        if lower.starts_with("content-length:") {
+            content_length = line.split(':').nth(1).unwrap_or("0").trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 {
+        let _ = reader.read_exact(&mut body);
+    }
+    let json = r#"{"error":{"message":"Invalid API-key provided.","type":"invalid_request_error","code":"invalid_api_key"}}"#;
+    let resp = format!(
+        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        json.len(),
+        json
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+}
+
+fn start_mock_401() -> (String, Arc<AtomicBool>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop2 = stop.clone();
+    std::thread::spawn(move || {
+        while !stop2.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => handle_401(stream),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), stop)
+}
+
+#[test]
+fn ac14_auth_failure_surfaces_provider_message() {
+    credential::enable_mock();
+    let (base, stop) = start_mock_401();
+    let conn = db::open_in_memory().unwrap();
+    let m = save(&conn, "BadKey", &base, Some("ref-ac14-badkey"));
+    credential::store("ref-ac14-badkey", "sk-invalid").unwrap();
+    let tr = model::test_model(&conn, m.id).unwrap();
+    assert!(!tr.auth, "401 → auth=false");
+    assert!(!tr.request);
+    let err = tr.error.unwrap_or_default();
+    assert!(
+        err.contains("Invalid API-key"),
+        "应把服务端 401 原因透出，实际: {err}"
+    );
+    stop.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn ac14_missing_credential_reports_clearly() {
+    credential::enable_mock();
+    let conn = db::open_in_memory().unwrap();
+    // secret_ref 已配置但钥匙串里无此条目（模拟换机/钥匙串被清/旧构建签名变化）
+    let m = save(&conn, "MissingCred", "http://127.0.0.1:1", Some("ref-ac14-missing"));
+    let tr = model::test_model(&conn, m.id).unwrap();
+    assert!(!tr.connectivity);
+    assert!(!tr.auth);
+    let err = tr.error.unwrap_or_default();
+    assert!(
+        err.contains("API Key") && err.contains("凭据"),
+        "应明确提示凭据缺失，实际: {err}"
+    );
+}
+
+#[test]
+fn credential_store_trims_and_rejects_inner_whitespace() {
+    credential::enable_mock();
+    // 首尾空白/换行：保存时规范化，读取亦 trim（历史脏数据可恢复）
+    credential::store("ref-ac14-trim", "  sk-abc-123  \n").unwrap();
+    assert_eq!(credential::get("ref-ac14-trim").unwrap().as_deref(), Some("sk-abc-123"));
+    // 内部空白：拒绝并给出可操作提示
+    let e = credential::store("ref-ac14-bad", "sk abc").unwrap_err();
+    assert!(e.to_string().contains("API Key"), "err: {e}");
+}
