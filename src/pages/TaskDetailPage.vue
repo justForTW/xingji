@@ -210,11 +210,22 @@ async function load() {
   }
 }
 
+/** 读取 URL query 中的 documentId（用于直达「文档版本」页签并选中对应逻辑文档）。 */
+function queryDocumentId(): number | null {
+  const raw = route.query.documentId
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (value == null || value === '') return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
 async function loadS2() {
   const id = taskId.value
   await files.fetchFiles(id, undefined, undefined, true)
   await files.fetchDocuments(id)
-  docId.value = files.documents.length > 0 ? files.documents[0].id : null
+  const wanted = queryDocumentId()
+  const preferred = wanted != null ? files.documents.find((d) => d.id === wanted) : undefined
+  docId.value = preferred?.id ?? (files.documents.length > 0 ? files.documents[0].id : null)
 }
 
 async function loadS3() {
@@ -283,18 +294,26 @@ async function onGenerateVersionFile(version: Version) {
   }
 }
 
-/** 点击工作文件「版本」→ 版本中心：携带任务 / 逻辑文档 / 文件，跳转后定位对应文件版本 */
-function onOpenVersionsFromFile(file: PhysicalFile) {
+/** 点击工作文件「版本」→ 切到本任务详情的「文档版本」页签，并选中该文件所属逻辑文档。 */
+async function onOpenVersionsFromFile(file: PhysicalFile) {
   if (file.documentId == null) {
     toast('该文件尚未归组为逻辑文档，暂无版本可查看', 'info')
     return
   }
-  const id = detail.value?.task.id ?? taskId.value
-  void router.push({
-    name: 'versions',
+  const target = file.documentId
+  const changed = docId.value !== target
+  activeTab.value = '文档版本'
+  docId.value = target
+  // docId 变化时由下方 watch(docId) 加载；未变化时 watch 不会触发，需确保当前文档的版本已加载。
+  if (!changed && (versions.versions.length === 0 || versions.versions.some((v) => v.documentId !== target))) {
+    await versions.fetchVersions({ documentId: target })
+    await versions.fetchSummaries(target)
+  }
+  void router.replace({
     query: {
-      taskId: String(id),
-      documentId: String(file.documentId),
+      ...route.query,
+      tab: '文档版本',
+      documentId: String(target),
       fileId: String(file.id),
     },
   })

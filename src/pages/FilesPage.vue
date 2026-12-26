@@ -238,7 +238,7 @@ function previewKindLabel(kind: Preview['kind']): string {
   return 'Office · 本地应用打开'
 }
 
-/** 点击文件「版本」→ 版本中心：携带任务 / 逻辑文档 / 文件，跳转后定位对应文件版本 */
+/** 点击文件「版本」→ 任务详情「文档版本」页签：进入后选中该文件所属逻辑文档并加载版本。 */
 function openVersions(f: PhysicalFile) {
   if (taskId.value == null) return
   if (f.documentId == null) {
@@ -246,9 +246,10 @@ function openVersions(f: PhysicalFile) {
     return
   }
   void router.push({
-    name: 'versions',
+    name: 'task',
+    params: { id: String(taskId.value) },
     query: {
-      taskId: String(taskId.value),
+      tab: '文档版本',
       documentId: String(f.documentId),
       fileId: String(f.id),
     },

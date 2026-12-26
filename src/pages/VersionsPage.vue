@@ -43,7 +43,7 @@ const versionsStore = useVersionsStore()
 const taskId = ref<number | null>(null)
 const documentId = ref<number | null>(null)
 
-// 从文件「版本」跳转：携带 documentId / fileId，选中对应逻辑文档并高亮该文件的版本行
+// 从文件「版本」跳转：携带 documentId / fileId，选中对应逻辑文档并定位该文件的版本行（只滚动，不高亮）
 const pendingDocId = ref<number | null>(null)
 const pendingFileId = ref<number | null>(null)
 const focusFileId = ref<number | null>(null)
@@ -59,7 +59,9 @@ function clearFocusFile() {
 function scrollToFocusFile() {
   if (focusFileId.value == null) return
   void nextTick(() => {
-    const el = document.querySelector('.vtable tbody tr.file-hit') as HTMLElement | null
+    const el = document.querySelector(
+      `.vtable tbody tr[data-file-id="${focusFileId.value}"]`,
+    ) as HTMLElement | null
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
   })
 }
@@ -879,7 +881,6 @@ async function refreshAfterDocChange(keepDocId: number) {
       :versions="versionsStore.versions"
       :summaries="versionsStore.summaries"
       :generating-id="generatingId"
-      :highlight-file-id="focusFileId"
       @detail="showDetail"
       @restore="askRestore"
       @view-summary="onViewSummary"
