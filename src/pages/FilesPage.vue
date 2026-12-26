@@ -115,7 +115,16 @@ function applyRouteQuery() {
 onMounted(async () => {
   await tasksStore.fetchBoard()
   applyRouteQuery()
-  if (taskId.value == null && tasksStore.tasks.length > 0) taskId.value = tasksStore.tasks[0].id
+  if (tasksStore.tasks.length === 0) {
+    // 任务已全部删除：清空残留的文件/文档，避免显示已删除任务的文件
+    taskId.value = null
+    selectedIds.value = []
+    filesStore.clear()
+    return
+  }
+  if (taskId.value == null || !tasksStore.tasks.some((t) => t.id === taskId.value)) {
+    taskId.value = tasksStore.tasks[0].id
+  }
 })
 
 watch(
@@ -126,14 +135,45 @@ watch(
 )
 
 watch(taskId, async (id) => {
-  if (id == null) return
   selectedIds.value = []
-  await Promise.all([tasksStore.fetchTask(id), filesStore.fetchDocuments(id)])
-  await refresh()
+  if (id == null) {
+    filesStore.clear()
+    return
+  }
+  try {
+    await Promise.all([tasksStore.fetchTask(id), filesStore.fetchDocuments(id)])
+    await refresh()
+  } catch {
+    // 任务可能已被删除（或目录失效）：清空残留，避免显示旧列表
+    filesStore.clear()
+  }
 })
 
+// 任务列表变化（删除任务 / 刷新）：当前任务被删或列表为空时，清空残留文件并切到可用任务
+watch(
+  () => tasksStore.tasks,
+  (list) => {
+    const ids = list.map((t) => t.id)
+    if (taskId.value != null && !ids.includes(taskId.value)) {
+      selectedIds.value = []
+      filesStore.clear()
+      taskId.value = ids.length > 0 ? ids[0] : null
+    } else if (taskId.value == null) {
+      if (ids.length > 0) {
+        taskId.value = ids[0]
+      } else {
+        selectedIds.value = []
+        filesStore.clear()
+      }
+    }
+  },
+)
+
 async function refresh() {
-  if (taskId.value == null) return
+  if (taskId.value == null) {
+    filesStore.clear()
+    return
+  }
   await filesStore.fetchFiles(taskId.value, folder.value === '全部' ? undefined : folder.value, query.value || undefined, true)
 }
 async function refreshDocs() {

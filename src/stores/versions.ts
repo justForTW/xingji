@@ -42,6 +42,14 @@ export const useVersionsStore = defineStore('versions', () => {
     }
   }
 
+  /** 无任务 / 当前任务被删除：清空版本与摘要缓存。 */
+  function clear() {
+    versions.value = []
+    summaries.value = []
+    error.value = null
+    loading.value = false
+  }
+
   async function markVersion(input: MarkVersionInput): Promise<Version> {
     const v = await client.mark_version(input)
     await fetchVersions({ documentId: input.documentId })
@@ -124,6 +132,7 @@ export const useVersionsStore = defineStore('versions', () => {
   return {
     versions,
     summaries,
+    clear,
     loading,
     error,
     jobBySummary,

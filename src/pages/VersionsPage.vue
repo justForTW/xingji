@@ -235,6 +235,12 @@ onMounted(async () => {
     taskId.value = qTask
   } else if (tasksStore.tasks.length > 0) {
     taskId.value = tasksStore.tasks[0].id
+  } else {
+    // 任务已全部删除：清空残留版本/文档，避免显示已删除任务的数据
+    taskId.value = null
+    documentId.value = null
+    filesStore.clear()
+    versionsStore.clear()
   }
 })
 
@@ -264,7 +270,11 @@ watch(taskId, async (id) => {
   documentId.value = null
   compareOpen.value = false
   compareDiff.value = null
-  if (id == null) return
+  if (id == null) {
+    filesStore.clear()
+    versionsStore.clear()
+    return
+  }
   await Promise.all([
     tasksStore.fetchTask(id),
     filesStore.fetchDocuments(id),
@@ -289,6 +299,19 @@ watch(taskId, async (id) => {
   }
   documentId.value = filesStore.documents[0].id
 })
+
+// 任务被删除 / 列表变化：当前任务不存在时切换或清空，避免版本列表残留
+watch(
+  () => tasksStore.tasks,
+  (list) => {
+    const ids = list.map((t) => t.id)
+    if (taskId.value != null && !ids.includes(taskId.value)) {
+      taskId.value = ids.length > 0 ? ids[0] : null
+    } else if (taskId.value == null && ids.length > 0) {
+      taskId.value = ids[0]
+    }
+  },
+)
 
 watch(documentId, async (id) => {
   if (id != null) {

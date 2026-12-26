@@ -107,6 +107,14 @@ export const useFilesStore = defineStore('files', () => {
     return await client.group_files(input)
   }
 
+  /** 任务被删除 / 当前无任务：清空文件与文档缓存，避免界面残留旧任务的文件列表。 */
+  function clear() {
+    files.value = []
+    documents.value = []
+    error.value = null
+    loading.value = false
+  }
+
   async function bindWorkspace(taskId: number, path: string) {
     return await client.bind_workspace(taskId, path)
   }
@@ -122,6 +130,7 @@ export const useFilesStore = defineStore('files', () => {
   return {
     files,
     documents,
+    clear,
     watchStatus,
     loading,
     scanning,
