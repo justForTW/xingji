@@ -124,7 +124,6 @@ fn generate_version_file_copies_version_and_moves_previous() {
     assert_eq!(std::fs::read_to_string(&p2).unwrap(), "第二版-更长");
     assert!(!p1.exists(), "上一版本副本应移出工作目录");
     let moved = w
-        .join("01-任务要求")
         .join("99-历史版本")
         .join(format!("note_{today}_v1.txt"));
     assert!(moved.exists(), "上一版本副本应移入 99-历史版本: {}", moved.display());
@@ -143,6 +142,44 @@ fn generate_version_file_copies_version_and_moves_previous() {
         .expect("生成副本应出现在文件列表");
     assert!(gen_file.document_id.is_none(), "生成副本不应自动建文档");
     assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 2, "版本链不应被副本影响");
+}
+
+#[test]
+fn generate_version_file_manual_label_not_auto_versioned() {
+    let (conn, _root) = setup();
+    let t = mk(&conn, "手动标签");
+    let w = ws_path(&conn, t.id);
+    let f = w.join("03-过程材料").join("报告.txt");
+    std::fs::write(&f, "初稿").unwrap();
+    scan(&conn, t.id);
+    let fid = fid_by_name(&conn, t.id, "报告.txt");
+    let doc = file::list_files(&conn, t.id, None, None, false).unwrap().into_iter().find(|x| x.id == fid).unwrap().document_id.unwrap();
+    // 手动标记关键版本 V0.4（大写 V + 小数，旧 is_generated_copy 漏判的场景）
+    let mv = version::mark_version(&conn, doc, Some(fid), None, "V0.4", None, None).unwrap();
+    let docs_before: i64 = conn.query_row("SELECT COUNT(*) FROM document WHERE task_id=?1", [t.id], |r| r.get(0)).unwrap();
+
+    let r = version::generate_version_file(&conn, mv.id).unwrap();
+    let copy = w.join("03-过程材料").join("报告_V0.4.txt");
+    assert!(copy.exists(), "手动标签副本应生成在源文件目录");
+    assert_eq!(r.file_name, "报告_V0.4.txt");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "初稿");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "初稿", "原文件不变");
+
+    // 副本不自动版本化：document_id=null，不新建文档
+    let files = file::list_files(&conn, t.id, None, None, false).unwrap();
+    let gen = files.iter().find(|x| x.relative_path == "03-过程材料/报告_V0.4.txt").expect("副本应登记");
+    assert!(gen.document_id.is_none(), "手动标签副本不应自动建文档");
+    let docs_after: i64 = conn.query_row("SELECT COUNT(*) FROM document WHERE task_id=?1", [t.id], |r| r.get(0)).unwrap();
+    assert_eq!(docs_after, docs_before, "手动标签副本不应新建文档");
+
+    // 内容不同再生成 → _2 后缀，仍不自动版本化
+    std::fs::write(&copy, "不同内容").unwrap();
+    let r2 = version::generate_version_file(&conn, mv.id).unwrap();
+    assert_eq!(r2.file_name, "报告_V0.4_2.txt");
+    assert!(w.join("03-过程材料").join("报告_V0.4_2.txt").exists());
+    let files2 = file::list_files(&conn, t.id, None, None, false).unwrap();
+    let gen2 = files2.iter().find(|x| x.relative_path == "03-过程材料/报告_V0.4_2.txt").expect("后缀副本应登记");
+    assert!(gen2.document_id.is_none(), "冲突后缀副本不应自动建文档");
 }
 
 #[test]

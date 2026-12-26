@@ -13,6 +13,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_search_reminder.sql"),
     include_str!("../migrations/0008_perf_indexes.sql"),
     include_str!("../migrations/0009_perf_covering.sql"),
+    include_str!("../migrations/0010_generated_copy.sql"),
 ];
 
 /// 打开磁盘数据库并完成迁移配置（生产路径由 lib.rs 传入）。

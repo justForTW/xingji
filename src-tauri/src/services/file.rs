@@ -210,9 +210,13 @@ pub fn scan_workspace_sync(
         // 未归组文件自动创建单文件逻辑文档（title=文件名）；不合并多文件，多文件归组仍人工确认（FR-19）。
         // 历史版本目录（99-历史版本/）下的文件只登记，不自动生成版本链（避免历史文件被再次版本化）。
         let is_history = rel.starts_with("99-历史版本/") || rel.starts_with("99-历史版本\\");
-        // 手动生成的版本副本（*_YYYY-MM-DD_vN.ext / *_vN.ext）只登记，不自动版本化（task-27）。
+        // 手动生成的版本副本（命名匹配或 generated_copy 标记）只登记，不自动版本化（task-27）。
         let is_copy = is_generated_copy(rel);
-        if !is_history && !is_copy && old_hash.as_deref() != Some(hash.as_str()) {
+        let is_copy_db: bool = conn
+            .query_row("SELECT generated_copy FROM physical_file WHERE id=?1", [file_id], |r| r.get::<_, i64>(0))
+            .map(|v| v != 0)
+            .unwrap_or(false);
+        if !is_history && !is_copy && !is_copy_db && old_hash.as_deref() != Some(hash.as_str()) {
             let doc = match doc_id {
                 Some(d) => d,
                 None => {
@@ -258,8 +262,9 @@ pub fn scan_workspace_sync(
     })
 }
 
-/// 判定「手动生成的版本副本」文件名：stem 以 `_v<数字>` 结尾
-/// （覆盖 `*_YYYY-MM-DD_vN.ext` 与 `*_vN.ext`）。这类文件 scan 只登记，不自动版本化。
+/// 判定「手动生成的版本副本」文件名：stem 含 `_v<数字>` 或 `_V<数字>(.<数字>)?` 版本后缀
+/// （可带 `_<数字>` 冲突后缀，如 `报告_2026-12-25_v1`、`报告_v1_2`、`报告_V0.4`、`报告_V0.4_2`）。
+/// 这类文件 scan 只登记，不自动版本化。任意手动标签另由 physical_file.generated_copy 标记兜底。
 pub(crate) fn is_generated_copy(rel: &str) -> bool {
     let name = Path::new(rel)
         .file_name()
@@ -269,13 +274,61 @@ pub(crate) fn is_generated_copy(rel: &str) -> bool {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    match stem.rfind("_v") {
-        Some(pos) => {
-            let suffix = &stem[pos + 2..];
-            !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit())
-        }
+    let lower = stem.to_lowercase();
+    match lower.rfind("_v") {
+        Some(pos) => is_version_suffix(&stem[pos + 2..]),
         None => false,
     }
+}
+
+/// 版本后缀：`<digits>(.<digits>)?` 可带 trailing `_<digits>`。
+fn is_version_suffix(s: &str) -> bool {
+    let core = match s.rfind('_') {
+        Some(p) if !s[p + 1..].is_empty() && s[p + 1..].chars().all(|c| c.is_ascii_digit()) => &s[..p],
+        _ => s,
+    };
+    let mut parts = core.split('.');
+    let major = parts.next().unwrap_or("");
+    if major.is_empty() || !major.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    match parts.next() {
+        None => true,
+        Some(minor) => !minor.is_empty() && minor.chars().all(|c| c.is_ascii_digit()) && parts.next().is_none(),
+    }
+}
+
+/// 登记手动生成的版本副本：generated_copy=1、document_id=NULL（scan 据此跳过自动版本化）。
+pub(crate) fn register_generated_copy(conn: &Connection, ws_id: i64, rel: &str, abs: &Path) -> Result<i64> {
+    let hash = cas::hash_file(abs)?;
+    let meta = std::fs::metadata(abs)?;
+    let size = meta.len() as i64;
+    let mtime = mtime_str(&meta);
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM physical_file WHERE workspace_id=?1 AND relative_path=?2",
+            params![ws_id, rel],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let file_id = match existing {
+        Some(id) => {
+            conn.execute(
+                "UPDATE physical_file SET hash=?1, size=?2, mtime=?3, state='active', generated_copy=1, document_id=NULL WHERE id=?4",
+                params![hash, size, mtime, id],
+            )?;
+            id
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO physical_file(workspace_id, relative_path, hash, size, mtime, state, generated_copy, document_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'active', 1, NULL)",
+                params![ws_id, rel, hash, size, mtime],
+            )?;
+            conn.last_insert_rowid()
+        }
+    };
+    Ok(file_id)
 }
 
 /// 返回 (file_id, document_id, old_hash)。
