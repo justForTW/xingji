@@ -37,7 +37,8 @@ case "$PLATFORM" in
     # 下载 Windows Node（与 spike 同版本），产出 node-vendor.exe
     ZIP="$PKG/node-win.zip"
     curl -L --fail -o "$ZIP" "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-win-x64.zip"
-    ( cd "$PKG" && unzip -o -q node-win.zip && cp "node-$NODE_VERSION-win-x64/node.exe" node-vendor.exe && rm -rf "node-$NODE_VERSION-win-x64" node-win.zip )
+    # Windows runner 的 Git Bash 没有 unzip；用 PowerShell Expand-Archive（兼容 zip）
+    ( cd "$PKG" && powershell -NoProfile -Command "Expand-Archive -Path 'node-win.zip' -DestinationPath '.' -Force" && cp "node-$NODE_VERSION-win-x64/node.exe" node-vendor.exe && rm -rf "node-$NODE_VERSION-win-x64" node-win.zip )
     # Windows 预编译：在 Windows runner 上 rebuild 拉取 win 平台 .node
     ( cd "$PKG/vendor-node" && npm rebuild --foreground-scripts )
     # Windows 载体 wrapper（.cmd）：node-vendor.exe 运行 npm 闭包 bin.js
