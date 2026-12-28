@@ -8,6 +8,11 @@
 设计基线：《个人工作管理系统需求规格书 V1.1》《个人工作台_高保真交互原型.html》《开发计划 V1.0》（位于上级目录）。
 新增范围：周期 AI 工作总结（周/月/季度/半年/年，FR-34 扩展）。
 
+## 近期更新（v0.5.3 · Windows 路径修复 + 自定义文件夹）
+- **Windows 修复**：用本地默认应用打开/定位/打开时 `路径不存在：\\?\D:\.../03-过程材料/...`（verbatim 根 + `/` 相对路径混合分隔符 → canonicalize 失败）。Rust 入口统一平台分隔符 + `open_path` 去 `\?\` 前缀 + 前端 `joinFsPath` 按平台拼路径；`ac_v05_win_paths` 加入 Windows CI。
+- **文件中心自定义文件夹**：目录树动态显示工作区实际目录（自定义/嵌套/空目录/计数）；「＋新建文件夹」（名称+位置，支持嵌套）；行内「更多 → 移动到文件夹…」/拖放/新建文件可选自定义目录；`list_folders`/`create_folder` 命令、`move_file`/`create_file` 放开任意目录、`list_files` 前缀精确；任务详情工作文件目录树同步。
+- 测试：前端 67 文件 / 488 用例；Rust 189 passed / 1 ignored；`pnpm build` 零错；CI 产出 `行迹_0.5.3_x64-setup.exe`（`~/Downloads/`）；本地 `.app` 重建 0.5.3。详见 `docs/release/Release-v0.5.3.md`。
+
 ## 近期更新（v0.5.2 · 真机问题修复）
 - 修复周期总结「invalid args 'jobId' for command 'get_job'」：前端兼容 v0.4.1 `EnqueueResult`（数字 jobId + summaryId），按 `summaryId` 轮询 `get_period_summary` 状态；旧/mock `JobHandle` 仍兼容。
 - 修复 AI 侧栏第二轮/重启后续聊「session "3" already exists」：每轮新载体进程在 `session/query` 前先 `session/resume`；新增真实载体两轮 E2E 回归（`e2e_carrier --ignored` 通过）。
@@ -82,4 +87,4 @@ cd src-tauri && cargo tauri dev   # 桌面调试（需 pnpm dev 或 beforeDevCom
 
 ## 迭代路线
 S0 验证+骨架 → S1 任务闭环(AC-01) → S2 文件与版本(AC-02~05,07) → S3 归档备份(AC-06,08) → S4 AI(AC-09~15，含周期总结) → S5 增强发布。
-当前：v0.5.2（深海青前端改版 + 视觉减法与交互精简 + AI 上下文/范围同步 + 真机问题修复；仅推源码不发 Release）。
+当前：v0.5.3（深海青前端改版 + 视觉减法与交互精简 + AI 上下文/范围同步 + 真机问题修复 + 自定义文件夹；仅推源码不发 Release）。
