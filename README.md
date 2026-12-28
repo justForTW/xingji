@@ -13,7 +13,7 @@
 - **版本对比大修**：同文件版本配对（修复多文件逻辑文档跨文件对比）；`.doc`(Word 97-2003) 解析；docx 表格 sdt/嵌套/页眉页脚；pptx 备注/图表/图示/内嵌媒体变化；PDF 文本 diff；图片像素 diff + 旧/新/差异遮罩可视化；跨文件 binary+note 明确提示。
 - **版本中心按文件夹搜逻辑文档**：左栏新增「文件夹」筛选（全部+实际目录含空目录）、文档选项关键词含文件夹/文件名、文档列表联动/空态/自动切换；文档项显示所属文件夹。
 - **任务工作台折叠**：单列 >5 个任务默认折叠为「仅任务名」紧凑行，可「展开全部 N 项 / 折叠为任务名」；折叠行可点击/拖拽换列；独立 COMPACT_STEP 虚拟滚动，不改 TaskCard 高度。
-- 测试：前端 70 文件 / 508 用例；Rust 208 passed / 1 ignored；build 零错；本地 `.app` 0.5.4；CI 产出 `行迹_0.5.4_x64-setup.exe`。详见 `docs/release/Release-v0.5.4.md`。
+- 测试：前端 70 文件 / 508 用例；Rust 208 passed / 1 ignored；build 零错；本地 `.app` 0.5.4；CI run 52279374822 Windows success → `行迹_0.5.4_x64-setup.exe`（`~/Downloads/`）。详见 `docs/release/Release-v0.5.4.md`。
 
 ## 近期更新（v0.5.3 · Windows 路径修复 + 自定义文件夹）
 - **Windows 修复**：用本地默认应用打开/定位/打开时 `路径不存在：\\?\D:\.../03-过程材料/...`（verbatim 根 + `/` 相对路径混合分隔符 → canonicalize 失败）。Rust 入口统一平台分隔符 + `open_path` 去 `\?\` 前缀 + 前端 `joinFsPath` 按平台拼路径；`ac_v05_win_paths` 加入 Windows CI。

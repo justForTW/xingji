@@ -58,7 +58,8 @@
 - **前端：70 文件 / 508 用例**（v0.5.3 为 67/488；+20：`kanban-collapse` 7、`versions-multifile-diff` 9、`ac_v054_diff` 相关前端/图片/配对更新等）；`pnpm build` 零错。
 - **Rust：208 passed / 1 ignored**（v0.5.3 189；+19：`ac_v054_diff` 16、summary 3 等；30 test binaries）。
 - 浏览器 QA（1440）：待办列 6 项（新建 4 项后）默认折叠 6 个名称行 + 「展开全部 6 项」；点开 → 6 张完整卡片，切换按钮仍在列表上方可见；再折叠回名称行；版本中心选 `02-参考资料` → 空态「查看全部」；搜索 `03-过程` → 命中报告文档；无横向溢出、0 控制台错误。
-- Windows CI：回归列表加入 `ac_v054_diff`；`ac_v054_diff` 覆盖 .doc/docx 表格/pptx 媒体/PDF/图片/跨文件 guard，跨平台安全。
+- **CI**：run `52279374822` 的 **Windows job success**（回归列表已加 `ac_v054_diff`；覆盖 .doc/docx 表格/pptx 媒体/PDF/图片/跨文件 guard），产出 `xingji-windows` artifact → **`行迹_0.5.4_x64-setup.exe`（133MB）**。该 run 的 macOS job 因 GitHub macOS runner 排队 15 分钟被取消（容量问题，非代码；本地 macOS 全量测试 + `.app` 构建通过；已触发 attempt 2 重跑）。
+- **exe**：`~/Downloads/行迹_0.5.4_x64-setup.exe`（另存 `Desktop/P/行迹安装包/v0.5.4/nsis/`）；本地 `.app` 重建为 v0.5.4（625.90 MiB，18:53）。
 - 真机验证：Windows 安装后 AI 对话不再弹 cmd；版本对比选同文件版本可看表格/PPT/图片差异；`.doc` 可文本对比；task 多时看板折叠。
 
 ## 产物
