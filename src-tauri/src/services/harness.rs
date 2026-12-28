@@ -6,6 +6,39 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+/// Windows：隐藏控制台窗口（CREATE_NO_WINDOW）。载体在 Windows 上是
+/// `dsh-node-wrapper.cmd`（cmd.exe 启动 node-vendor）；不隐藏会弹出一个 cmd.exe 窗口，
+/// 用户关闭该窗口会杀掉 Node 载体 → 对话失败。DSH 的 MCP 子进程自身已 windowsHide。
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(windows)]
+fn hide_console_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+#[cfg(not(windows))]
+fn hide_console_window(_cmd: &mut Command) {}
+
+/// 结束载体进程树：Windows 下 child 是 cmd.exe 壳，node 子进程需 `/T` 一并结束，
+/// 否则取消/结束时可能残留 node 进程。其他平台直接 kill。
+fn terminate_carrier(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let pid = child.id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/PID", pid.as_str(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// 适配器规范化事件（事件级流式，无 token 级，见 DECISION-001）。
 #[derive(Debug, Clone)]
 pub enum CarrierEvent {
@@ -279,6 +312,8 @@ impl Carrier for ProcessCarrier {
         if !self.config.cwd.is_empty() {
             cmd.current_dir(&self.config.cwd);
         }
+        // v0.5.4：Windows 隐藏载体 cmd 窗口（否则 AI 对话弹 cmd.exe，关闭即对话失败）。
+        hide_console_window(&mut cmd);
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -376,7 +411,7 @@ impl Carrier for ProcessCarrier {
     fn cancel(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
         if let Some(child) = self.child.as_mut() {
-            let _ = child.kill();
+            terminate_carrier(child);
         }
     }
 
@@ -388,8 +423,7 @@ impl Carrier for ProcessCarrier {
 impl Drop for ProcessCarrier {
     fn drop(&mut self) {
         if let Some(child) = self.child.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
+            terminate_carrier(child);
         }
     }
 }

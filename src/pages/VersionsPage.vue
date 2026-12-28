@@ -45,6 +45,8 @@ const versionsStore = useVersionsStore()
 
 const taskId = ref<number | null>(null)
 const documentId = ref<number | null>(null)
+/** v0.5.4：按文件夹筛选逻辑文档（null=全部文件夹）；文档选项 keywords 也含文件夹/文件名，搜索框可直接搜。 */
+const folderFilter = ref<string | null>(null)
 
 // 从文件「版本」跳转：携带 documentId / fileId，选中对应逻辑文档并定位该文件的版本行（只滚动，不高亮）
 const pendingDocId = ref<number | null>(null)
@@ -425,18 +427,118 @@ const taskOptions = computed<SelectOption[]>(() =>
   })),
 )
 
-/** 逻辑文档选择：可搜索；无文档时返回空列表，交由 AppSelect 展示空态（有文档时保留「选择文档」null 项）。 */
+/** 文件相对路径的父目录：`03-过程材料/a.docx` → `03-过程材料`；根级文件 → ''。 */
+function relFolder(relativePath: string): string {
+  const rel = relativePath.replace(/\\/g, '/')
+  const i = rel.lastIndexOf('/')
+  return i > 0 ? rel.slice(0, i) : ''
+}
+
+/** 文档 → 所含文件所在文件夹集合（含嵌套；用于按文件夹筛选与搜索）。 */
+const docFolders = computed<Record<number, string[]>>(() => {
+  const map: Record<number, Set<string>> = {}
+  for (const f of filesStore.files) {
+    if (f.documentId == null) continue
+    const dir = relFolder(f.relativePath)
+    if (!dir) continue
+    ;(map[f.documentId] ??= new Set()).add(dir)
+  }
+  const out: Record<number, string[]> = {}
+  for (const [id, dirs] of Object.entries(map)) out[Number(id)] = [...dirs].sort()
+  return out
+})
+
+/** 文档 → 所含文件名（搜索框可按文件名搜到逻辑文档）。 */
+const docFileNames = computed<Record<number, string[]>>(() => {
+  const map: Record<number, Set<string>> = {}
+  for (const f of filesStore.files) {
+    if (f.documentId == null) continue
+    ;(map[f.documentId] ??= new Set()).add(f.name)
+  }
+  const out: Record<number, string[]> = {}
+  for (const [id, names] of Object.entries(map)) out[Number(id)] = [...names]
+  return out
+})
+
+/** 文件夹筛选项：包含逻辑文档的目录及其祖先（选父目录即覆盖其子目录里的文档）。 */
+const documentFolders = computed<string[]>(() => {
+  const dirs = new Set<string>()
+  // 真实目录（含空目录/无文档目录）优先来自 list_folders；选中无文档目录时显示空态与「查看全部」。
+  for (const f of filesStore.folders) dirs.add(f.path)
+  for (const list of Object.values(docFolders.value)) {
+    for (const d of list) {
+      let cur = d
+      while (cur) {
+        dirs.add(cur)
+        const i = cur.lastIndexOf('/')
+        if (i <= 0) break
+        cur = cur.slice(0, i)
+      }
+    }
+  }
+  return [...dirs].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+})
+
+const folderOptions = computed<SelectOption[]>(() => [
+  { value: null, label: '全部文件夹', description: '不按文件夹筛选', icon: 'folder' },
+  ...documentFolders.value.map((d) => ({
+    value: d,
+    label: d,
+    description: d.includes('/') ? '子文件夹' : '文件夹',
+    icon: 'folder' as const,
+    keywords: [d],
+  })),
+])
+
+function folderIncludes(filter: string, dir: string): boolean {
+  return dir === filter || dir.startsWith(filter + '/')
+}
+
+/** 当前文件夹筛选后的逻辑文档（全部文件夹 / 父目录含子目录）。 */
+const filteredDocuments = computed(() => {
+  const filter = folderFilter.value
+  if (!filter) return filesStore.documents
+  return filesStore.documents.filter((d) =>
+    (docFolders.value[d.id] ?? []).some((dir) => folderIncludes(filter, dir)),
+  )
+})
+
+function docFolderLabel(id: number): string {
+  const dirs = docFolders.value[id] ?? []
+  if (dirs.length === 0) return '根目录'
+  return dirs.length === 1 ? dirs[0] : `${dirs[0]} 等 ${dirs.length} 个目录`
+}
+
+function clearFolderFilter() {
+  folderFilter.value = null
+  if (documentId.value == null) documentId.value = filesStore.documents[0]?.id ?? null
+}
+
+watch(folderFilter, (filter) => {
+  if (filter == null) return
+  const list = filteredDocuments.value
+  if (documentId.value != null && list.some((d) => d.id === documentId.value)) return
+  // 当前文档不在所选文件夹内：自动切到该文件夹的首个逻辑文档（无则清空，显示空态）。
+  documentId.value = list[0]?.id ?? null
+})
+
+/** 逻辑文档选择：可搜索（标题 / 文件夹 / 文件名）；无文档或文件夹筛选为空时返回空列表交 AppSelect 空态。 */
 const documentOptions = computed<SelectOption[]>(() => {
-  if (filesStore.documents.length === 0) return []
+  if (filteredDocuments.value.length === 0) return []
   return [
     { value: null, label: '选择文档', description: '暂不选择逻辑文档' },
-    ...filesStore.documents.map((d) => ({
-      value: d.id,
-      label: d.title,
-      description: `${d.fileCount} 个文件 · ${d.versionCount} 个版本`,
-      icon: 'doc',
-      keywords: [d.title],
-    })),
+    ...filteredDocuments.value.map((d) => {
+      const folders = docFolders.value[d.id] ?? []
+      const files = docFileNames.value[d.id] ?? []
+      return {
+        value: d.id,
+        label: d.title,
+        description: `${folders.length ? folders.join(' / ') + ' · ' : ''}${d.fileCount} 个文件 · ${d.versionCount} 个版本`,
+        icon: 'doc',
+        // 搜索框按标题、文件夹、文件名都能搜到（“按不同文件夹搜索”）
+        keywords: [d.title, ...folders, ...files],
+      }
+    }),
   ]
 })
 
@@ -504,6 +606,7 @@ async function refreshSummaryDetail(id: number) {
 
 watch(taskId, async (id) => {
   documentId.value = null
+  folderFilter.value = null
   compareOpen.value = false
   customCompareOpen.value = false
   moreOpen.value = false
@@ -527,6 +630,7 @@ watch(taskId, async (id) => {
     tasksStore.fetchTask(id),
     filesStore.fetchDocuments(id),
     filesStore.fetchFiles(id, undefined, undefined, true),
+    filesStore.fetchFolders(id).catch(() => undefined),
   ])
   if (filesStore.documents.length === 0) return
   // 从搜索结果带入的版本：定位所属文档并打开版本详情
@@ -1049,6 +1153,7 @@ async function refreshVersionsAuto() {
   const id = taskId.value
   if (id == null) return
   await filesStore.fetchDocuments(id)
+  await filesStore.fetchFolders(id).catch(() => undefined)
   const wanted = documentId.value
   if (wanted == null || !filesStore.documents.some((d) => d.id === wanted)) {
     documentId.value = filesStore.documents[0]?.id ?? null
@@ -1199,6 +1304,23 @@ async function refreshAfterDocChange(keepDocId: number) {
           />
         </div>
         <div class="vfield">
+          <label class="vfield-label" for="versions-folder-select">文件夹</label>
+          <AppSelect
+            id="versions-folder-select"
+            v-model="folderFilter"
+            class="folder-select"
+            :options="folderOptions"
+            searchable
+            aria-label="文件夹"
+            search-placeholder="搜索文件夹…"
+            placeholder="全部文件夹"
+            empty-text="暂无文件夹"
+            empty-hint="当前任务还没有含文档的文件夹"
+            :panel-width="300"
+            :max-height="300"
+          />
+        </div>
+        <div class="vfield">
           <label class="vfield-label" for="versions-doc-select">逻辑文档</label>
           <AppSelect
             id="versions-doc-select"
@@ -1207,11 +1329,17 @@ async function refreshAfterDocChange(keepDocId: number) {
             :options="documentOptions"
             searchable
             aria-label="逻辑文档"
-            search-placeholder="搜索文档标题…"
+            search-placeholder="搜索文档标题、文件夹或文件名…"
             placeholder="选择文档"
             empty-text="暂无可选文档"
-            empty-hint="当前任务还没有逻辑文档；可以先去文件中心，把相关材料归组为逻辑文档。"
-            :panel-width="330"
+            :empty-hint="
+              filesStore.documents.length === 0
+                ? '当前任务还没有逻辑文档；可以先去文件中心，把相关材料归组为逻辑文档。'
+                : folderFilter
+                  ? '该文件夹暂无匹配的逻辑文档；可切换文件夹，或选择「全部文件夹」。'
+                  : '当前任务还没有逻辑文档；可以先去文件中心，把相关材料归组为逻辑文档。'
+            "
+            :panel-width="360"
             :max-height="320"
           />
         </div>
@@ -1224,11 +1352,17 @@ async function refreshAfterDocChange(keepDocId: number) {
       <section v-if="filesStore.documents.length" class="vdocs">
         <div class="vside-title">
           <span>文档</span>
-          <small class="vside-count">{{ filesStore.documents.length }}</small>
+          <small class="vside-count" :title="folderFilter ? `当前文件夹 ${filteredDocuments.length} / 全部 ${filesStore.documents.length}` : `共 ${filesStore.documents.length} 个逻辑文档`">
+            {{ filteredDocuments.length }}<template v-if="folderFilter"> / {{ filesStore.documents.length }}</template>
+          </small>
         </div>
-        <div class="doclist">
+        <div v-if="filteredDocuments.length === 0" class="vhist-empty vfolders-empty">
+          当前文件夹暂无逻辑文档
+          <button type="button" class="vfolders-clear" @click="clearFolderFilter">查看全部</button>
+        </div>
+        <div v-else class="doclist">
           <button
-            v-for="d in filesStore.documents"
+            v-for="d in filteredDocuments"
             :key="d.id"
             type="button"
             class="docitem"
@@ -1240,7 +1374,7 @@ async function refreshAfterDocChange(keepDocId: number) {
             <span class="docico" aria-hidden="true"><AppIcon name="file-text" :size="15" /></span>
             <span class="docmain">
               <b :title="d.title">{{ d.title }}</b>
-              <small>{{ currentTask?.code ?? '—' }} · {{ d.versionCount }} 个版本</small>
+              <small :title="(docFolders[d.id] ?? []).join('、') || '根目录'">{{ docFolderLabel(d.id) }} · {{ d.versionCount }} 个版本</small>
             </span>
           </button>
         </div>
@@ -2107,6 +2241,27 @@ async function refreshAfterDocChange(keepDocId: number) {
   padding: 10px 6px 4px;
   font-size: 12px;
   line-height: 1.6;
+}
+.vfolders-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vfolders-clear {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary-strong);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.vfolders-clear:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 
 /* —— 右栏：文档标题 / 关联任务 / 修改说明 / 版本操作 —— */
