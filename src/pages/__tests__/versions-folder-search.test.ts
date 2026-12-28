@@ -11,8 +11,6 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { resetMockDb } from '@/api/mock'
 import { client } from '@/api/client'
-import { useToasts } from '@/components/toast'
-import ToastHost from '@/components/ToastHost.vue'
 import VersionsPage from '@/pages/VersionsPage.vue'
 import { pickAppOption } from './app-controls'
 
@@ -87,7 +85,6 @@ describe('VersionsPage 逻辑文档 · 按文件夹搜索（v0.5.4）', () => {
   beforeEach(async () => {
     resetMockDb()
     setActivePinia(createPinia())
-    useToasts().clear?.()
     // 准备：把 02-参考资料 的 pptx 归组为第二个逻辑文档；再建一个空文件夹
     await client.group_files({ fileIds: [4], title: '智能研发工作台方案' })
     await client.create_folder({ taskId: 1, name: '2027年汇报' })
