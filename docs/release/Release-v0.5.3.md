@@ -15,7 +15,7 @@
 - `open_path` 交给系统默认应用前用 `path_for_shell_open` 去掉 `\\?\` 前缀（`\\?\UNC\...` 还原为 `\\...`）。
 - 前端新增 `src/lib/fsPath.ts` 的 `joinFsPath`（按 base 形态选择 `\` / `/`）：用于 FilesPage `openFile/locateFile/openInLocal/absFilePath`、VersionsPage 文档路径/AI scope/本地打开、TaskDetail 打开文件与定位。
 - 测试：Rust `path_input_tests` 2 例（verbatim 混合路径归一化 / 去前缀）；`ac_v05_win_paths` 1 例（模拟前端混合路径 → `is_path_allowed`、`check_path`、AI paths scope 选中文件允许/兄弟文件拒绝/所属任务可见）已加入 Windows CI；前端 `fsPath.test.ts` 3 例。
-- **Windows CI 验证**：GitHub Actions run `52247210265` 的 Windows job **success**（含 `ac_v05_win_paths`，产出 `xingji-windows` artifact；该 run 的 macOS job 因 runner 排队 15 分钟被取消，属容量问题，本地 macOS 全量已通过）。
+- **CI 验证**：最终 **run `52249888526` 全部成功（Windows + macOS jobs success）**，Windows 回归含 `ac_v05_win_paths` 与 `ac_v05_folders`，产出 `xingji-windows`（`行迹_0.5.3_x64-setup.exe`）与 `xingji-macos` artifacts；此前 run `52247210265` 的 Windows job 已先行通过（macOS job 当时因 runner 排队 15 分钟被取消，属容量问题）。
 
 ## 新功能：文件中心 · 自定义文件夹
 
@@ -41,7 +41,7 @@
 - **前端 67 文件 / 488 用例**（v0.5.2 为 65 / 467；+18，含 `files-folders.test.ts` 14 例、`fsPath.test.ts` 3 例）；**Rust 189 passed / 1 ignored**（+12，含 `ac_v05_folders` 9 例、`ac_v05_win_paths` 1、`path_input_tests` 2）；`pnpm build` 零错。
 - **浏览器交互 QA**（1440，mock 预览）：初始树仍显示 01~04 + 计数；新建 `2027年汇报` → 树出现并选中、toast「已新建文件夹」；新建 `2027年汇报/02-汇报附件` → 嵌套缩进显示；空目录显示空态；「全部」→ 首行「更多」→ 移动到文件夹… → 目标列表排除当前 `03-过程材料` 且含 `2027年汇报` → 确认 → toast「已移动到「2027年汇报」（保留文档归组）」；计数 `03-过程材料 2` / `2027年汇报 1`；选中自定义目录显示该文件。无横向溢出、0 控制台错误。
 - 截图：`docs/assets/screenshots/v053/`（`before-files.png`、`after-folders-created.png`、`after-folders-nested.png`、`after-folders-custom-selected.png`）；落地页 `files.png` 同步更新。
-- **exe**：最终 CI 的 `xingji-windows` artifact → `nsis/行迹_0.5.3_x64-setup.exe`（下载到 `~/Downloads/行迹_0.5.3_x64-setup.exe` 与 `Desktop/P/行迹安装包/v0.5.3/`）；本地 `.app` 重建为 v0.5.3。
+- **exe**：CI run `52249888526` 的 `xingji-windows` artifact → `行迹_0.5.3_x64-setup.exe`（132MB，已下载到 `~/Downloads/行迹_0.5.3_x64-setup.exe` 与 `Desktop/P/行迹安装包/v0.5.3/nsis/`）；`xingji-macos` artifact 亦成功；本地 `.app` 重建为 v0.5.3（624.31 MiB）。
 - 未签名安装包，Windows SmartScreen 可能提示「未知发布者」，属正常。
 
 ---

@@ -11,7 +11,7 @@
 ## 近期更新（v0.5.3 · Windows 路径修复 + 自定义文件夹）
 - **Windows 修复**：用本地默认应用打开/定位/打开时 `路径不存在：\\?\D:\.../03-过程材料/...`（verbatim 根 + `/` 相对路径混合分隔符 → canonicalize 失败）。Rust 入口统一平台分隔符 + `open_path` 去 `\?\` 前缀 + 前端 `joinFsPath` 按平台拼路径；`ac_v05_win_paths` 加入 Windows CI。
 - **文件中心自定义文件夹**：目录树动态显示工作区实际目录（自定义/嵌套/空目录/计数）；「＋新建文件夹」（名称+位置，支持嵌套）；行内「更多 → 移动到文件夹…」/拖放/新建文件可选自定义目录；`list_folders`/`create_folder` 命令、`move_file`/`create_file` 放开任意目录、`list_files` 前缀精确；任务详情工作文件目录树同步。
-- 测试：前端 67 文件 / 488 用例；Rust 189 passed / 1 ignored；`pnpm build` 零错；CI 产出 `行迹_0.5.3_x64-setup.exe`（`~/Downloads/`）；本地 `.app` 重建 0.5.3。详见 `docs/release/Release-v0.5.3.md`。
+- 测试：前端 67 文件 / 488 用例；Rust 189 passed / 1 ignored；`pnpm build` 零错；CI run 52249888526 全绿（Windows+macOS）并产出 `行迹_0.5.3_x64-setup.exe`（`~/Downloads/`）；本地 `.app` 重建 0.5.3。详见 `docs/release/Release-v0.5.3.md`。
 
 ## 近期更新（v0.5.2 · 真机问题修复）
 - 修复周期总结「invalid args 'jobId' for command 'get_job'」：前端兼容 v0.4.1 `EnqueueResult`（数字 jobId + summaryId），按 `summaryId` 轮询 `get_period_summary` 状态；旧/mock `JobHandle` 仍兼容。
