@@ -139,11 +139,13 @@ fn walk_dir(
         if ft.is_dir() {
             walk_dir(root, &path, out, skip_prefix, rules)?;
         } else if ft.is_file() {
+            // v0.5.2：DB/SQL/前端统一用 `/` 分隔（与 create_file/move_file 的构造一致）。
+            // Windows 下 strip_prefix 得到 `\`，不规范化会导致 create_file 查不到扫描记录。
             let rel = path
                 .strip_prefix(root)
                 .map_err(|_| AppError::Internal("路径 strip 失败".into()))?
                 .to_string_lossy()
-                .into_owned();
+                .replace(std::path::MAIN_SEPARATOR, "/");
             out.push((rel, path.to_string_lossy().into_owned()));
         }
     }
@@ -211,7 +213,8 @@ fn normalize_rel(rel: &Path) -> Option<String> {
     if !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
         return None;
     }
-    Some(rel.to_string_lossy().into_owned())
+    // 统一 `/` 分隔（Windows 下为 `\`）；DB 查询、SQL 拼接与前端均按 `/` 约定。
+    Some(rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
 /// 把绝对路径解析为 workspace root 内的相对路径；不在 root 内（或就是 root 自身）返回 None。
@@ -1240,4 +1243,25 @@ fn write_xlsx_template(abs: &Path, text: &str) -> Result<()> {
         ("xl/_rels/workbook.xml.rels", wb_rels.to_string()),
         ("xl/worksheets/sheet1.xml", sheet),
     ])
+}
+
+#[cfg(test)]
+mod rel_separator_tests {
+    use super::{normalize_rel, rel_under_root};
+
+    /// v0.5.2 Windows 回归：相对路径写入 DB 前必须统一为 `/`（与 create_file/move_file 一致）。
+    #[test]
+    fn relative_paths_use_forward_slash_on_all_platforms() {
+        let rel = normalize_rel(&std::path::Path::new("01-任务要求").join("a.txt")).unwrap();
+        assert_eq!(rel, "01-任务要求/a.txt");
+        assert!(!rel.contains('\\'));
+
+        let root = std::env::temp_dir().join(format!("xingji-rel-sep-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(root.join("02-参考资料"));
+        let f = root.join("02-参考资料").join("b.txt");
+        std::fs::write(&f, b"x").unwrap();
+        let r = rel_under_root(&root.to_string_lossy(), &f).unwrap();
+        assert_eq!(r, "02-参考资料/b.txt");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

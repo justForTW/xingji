@@ -183,7 +183,7 @@ pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<Gener
     // 预登记副本为生成副本（generated_copy=1, document_id=NULL），使结尾 scan 跳过自动版本化（任意手动标签均适用）
     let copy_rel = target
         .strip_prefix(Path::new(&root))
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(|p| p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
         .unwrap_or_else(|_| target.to_string_lossy().into_owned());
     let _ = file::register_generated_copy(conn, ws_id, &copy_rel, &target);
 
@@ -624,7 +624,7 @@ fn register_restored_file(
             .strip_prefix(Path::new(root))
             .ok()
             .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| (*ws_id, p.to_string_lossy().into_owned()))
+            .map(|p| (*ws_id, p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")))
     }) else {
         return Ok(None);
     };
