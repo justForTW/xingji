@@ -97,7 +97,10 @@ mod path_input_tests {
         assert_eq!(strip_windows_verbatim(r"\\?\D:\x\汇报.pptx"), r"D:\x\汇报.pptx");
         assert_eq!(strip_windows_verbatim(r"\\?\UNC\srv\share\x"), r"\\srv\share\x");
         assert_eq!(strip_windows_verbatim(r"D:\x"), r"D:\x");
-        // 非 Windows 下 `/` 保持（路径字面里 `\` 原样保留）
+        // 平台相关：Windows 把 `/` 归一为 `\`；macOS/Linux 原样保留。
+        #[cfg(windows)]
+        assert_eq!(path_for_shell_open(r"D:\x/y"), r"D:\x\y");
+        #[cfg(not(windows))]
         assert_eq!(path_for_shell_open(r"D:\x/y"), r"D:\x/y");
     }
 }
