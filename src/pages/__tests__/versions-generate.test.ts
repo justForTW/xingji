@@ -60,12 +60,14 @@ function versionRow(wrapper: ReturnType<typeof mount>, label: string) {
 }
 
 async function clickGenerate(wrapper: ReturnType<typeof mount>, label: string) {
-  // 版本中心（左右分栏）：先点选版本历史行 → 右栏对目标版本「生成文件」
+  // 版本中心（左右分栏）：先点选版本历史行 → 右栏「更多」菜单中的「生成文件」
   const pair = wrapper.find(`.vpair[data-to-label="${label}"]`)
   if (pair.exists()) {
     await pair.trigger('click')
     for (let i = 0; i < 4; i++) await flushPromises()
-    const gen = wrapper.findAll('.vops button').find((b) => b.text() === '生成文件')
+    await wrapper.find('button[aria-label="更多版本操作"]').trigger('click')
+    await flushPromises()
+    const gen = wrapper.findAll('.vmore-menu [role="menuitem"]').find((b) => b.text() === '生成文件')
     if (!gen) throw new Error(`右栏「生成文件」按钮未找到：${label}`)
     await gen.trigger('click')
   } else {
@@ -209,8 +211,12 @@ describe('S7 版本中心 —— 生成文件', () => {
       { timeout: 1500, interval: 30 },
     )
     expect(spy).toHaveBeenCalledWith(4)
-    expect(wrapper.findAll('button').some((b) => b.text() === '生成文件')).toBe(true)
-    expect(wrapper.findAll('button').some((b) => b.text() === '生成中…')).toBe(false)
+    // 失败后菜单项恢复可点（重新展开「更多」查看）
+    await wrapper.find('button[aria-label="更多版本操作"]').trigger('click')
+    await flushPromises()
+    const items = wrapper.findAll('.vmore-menu [role="menuitem"]').map((b) => b.text())
+    expect(items).toContain('生成文件')
+    expect(items).not.toContain('生成中…')
     wrapper.unmount()
   })
 
@@ -219,7 +225,10 @@ describe('S7 版本中心 —— 生成文件', () => {
     // 点选最早版本 V0.1（无前一版本）→ 右栏「生成文件」置灰
     await wrapper.find('.vpair[data-to-label="V0.1"]').trigger('click')
     for (let i = 0; i < 4; i++) await flushPromises()
-    const gen = wrapper.find('.vops .vop-gen')
+    await wrapper.find('button[aria-label="更多版本操作"]').trigger('click')
+    await flushPromises()
+    const gen = wrapper.findAll('.vmore-menu [role="menuitem"]').find((b) => b.text() === '生成文件')!
+    expect(gen).toBeTruthy()
     expect(gen.text()).toBe('生成文件')
     expect(gen.attributes('disabled')).toBeDefined()
     expect(gen.attributes('title')).toContain('没有上一版本')

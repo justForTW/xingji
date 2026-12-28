@@ -72,7 +72,20 @@ const modelOptions = computed(() =>
   })),
 )
 const modelReady = computed(() => enabledModels.value.length > 0)
-const canRegenerate = computed(() => chat.messages.some((m) => m.role === 'user'))
+/** 最后一条 AI 回答：重新生成的入口跟随它，而不是放在输入区。 */
+const lastAssistantId = computed<number | null>(() => {
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    const m = chat.messages[i]
+    if (m.role === 'assistant') return m.id
+  }
+  return null
+})
+const canRegenerate = computed(
+  () =>
+    !chat.running &&
+    chat.messages.some((m) => m.role === 'user') &&
+    lastAssistantId.value != null,
+)
 
 /** 顶部「当前范围」胶囊：把当前选择翻译成一句短标签。 */
 const scopeSummary = computed(() => {
@@ -669,6 +682,22 @@ function roleLabel(m: ChatMessage): string {
                 <AppIcon name="arrow-up-right" :size="15" class="refgo" />
               </button>
             </div>
+
+            <div
+              v-if="m.role === 'assistant' && m.id === lastAssistantId && canRegenerate"
+              class="msg-actions"
+            >
+              <button
+                type="button"
+                class="ghost regen-btn"
+                aria-label="重新生成"
+                title="重新生成"
+                :disabled="!modelReady"
+                @click="regenerate"
+              >
+                <AppIcon name="refresh-cw" :size="14" />重新生成
+              </button>
+            </div>
           </div>
         </div>
 
@@ -711,15 +740,6 @@ function roleLabel(m: ChatMessage): string {
               <AppIcon name="send" :size="14" /> 发送
             </button>
             <button v-else type="button" class="danger stop-btn" @click="stop">停止</button>
-            <button
-              v-if="!chat.running"
-              type="button"
-              class="regen-btn"
-              :disabled="!modelReady || !canRegenerate"
-              @click="regenerate"
-            >
-              重新生成
-            </button>
           </div>
 
           <!-- 范围细分 -->
@@ -1368,9 +1388,28 @@ function roleLabel(m: ChatMessage): string {
 .stop-btn {
   padding: 7px 14px;
 }
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+}
 .regen-btn {
-  padding: 7px 12px;
-  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: -8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.regen-btn:hover {
+  color: var(--primary-strong);
+}
+.regen-btn:disabled {
+  opacity: 0.5;
 }
 .scoperow {
   display: flex;

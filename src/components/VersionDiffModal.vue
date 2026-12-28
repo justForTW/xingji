@@ -78,9 +78,6 @@ function prefix(t: DiffBlock['type']): string {
     <template v-else-if="diff">
       <div class="dhead">
         <span class="tag" :class="isBinary ? 'high' : ''">{{ isBinary ? '二进制文件 · 仅元数据差异' : '文本段落对比' }}</span>
-        <span class="ver">{{ fromLabel }}</span>
-        <span class="muted">→</span>
-        <span class="ver">{{ toLabel }}</span>
         <template v-if="!isBinary">
           <span class="count add">＋ 新增 {{ stats.added }}</span>
           <span class="count del">− 删除 {{ stats.deleted }}</span>
@@ -165,11 +162,6 @@ function prefix(t: DiffBlock['type']): string {
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 10px;
-}
-.ver {
-  font-weight: 700;
-  color: var(--text-head);
-  font-size: 14px;
 }
 .count {
   font-size: 11.5px;

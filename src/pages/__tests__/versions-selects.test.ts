@@ -106,10 +106,14 @@ function versionRow(wrapper: ReturnType<typeof mount>, label: string) {
   return wrapper.find(`.vpair[data-to-label="${label}"]`)
 }
 
-/** 右栏目标版本的操作按钮（详情 / 恢复 / 生成文件）。 */
-function versionOp(wrapper: ReturnType<typeof mount>, label: string): HTMLButtonElement {
+/** 右栏「更多」菜单：展开后按文案取菜单项（详情 / 恢复 / 生成文件）。 */
+async function versionOp(wrapper: ReturnType<typeof mount>, label: string): Promise<HTMLButtonElement> {
+  const more = wrapper.find('button[aria-label="更多版本操作"]')
+  if (!more.exists()) throw new Error('右栏「更多」按钮未找到')
+  await more.trigger('click')
+  await flushPromises()
   const root = wrapper.element as HTMLElement
-  const btn = [...root.querySelectorAll<HTMLButtonElement>('.vops button')].find(
+  const btn = [...root.querySelectorAll<HTMLButtonElement>('.vmore-menu [role="menuitem"]')].find(
     (b) => (b.textContent ?? '').trim() === label,
   )
   if (!btn) throw new Error(`版本操作按钮未找到：${label}`)
@@ -171,8 +175,9 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
     await settle(8)
     expect(triggerText('逻辑文档')).toContain('大模型准入培训材料（演示）')
     expect(wrapper.findAll('.vpair')).toHaveLength(2)
-    expect(triggerText('对比基准版本')).toContain('V0.1')
-    expect(triggerText('对比目标版本')).toContain('V1.0')
+    // 版本对由左侧历史驱动（首屏不再有 comparebar 的两个 AppSelect）
+    expect(wrapper.find('button[aria-label="对比基准版本"]').exists()).toBe(false)
+    expect(wrapper.find('.vdiff').text()).toContain('V0.1 → V1.0')
 
     // 文档搜索无匹配 → 面板空态 + 清除搜索恢复全部选项
     const none = await searchOptions('逻辑文档', '不存在的文档')
@@ -190,7 +195,6 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
     await pickAppOption(document.body, '逻辑文档', '选择文档')
     await settle()
     expect(triggerText('逻辑文档')).toBe('选择文档')
-    expect(wrapper.find('.comparebar').exists()).toBe(false)
     expect(wrapper.findAll('.vpair')).toHaveLength(0)
     expect(wrapper.find('.vdiff').exists()).toBe(false)
     expect(wrapper.text()).toContain('未选择逻辑文档')
@@ -203,7 +207,7 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
     expect(triggerText('任务')).toContain('W-027')
     // 无选项时显示 placeholder，而非残留旧文档
     expect(triggerText('逻辑文档')).toBe('选择文档')
-    expect(wrapper.find('.comparebar').exists()).toBe(false)
+    expect(wrapper.find('.vdiff').exists()).toBe(false)
     expect(wrapper.text()).toContain('当前任务暂无逻辑文档')
     expect(wrapper.text()).toContain('前往文件中心将材料归组为逻辑文档')
 
@@ -226,12 +230,27 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
 })
 
 describe('VersionsPage 下拉替换 —— 对比基准 / 对比目标', () => {
-  it('可搜索、保留默认值；选成相同版本时禁用对比且不发起 diff；改回不同版本后恢复并可对比', async () => {
+  async function openCustomCompare(wrapper: ReturnType<typeof mount>) {
+    const btn = wrapper.findAll('.vdiff-tool').find((b) => b.text().includes('自定义对比'))
+    if (!btn) throw new Error('「自定义对比」入口未找到')
+    await btn.trigger('click')
+    await flushPromises()
+  }
+
+  it('「自定义对比」模态可搜索、默认带入当前 pair；相同版本禁用、逆序校验；确认后内联/AI/全屏同步', async () => {
     const { wrapper } = await mountPage()
-    const compareBtn = () => wrapper.find('.comparebar button.primary')
+    const diffSpy = vi.spyOn(client, 'diff_versions')
+    diffSpy.mockClear()
+    // 首屏不再有 comparebar 与常驻的对比 AppSelect
+    expect(wrapper.find('.comparebar').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="对比基准版本"]').exists()).toBe(false)
+
+    await openCustomCompare(wrapper)
+    expect(document.querySelector('.dialog')?.textContent).toContain('自定义对比')
     expect(triggerText('对比基准版本')).toContain('V0.3')
     expect(triggerText('对比目标版本')).toContain('V0.4')
-    expect(compareBtn().attributes('disabled')).toBeUndefined()
+    const startBtn = () => dialogButton(dialogContaining('自定义对比'), '开始对比')
+    expect(startBtn().disabled).toBe(false)
 
     // 目标版本搜索：V0.2（修订稿）
     const targetOpts = await searchOptions('对比目标版本', 'V0.2')
@@ -240,32 +259,45 @@ describe('VersionsPage 下拉替换 —— 对比基准 / 对比目标', () => {
     targetOpts[0].click()
     await flushPromises()
     expect(triggerText('对比目标版本')).toContain('V0.2')
-    expect(compareBtn().attributes('disabled')).toBeUndefined()
 
-    // 基准也选 V0.2 → 相同版本：对比按钮禁用，点击不发起 diff_versions
-    const spy = vi.spyOn(client, 'diff_versions')
+    // 基准也选 V0.2 → 相同版本：开始对比禁用，不发起 diff_versions
     await pickAppOption(document.body, '对比基准版本', 'V0.2')
     await flushPromises()
     expect(triggerText('对比基准版本')).toContain('V0.2')
-    expect(compareBtn().attributes('disabled')).toBeDefined()
-    await compareBtn().trigger('click')
+    expect(startBtn().disabled).toBe(true)
+    startBtn().click()
     await settle(3)
-    expect(spy).not.toHaveBeenCalled()
-    expect(document.querySelector('.dialog')).toBeNull()
+    expect(diffSpy).not.toHaveBeenCalled()
+    expect(document.querySelector('.dialog')).toBeTruthy()
 
-    // 基准改回 V0.1 → 恢复可点；点击对比 → V0.1 → V0.2
+    // 逆序（基准 V0.4 比目标 V0.2 新）→ 校验提示；弹窗不关闭、不发起 diff
+    await pickAppOption(document.body, '对比基准版本', 'V0.4')
+    await flushPromises()
+    startBtn().click()
+    await settle(3)
+    expect(dialogContaining('自定义对比').textContent).toContain('旧版本作为基准')
+    expect(diffSpy).not.toHaveBeenCalled()
+    expect(document.querySelector('.dialog')).toBeTruthy()
+
+    // 基准改回 V0.1 → 确认后 V0.1 → V0.2
     await pickAppOption(document.body, '对比基准版本', 'V0.1')
     await flushPromises()
-    expect(compareBtn().attributes('disabled')).toBeUndefined()
-    await compareBtn().trigger('click')
+    startBtn().click()
     await settle(4)
-    expect(spy).toHaveBeenCalledWith(1, 2)
+    expect(document.querySelector('.dialog')).toBeNull()
+    expect(diffSpy).toHaveBeenCalledWith(1, 2)
+    expect(wrapper.find('.vdiff').text()).toContain('V0.1 → V0.2')
+    expect(wrapper.find('.vai').text()).toContain('V0.1 → V0.2')
+    // 全屏对比使用确认后的同一 pair
+    await wrapper.find('button[aria-label="全屏对比"]').trigger('click')
+    await settle(3)
     expect(document.querySelector('.dialog')?.textContent).toContain('版本对比 · V0.1 → V0.2')
-    spy.mockRestore()
+    diffSpy.mockRestore()
   })
 
-  it('版本选项支持按类型搜索并标记「当前」；行内「对比」同步更新两个 AppSelect', async () => {
+  it('自定义版本选项支持按类型搜索并标记「当前」；点选历史行后再次打开带入当前 pair；非相邻对同源', async () => {
     const { wrapper } = await mountPage()
+    await openCustomCompare(wrapper)
     // 搜索「汇报稿」→ 仅 V0.3
     const opts = await searchOptions('对比基准版本', '汇报稿')
     expect(opts).toHaveLength(1)
@@ -285,17 +317,35 @@ describe('VersionsPage 下拉替换 —— 对比基准 / 对比目标', () => {
     triggerEl('对比基准版本').click()
     await flushPromises()
 
-    // 点选版本历史 V0.2 行 → 基准 V0.1 / 目标 V0.2，下拉与内联正文对比同步
+    // 关闭模态，点选版本历史 V0.2 行 → 内联正文对比同步为 V0.1 → V0.2
+    dialogButton(dialogContaining('自定义对比'), '取消').click()
+    await flushPromises()
     await versionRow(wrapper, 'V0.2').trigger('click')
     await settle(4)
-    expect(triggerText('对比基准版本')).toContain('V0.1')
-    expect(triggerText('对比目标版本')).toContain('V0.2')
     expect(wrapper.find('.vdiff').text()).toContain('V0.1 → V0.2')
     expect(wrapper.find('.vdiff').text()).toContain('（附录）原始调研提纲待补充')
-    // 再点「对比」打开完整对比弹窗
-    await wrapper.find('.comparebar button.primary').trigger('click')
+
+    // 再次打开自定义对比：默认带入当前 pair（V0.1 → V0.2），改为非相邻 V0.1 → V0.3
+    await openCustomCompare(wrapper)
+    expect(triggerText('对比基准版本')).toContain('V0.1')
+    expect(triggerText('对比目标版本')).toContain('V0.2')
+    await pickAppOption(document.body, '对比目标版本', 'V0.3')
+    await flushPromises()
+    dialogButton(dialogContaining('自定义对比'), '开始对比').click()
     await settle(4)
-    expect(document.querySelector('.dialog')?.textContent).toContain('版本对比 · V0.1 → V0.2')
+    expect(wrapper.find('.vdiff').text()).toContain('V0.1 → V0.3')
+    expect(wrapper.find('.vai').text()).toContain('V0.1 → V0.3')
+    expect(wrapper.find('.vdiff').text()).toContain('完善统一入口及模型接入方案')
+    expect(wrapper.find('.vdiff').text()).toContain('修改后 · V0.3')
+    // 左侧选中目标版本 V0.3
+    const onRows = wrapper.findAll('.vpair.on')
+    expect(onRows).toHaveLength(1)
+    expect(onRows[0].attributes('data-to-label')).toBe('V0.3')
+
+    // 全屏对比用当前非相邻 pair
+    await wrapper.find('button[aria-label="全屏对比"]').trigger('click')
+    await settle(3)
+    expect(document.querySelector('.dialog')?.textContent).toContain('版本对比 · V0.1 → V0.3')
   })
 })
 
@@ -353,7 +403,7 @@ describe('VersionsPage 下拉替换 —— 恢复方式（危险项）', () => {
     // 选中 V0.3（V0.2 → V0.3）后，从右栏操作条打开恢复弹窗
     await versionRow(wrapper, 'V0.3').trigger('click')
     await settle(2)
-    versionOp(wrapper, '恢复').click()
+    ;(await versionOp(wrapper, '恢复')).click()
     await settle(2)
     const dialog = dialogContaining('恢复历史版本')
     expect(dialog.querySelectorAll('select')).toHaveLength(0)
@@ -398,7 +448,7 @@ describe('VersionsPage 下拉替换 —— 恢复方式（危险项）', () => {
     // 再次恢复 V0.2：默认 save_as，无警告、确认按钮仍为 primary，提交 save_as
     await versionRow(wrapper, 'V0.2').trigger('click')
     await settle(2)
-    versionOp(wrapper, '恢复').click()
+    ;(await versionOp(wrapper, '恢复')).click()
     await settle(2)
     expect(triggerText('恢复方式')).toBe('另存为新版本（推荐）')
     expect(document.querySelector('.restore-warn')).toBeNull()

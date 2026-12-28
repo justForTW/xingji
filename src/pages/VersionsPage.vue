@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AiChangeSummary, BizKind, DiffBlock, SummaryStatus, Version, VersionDiff } from '@/api/types'
+import type { AiChangeSummary, BizKind, ChatScope, DiffBlock, SummaryStatus, Version, VersionDiff } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
+import { openAiSidebar, pathsScope, setAiContext, tasksScope, type AiPageContext } from '@/lib/aiContext'
 import { formatSize, generateFileToast, shortDate } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
@@ -156,6 +157,16 @@ const pendingShowVersionId = ref<number | null>(null)
 // 自动内联 diff 的竞态令牌：只接受最后一次请求的结果。
 let diffReq = 0
 
+// 自定义对比模态：确认后统一写回 compareFromId → compareToId（旧 → 新），驱动三模块。
+const customCompareOpen = ref(false)
+const customFromId = ref<number | null>(null)
+const customToId = ref<number | null>(null)
+const customCompareError = ref('')
+
+// 右栏「更多」菜单（详情 / 恢复 / 生成文件收纳于此，能力保留）。
+const moreOpen = ref(false)
+const moreEl = ref<HTMLElement | null>(null)
+
 // S7：手动生成版本副本（原文件同目录；上一版副本移入「源目录/原文件名/」文件夹）
 const generatingId = ref<number | null>(null)
 
@@ -285,9 +296,23 @@ const historyRows = computed(() =>
   versionsStore.versions.map((v, i) => ({
     version: v,
     prev: versionsStore.versions[i + 1] ?? null,
-    isLatest: i === 0,
   })),
 )
+/** 左侧历史选中的是版本对中的目标版本（旧 → 新 的「新」）。 */
+function isRowSelected(row: { version: Version; prev: Version | null }): boolean {
+  return compareToId.value === row.version.id
+}
+/** 历史行悬停提示：相邻行点击即对比其前一版；自定义非相邻 pair 选中时显示当前实际版本对。 */
+function rowTitle(row: { version: Version; prev: Version | null }): string {
+  const toLabel = row.version.label ?? `#${row.version.id}`
+  const from = fromVersion.value
+  if (compareToId.value === row.version.id && from && from.id !== row.version.id) {
+    return `当前对比 ${from.label ?? `#${from.id}`} → ${toLabel}`
+  }
+  return row.prev
+    ? `选择 ${toLabel}（对比 ${row.prev.label ?? `#${row.prev.id}`}）`
+    : `选择 ${toLabel}（无前一版本）`
+}
 /** 当前所选版本对的 AI 变更总结（按 fromVersionId + toVersionId 精确关联）。 */
 const targetSummary = computed<AiChangeSummary | null>(() => {
   const from = compareFromId.value
@@ -317,6 +342,58 @@ const canCompare = computed(
 )
 const canAskAbout = computed(
   () => canCompare.value && taskId.value != null && documentId.value != null && docTitle.value !== '',
+)
+/** 当前版本对是否非相邻（自定义 pair）：给次级入口一个轻量状态提示。 */
+const isCustomPair = computed(() => {
+  if (!canCompare.value) return false
+  const idx = versionsStore.versions.findIndex((v) => v.id === compareToId.value)
+  if (idx < 0) return false
+  return (versionsStore.versions[idx + 1]?.id ?? null) !== compareFromId.value
+})
+
+/**
+ * 上报给全局 AI 侧栏的上下文：随文档 / 版本对（含非相邻自定义 pair）变化。
+ * 检索范围优先当前文档文件路径（绝对路径），否则退回当前任务；无任务时为 null。
+ */
+const aiContext = computed<AiPageContext | null>(() => {
+  if (taskId.value == null) return null
+  const code = currentTask.value?.code ?? `#${taskId.value}`
+  const baseLabel = docTitle.value ? `版本中心 · 《${docTitle.value}》` : `版本中心 · 任务 ${code}`
+  const to = compareToId.value != null ? versionsStore.versions.find((v) => v.id === compareToId.value) ?? null : null
+  const from = fromVersion.value
+  const hasPair = from != null && to != null && from.id !== to.id
+  const fromLabel = from ? (from.label ?? `#${from.id}`) : ''
+  const toLabel = to ? (to.label ?? `#${to.id}`) : ''
+  const label = hasPair
+    ? `${baseLabel}· ${fromLabel} → ${toLabel}`
+    : toLabel
+      ? `${baseLabel}· ${toLabel}`
+      : baseLabel
+  const promptHints = hasPair
+    ? [`比较 ${fromLabel} → ${toLabel} 的修改`, `说明 ${fromLabel} → ${toLabel} 的重点变化、影响与风险`]
+    : []
+
+  let scope: ChatScope | null = null
+  const root = (tasksStore.detail?.workspace?.rootPath ?? '').replace(/\/+$/, '')
+  const docFiles =
+    documentId.value == null ? [] : filesStore.files.filter((f) => f.documentId === documentId.value)
+  const paths = docFiles
+    .filter((f) => f.relativePath.trim() !== '')
+    .map((f) => {
+      const rel = f.relativePath.trim()
+      if (rel.startsWith('/') || rel.startsWith('~')) return rel
+      return root ? `${root}/${rel.replace(/^\/+/, '')}` : ''
+    })
+    .filter(Boolean)
+  if (paths.length > 0) scope = pathsScope(paths)
+  else if (taskId.value != null) scope = tasksScope([taskId.value])
+  return { label, scope, promptHints }
+})
+
+watch(
+  () => JSON.stringify(aiContext.value),
+  () => setAiContext(aiContext.value),
+  { immediate: true },
 )
 
 const compareVersionOptions = computed<SelectOption[]>(() =>
@@ -374,6 +451,7 @@ const mergeDocumentOptions = computed<SelectOption[]>(() =>
 )
 
 onMounted(async () => {
+  document.addEventListener('click', onDocClick)
   await versionsStore.subscribeSummaries(onSummaryTerminal)
   await tasksStore.fetchBoard()
   // S5：支持从搜索结果定位版本（/versions?taskId=..&versionId=..）
@@ -399,6 +477,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  document.removeEventListener('click', onDocClick)
   versionsStore.unsubscribeSummaries()
   cancelJelly()
   for (const t of beamTimers.values()) clearTimeout(t)
@@ -425,6 +504,8 @@ async function refreshSummaryDetail(id: number) {
 watch(taskId, async (id) => {
   documentId.value = null
   compareOpen.value = false
+  customCompareOpen.value = false
+  moreOpen.value = false
   diffReq += 1
   compareDiff.value = null
   compareError.value = ''
@@ -497,6 +578,8 @@ watch(
 watch(documentId, async (id) => {
   if (focusDocId.value != null && id !== focusDocId.value) clearFocusFile()
   compareOpen.value = false
+  customCompareOpen.value = false
+  moreOpen.value = false
   diffReq += 1
   compareDiff.value = null
   compareError.value = ''
@@ -581,6 +664,7 @@ async function loadCompareDiff(fromId: number, toId: number) {
 }
 
 async function runCompare() {
+  moreOpen.value = false
   const fromId = compareFromId.value
   const toId = compareToId.value
   if (fromId == null || toId == null) {
@@ -594,6 +678,70 @@ async function runCompare() {
   compareOpen.value = true
   await loadCompareDiff(fromId, toId)
 }
+
+const customCanCompare = computed(
+  () =>
+    customFromId.value != null &&
+    customToId.value != null &&
+    customFromId.value !== customToId.value,
+)
+
+/** 打开「自定义对比」：带入当前版本对（旧 → 新）作为初始值，可改为任意非相邻 pair。 */
+function openCustomCompare() {
+  const vs = versionsStore.versions
+  if (vs.length < 2) {
+    toast('当前文档不足两个版本', 'info')
+    return
+  }
+  moreOpen.value = false
+  const has = (id: number | null): id is number => id != null && vs.some((v) => v.id === id)
+  const curFrom = has(compareFromId.value) ? compareFromId.value : null
+  const curTo = has(compareToId.value) ? compareToId.value : null
+  let fromId = curFrom ?? (vs[1]?.id ?? vs[0].id)
+  let toId = curTo ?? vs[0].id
+  if (fromId === toId) fromId = vs.find((v) => v.id !== toId)?.id ?? fromId
+  const fi = vs.findIndex((v) => v.id === fromId)
+  const ti = vs.findIndex((v) => v.id === toId)
+  // 版本按时间倒序：基准（旧）应排在目标（新）之后。
+  if (fi >= 0 && ti >= 0 && fi < ti) [fromId, toId] = [toId, fromId]
+  customFromId.value = fromId
+  customToId.value = toId
+  customCompareError.value = ''
+  customCompareOpen.value = true
+}
+
+function closeCustomCompare() {
+  customCompareOpen.value = false
+  customCompareError.value = ''
+}
+
+/** 确认自定义对比：只写回同一对 compareFromId → compareToId，三模块随之同步。 */
+function confirmCustomCompare() {
+  const fromId = customFromId.value
+  const toId = customToId.value
+  if (fromId == null || toId == null) {
+    customCompareError.value = '请选择基准版本与目标版本'
+    return
+  }
+  if (fromId === toId) {
+    customCompareError.value = '请选择两个不同的版本进行对比'
+    return
+  }
+  const fi = versionsStore.versions.findIndex((v) => v.id === fromId)
+  const ti = versionsStore.versions.findIndex((v) => v.id === toId)
+  if (fi >= 0 && ti >= 0 && fi < ti) {
+    customCompareError.value = '请选择旧版本作为基准、新版本作为目标（旧 → 新）'
+    return
+  }
+  compareFromId.value = fromId
+  compareToId.value = toId
+  customCompareOpen.value = false
+  customCompareError.value = ''
+}
+
+watch([customFromId, customToId], () => {
+  customCompareError.value = ''
+})
 
 // 选择版本对/版本行即可驱动右栏：自动加载内联正文对比（两个版本不同且均已选择时）。
 watch([compareFromId, compareToId], ([from, to]) => {
@@ -863,18 +1011,35 @@ function openTask() {
   router.push({ name: 'task', params: { id: String(taskId.value) } })
 }
 
-/** 就此修改提问：把当前文档 + 版本对带入 AI 对话（ChatPage 支持 ask 预填）。 */
+/** 「更多」菜单：点击外部 / Esc 关闭。 */
+function onDocClick(e: MouseEvent) {
+  if (!moreOpen.value) return
+  const el = moreEl.value
+  if (el && e.target instanceof Node && el.contains(e.target)) return
+  moreOpen.value = false
+}
+
+/** 右栏「更多」：详情 / 恢复 / 生成文件（低频操作收纳，能力不丢）。 */
+function onMoreAction(action: 'detail' | 'restore' | 'generate') {
+  moreOpen.value = false
+  const v = targetVersion.value
+  if (!v) return
+  if (action === 'detail') showDetail(v)
+  else if (action === 'restore') askRestore(v)
+  else void onGenerateFile(v)
+}
+
+/** 就此修改提问：就地打开全局 AI 侧栏并预填当前版本对的问题（不自动发送、不跳转 /chat）。 */
 function askAboutChange() {
-  if (taskId.value == null || documentId.value == null) return
+  const ctx = aiContext.value
   const from = fromVersion.value
-  const to = targetVersion.value
-  if (!from || !to || from.id === to.id) return
+  const to = versionsStore.versions.find((v) => v.id === compareToId.value) ?? null
+  if (!ctx || !canAskAbout.value || !from || !to || from.id === to.id) return
   const fromLabel = from.label ?? `#${from.id}`
   const toLabel = to.label ?? `#${to.id}`
-  const ask = `关于「${docTitle.value}」${fromLabel}→${toLabel} 的修改：请解释重点变化、影响与风险`
-  router.push({
-    name: 'chat',
-    query: { ask, taskId: String(taskId.value), documentId: String(documentId.value) },
+  openAiSidebar({
+    context: ctx,
+    prompt: `关于「${docTitle.value}」${fromLabel} → ${toLabel} 的修改：请解释重点变化、影响与风险。`,
   })
 }
 
@@ -996,16 +1161,9 @@ async function refreshAfterDocChange(keepDocId: number) {
       <h1>版本中心</h1>
     </div>
     <div class="heading-actions">
-      <button type="button" :disabled="documentId == null" @click="openMark">＋ 标记关键版本</button>
-      <button
-        type="button"
-        class="primary"
-        :disabled="!canAskAbout"
-        :title="canAskAbout ? '带入当前版本对到 AI 对话' : '请选择两个不同的版本'"
-        @click="askAboutChange"
-      >
-        <AppIcon name="sparkles" :size="15" />
-        就此修改提问
+      <button type="button" class="ghost" :disabled="documentId == null" @click="openMark">
+        <AppIcon name="plus" :size="14" />
+        标记关键版本
       </button>
     </div>
   </div>
@@ -1016,8 +1174,8 @@ async function refreshAfterDocChange(keepDocId: number) {
 
   <div v-else class="vsplit">
     <!-- 左栏：任务/文档上下文 + 文档列表 + 版本历史（点选驱动右栏） -->
-    <aside class="vside">
-      <section class="panel vcontext">
+    <aside class="panel vside">
+      <section class="vcontext">
         <div class="vside-title">
           <AppIcon name="list" :size="15" />
           <span>任务与文档</span>
@@ -1062,7 +1220,7 @@ async function refreshAfterDocChange(keepDocId: number) {
         </div>
       </section>
 
-      <section v-if="filesStore.documents.length" class="panel vdocs">
+      <section v-if="filesStore.documents.length" class="vdocs">
         <div class="vside-title">
           <span>文档</span>
           <small class="vside-count">{{ filesStore.documents.length }}</small>
@@ -1087,7 +1245,7 @@ async function refreshAfterDocChange(keepDocId: number) {
         </div>
       </section>
 
-      <section v-if="documentId != null" class="panel vhistory">
+      <section v-if="documentId != null" class="vhistory">
         <div class="vside-title">
           <AppIcon name="git-compare-arrows" :size="14" />
           <span>版本历史</span>
@@ -1099,30 +1257,32 @@ async function refreshAfterDocChange(keepDocId: number) {
             :key="row.version.id"
             type="button"
             class="vpair"
-            :class="{ on: row.version.id === compareToId }"
-            :aria-pressed="row.version.id === compareToId ? 'true' : 'false'"
+            :class="{ on: isRowSelected(row) }"
+            :aria-pressed="isRowSelected(row) ? 'true' : 'false'"
             :data-version-id="row.version.id"
             :data-to-label="row.version.label ?? `#${row.version.id}`"
             :data-from-label="row.prev?.label ?? ''"
             :data-file-id="row.version.fileId ?? undefined"
-            :title="row.prev ? `对比 ${row.prev.label ?? `#${row.prev.id}`} → ${row.version.label ?? `#${row.version.id}`}` : '最早版本'"
+            :title="rowTitle(row)"
             @click="selectVersion(row.version)"
           >
             <span class="pair-icon" aria-hidden="true"><AppIcon name="git-compare-arrows" :size="15" /></span>
             <span class="pair-main">
               <span class="pair-line">
-                <template v-if="row.prev">
-                  <b class="pair-from">{{ row.prev.label ?? `#${row.prev.id}` }}</b>
-                  <span class="pair-arrow" aria-hidden="true">→</span>
-                </template>
                 <b class="pair-to">{{ row.version.label ?? `#${row.version.id}` }}</b>
-                <span v-if="row.isLatest" class="pair-latest">最新</span>
                 <span v-if="row.version.isCurrent" class="pair-cur">当前</span>
-                <span v-if="row.version.protected" class="tag keytag">关键</span>
+                <span
+                  v-if="row.version.protected"
+                  class="pair-star"
+                  role="img"
+                  aria-label="关键版本"
+                  title="关键版本"
+                >
+                  <AppIcon name="star" :size="13" />
+                </span>
               </span>
               <span class="pair-meta">
                 {{ kindLabel(row.version) }} · {{ shortDate(row.version.createdAt) }}
-                <template v-if="!row.prev"> · 最早版本</template>
               </span>
             </span>
           </button>
@@ -1135,10 +1295,69 @@ async function refreshAfterDocChange(keepDocId: number) {
       <article v-if="documentId != null" class="panel vcontent">
         <header class="docheader">
           <div class="vtitleline">
-            <h2 class="vdoctitle" :title="docTitle">{{ docTitle || '未命名文档' }}</h2>
-            <div class="vbadges">
-              <span v-if="targetVersion?.isCurrent" class="tag">当前</span>
-              <span v-if="targetVersion?.protected" class="tag key">★ 关键</span>
+            <div class="vtitlemain">
+              <h2 class="vdoctitle" :title="docTitle">{{ docTitle || '未命名文档' }}</h2>
+              <div class="vbadges">
+                <span v-if="targetVersion?.isCurrent" class="tag">当前</span>
+                <span
+                  v-if="targetVersion?.protected"
+                  class="vkey"
+                  role="img"
+                  aria-label="关键版本"
+                  title="关键版本"
+                >
+                  <AppIcon name="star" :size="13" />
+                </span>
+              </div>
+            </div>
+            <div class="dochead-actions">
+              <button
+                type="button"
+                class="primary vask"
+                :disabled="!canAskAbout"
+                :title="canAskAbout ? '就当前版本对在侧栏向 AI 提问' : '请选择两个不同的版本'"
+                @click="askAboutChange"
+              >
+                <AppIcon name="sparkles" :size="15" />
+                就此修改提问
+              </button>
+              <div v-if="targetVersion" ref="moreEl" class="vmore" @keydown.esc="moreOpen = false">
+                <button
+                  type="button"
+                  class="ghost iconbtn"
+                  aria-label="更多版本操作"
+                  title="更多版本操作"
+                  aria-haspopup="menu"
+                  :aria-expanded="moreOpen ? 'true' : 'false'"
+                  @click.stop="moreOpen = !moreOpen"
+                >
+                  <AppIcon name="more" :size="17" />
+                </button>
+                <div v-if="moreOpen" class="vmore-menu" role="menu" aria-label="更多版本操作">
+                  <button type="button" role="menuitem" @click="onMoreAction('detail')">
+                    <AppIcon name="info" :size="14" />
+                    <span>详情</span>
+                  </button>
+                  <button type="button" role="menuitem" @click="onMoreAction('restore')">
+                    <AppIcon name="history" :size="14" />
+                    <span>恢复</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    :disabled="!prevVersion || generatingId != null"
+                    :title="
+                      !prevVersion
+                        ? '该版本没有上一版本，无需生成文件'
+                        : `按该版本内容生成副本文件到源文件目录（${targetVersion.label ?? `v${targetVersion.id}`}）；上一版本副本将移入「原文件名」文件夹`
+                    "
+                    @click="onMoreAction('generate')"
+                  >
+                    <AppIcon name="download" :size="14" />
+                    <span>{{ generatingId === targetVersion.id ? '生成中…' : '生成文件' }}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
           <div class="docmeta">
@@ -1147,11 +1366,6 @@ async function refreshAfterDocChange(keepDocId: number) {
               <b>{{ currentTask.code }}</b>
               <span class="tasktitle">{{ currentTask.title }}</span>
             </span>
-            <template v-if="targetVersion">
-              <span class="metasep" aria-hidden="true">/</span>
-              <span class="verchip">{{ targetVersion.label ?? `#${targetVersion.id}` }} · {{ kindLabel(targetVersion) }}</span>
-              <span class="metadate">{{ shortDate(targetVersion.createdAt) }}</span>
-            </template>
             <span v-if="focusFileId != null" class="focus-file" :title="`来自文件：${focusFileName}`">
               <span class="focus-dot" aria-hidden="true"></span>文件：{{ focusFileName }}
               <button type="button" class="focus-clear" aria-label="取消文件定位" @click="clearFocusFile">×</button>
@@ -1161,23 +1375,6 @@ async function refreshAfterDocChange(keepDocId: number) {
             <span class="vnote-label">修改说明</span>
             <span class="vnote-text">{{ targetVersion?.note ?? '—' }}</span>
           </p>
-          <div v-if="targetVersion" class="vops">
-            <button type="button" @click="showDetail(targetVersion)">详情</button>
-            <button type="button" @click="askRestore(targetVersion)">恢复</button>
-            <button
-              type="button"
-              class="vop-gen"
-              :disabled="!prevVersion || generatingId != null"
-              :title="
-                !prevVersion
-                  ? '该版本没有上一版本，无需生成文件'
-                  : `按该版本内容生成副本文件到源文件目录（${targetVersion.label ?? `v${targetVersion.id}`}）；上一版本副本将移入「原文件名」文件夹`
-              "
-              @click="onGenerateFile(targetVersion)"
-            >
-              {{ generatingId === targetVersion.id ? '生成中…' : '生成文件' }}
-            </button>
-          </div>
         </header>
 
         <!-- AI 修改总结（teal 浅底；保留流光/失败重试/开始分析/取消/查看变更） -->
@@ -1244,59 +1441,41 @@ async function refreshAfterDocChange(keepDocId: number) {
           </div>
         </section>
 
-        <!-- 版本对比选择（保留 AppSelect aria-label 与 .comparebar + button.primary） -->
-        <div class="comparebar">
-          <b>版本对比</b>
-          <template v-if="versionsStore.versions.length >= 2">
-            <AppSelect
-              v-model="compareFromId"
-              class="version-select"
-              :options="compareVersionOptions"
-              searchable
-              aria-label="对比基准版本"
-              search-placeholder="搜索版本号、类型或说明…"
-              placeholder="选择基准版本"
-              empty-text="暂无可选版本"
-              :panel-width="300"
-              :max-height="320"
-            />
-            <span class="muted" aria-hidden="true">→</span>
-            <AppSelect
-              v-model="compareToId"
-              class="version-select"
-              :options="compareVersionOptions"
-              searchable
-              aria-label="对比目标版本"
-              search-placeholder="搜索版本号、类型或说明…"
-              placeholder="选择目标版本"
-              empty-text="暂无可选版本"
-              :panel-width="300"
-              :max-height="320"
-            />
-            <button
-              type="button"
-              class="primary"
-              :disabled="!canCompare || compareBusy"
-              @click="runCompare"
-            >
-              {{ compareBusy ? '对比中…' : '对比' }}
-            </button>
-          </template>
-          <small v-else class="muted">当前文档不足两个版本</small>
-        </div>
-
         <!-- 正文对比：修改前红底红字 / 修改后绿底绿字，并排成对 -->
         <section class="vdiff" aria-labelledby="vdiff-title">
           <div class="vdiff-head">
             <h3 id="vdiff-title">正文对比</h3>
-            <span v-if="compareDiff && compareDiff.kind === 'text'" class="vdiff-total">{{ changedTotal }} 处修改</span>
             <span v-if="compareFromId != null && compareToId != null && compareFromId !== compareToId" class="vdiff-range">
               {{ versionLabelOf(compareFromId) }} → {{ versionLabelOf(compareToId) }}
             </span>
+            <span v-if="compareDiff && compareDiff.kind === 'text'" class="vdiff-total">{{ changedTotal }} 处修改</span>
             <span v-if="compareDiff && compareDiff.kind === 'text'" class="vdiff-legend">
               <span class="lg"><i class="swatch old" aria-hidden="true"></i>修改前</span>
               <span class="lg"><i class="swatch new" aria-hidden="true"></i>修改后</span>
             </span>
+            <div v-if="versionsStore.versions.length >= 2" class="vdiff-tools">
+              <button
+                type="button"
+                class="ghost vdiff-tool"
+                :class="{ on: isCustomPair }"
+                :disabled="compareBusy"
+                title="选择任意两个版本（可不连续）"
+                @click="openCustomCompare"
+              >
+                <AppIcon name="git-compare-arrows" :size="14" />
+                自定义对比
+              </button>
+              <button
+                type="button"
+                class="ghost iconbtn"
+                aria-label="全屏对比"
+                title="全屏对比当前版本对"
+                :disabled="!canCompare || compareBusy"
+                @click="runCompare"
+              >
+                <AppIcon name="columns-3" :size="16" />
+              </button>
+            </div>
           </div>
 
           <template v-if="versionsStore.versions.length < 2">
@@ -1306,7 +1485,7 @@ async function refreshAfterDocChange(keepDocId: number) {
             <div v-if="compareBusy" class="vdiff-state muted" role="status">正在解析差异…</div>
             <div v-else-if="compareError" class="notice warn">{{ compareError }}</div>
             <template v-else-if="compareDiff">
-              <!-- 二进制：仅元数据差异，完整元数据在「对比」弹窗 / 本地打开 -->
+              <!-- 二进制：仅元数据差异，完整元数据在「全屏对比」弹窗 / 本地打开 -->
               <template v-if="compareDiff.kind === 'binary'">
                 <div class="vdiff-binary">
                   <span class="tag high">二进制文件 · 仅元数据差异</span>
@@ -1389,7 +1568,6 @@ async function refreshAfterDocChange(keepDocId: number) {
             <AppIcon name="message-square" :size="15" />
             AI 对话
           </button>
-          <span class="vfoot-hint muted">在任务上下文中继续核对修改依据</span>
         </div>
       </article>
 
@@ -1594,6 +1772,50 @@ async function refreshAfterDocChange(keepDocId: number) {
     </template>
   </AppModal>
 
+  <AppModal :open="customCompareOpen" title="自定义对比" @close="closeCustomCompare">
+    <p class="custom-hint">
+      选择任意两个版本（可不连续）。基准为旧版本、目标为新版本，确认后版本历史、AI 修改总结与正文对比同步更新。
+    </p>
+    <div class="formgrid">
+      <label>
+        基准版本（旧）
+        <AppSelect
+          id="versions-custom-from"
+          v-model="customFromId"
+          :options="compareVersionOptions"
+          searchable
+          aria-label="对比基准版本"
+          search-placeholder="搜索版本号、类型或说明…"
+          placeholder="选择基准版本"
+          empty-text="暂无可选版本"
+          :panel-width="300"
+          :max-height="320"
+        />
+      </label>
+      <label>
+        目标版本（新）
+        <AppSelect
+          id="versions-custom-to"
+          v-model="customToId"
+          :options="compareVersionOptions"
+          searchable
+          aria-label="对比目标版本"
+          search-placeholder="搜索版本号、类型或说明…"
+          placeholder="选择目标版本"
+          empty-text="暂无可选版本"
+          :panel-width="300"
+          :max-height="320"
+        />
+      </label>
+    </div>
+    <p v-if="customCompareError" class="custom-error notice warn" role="alert">{{ customCompareError }}</p>
+    <template #actions>
+      <button type="button" class="primary" :disabled="!customCanCompare" @click="confirmCustomCompare">
+        开始对比
+      </button>
+    </template>
+  </AppModal>
+
   <SummaryDetailModal
     :open="summaryOpen"
     :summary="summaryDetail"
@@ -1628,17 +1850,17 @@ async function refreshAfterDocChange(keepDocId: number) {
 .vsplit {
   display: grid;
   grid-template-columns: minmax(236px, 290px) minmax(0, 1fr);
-  gap: 18px;
+  gap: 16px;
   align-items: start;
 }
 .vside {
   position: sticky;
   top: 82px;
-  display: grid;
-  gap: 12px;
+  display: block;
   min-width: 0;
   max-height: calc(100vh - 98px);
   overflow: auto;
+  padding: 12px 11px 11px;
   scrollbar-width: thin;
 }
 .vmain {
@@ -1654,7 +1876,7 @@ async function refreshAfterDocChange(keepDocId: number) {
 .vcontext {
   display: grid;
   gap: 9px;
-  padding: 13px 13px 14px;
+  padding: 2px 2px 0;
 }
 .vside-title {
   display: flex;
@@ -1721,13 +1943,15 @@ async function refreshAfterDocChange(keepDocId: number) {
 /* —— 左栏：文档列表 —— */
 .vdocs,
 .vhistory {
-  padding: 11px 9px 10px;
+  margin-top: 12px;
+  padding: 12px 2px 0;
+  border-top: 1px solid var(--border-faint);
 }
 .doclist,
 .histlist {
   display: grid;
   gap: 2px;
-  margin-top: 6px;
+  margin-top: 7px;
 }
 .docitem {
   display: flex;
@@ -1846,11 +2070,7 @@ async function refreshAfterDocChange(keepDocId: number) {
 .vpair.on .pair-line b {
   color: var(--primary-strong);
 }
-.pair-arrow {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-.pair-latest {
+.pair-cur {
   display: inline-flex;
   align-items: center;
   padding: 0 5px;
@@ -1863,18 +2083,16 @@ async function refreshAfterDocChange(keepDocId: number) {
   line-height: 1.7;
   white-space: nowrap;
 }
-.pair-cur {
+.pair-star {
   display: inline-flex;
   align-items: center;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  color: var(--text-muted);
-  font-family: var(--font-body);
-  font-size: 9.5px;
-  font-weight: 500;
-  line-height: 1.7;
-  white-space: nowrap;
+  flex: none;
+  color: var(--primary);
+  line-height: 1;
+}
+.pair-star :deep(svg) {
+  fill: currentColor;
+  stroke: currentColor;
 }
 .pair-meta {
   font-size: 10px;
@@ -1884,11 +2102,6 @@ async function refreshAfterDocChange(keepDocId: number) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.keytag {
-  padding: 0 5px;
-  font-size: 9.5px;
-  line-height: 1.7;
-}
 .vhist-empty {
   padding: 10px 6px 4px;
   font-size: 12px;
@@ -1897,10 +2110,10 @@ async function refreshAfterDocChange(keepDocId: number) {
 
 /* —— 右栏：文档标题 / 关联任务 / 修改说明 / 版本操作 —— */
 .vcontent {
-  overflow: hidden;
+  overflow: visible;
 }
 .docheader {
-  padding: 17px 20px 13px;
+  padding: 16px 20px 13px;
   border-bottom: 1px solid var(--border-soft);
 }
 .vtitleline {
@@ -1909,6 +2122,13 @@ async function refreshAfterDocChange(keepDocId: number) {
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
+}
+.vtitlemain {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 .vdoctitle {
   margin: 0;
@@ -1924,20 +2144,92 @@ async function refreshAfterDocChange(keepDocId: number) {
 }
 .vbadges {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
   flex: none;
-  padding-top: 2px;
+  padding-top: 1px;
 }
-.vbadges .tag.key {
-  background: #fff3d6;
-  color: #8a5a10;
+.vkey {
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary);
+  line-height: 1;
+}
+.vkey :deep(svg) {
+  fill: currentColor;
+  stroke: currentColor;
+}
+.dochead-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.vask {
+  padding: 7px 13px;
+  font-size: 13px;
+}
+.iconbtn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  flex: none;
+  border-radius: 8px;
+  color: var(--text-muted);
+}
+.iconbtn:hover {
+  color: var(--primary-strong);
+}
+.vmore {
+  position: relative;
+  flex: none;
+}
+.vmore-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  display: grid;
+  gap: 2px;
+  min-width: 148px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-dialog);
+}
+.vmore-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+}
+.vmore-menu button:hover {
+  background: var(--surface-hover);
+  color: var(--text-head);
+  box-shadow: none;
+}
+.vmore-menu button:disabled {
+  opacity: 0.5;
 }
 .docmeta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 7px;
-  margin-top: 4px;
+  gap: 4px 9px;
+  margin-top: 3px;
   font-size: 11.5px;
   line-height: 1.6;
   color: var(--text-muted);
@@ -1961,19 +2253,6 @@ async function refreshAfterDocChange(keepDocId: number) {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 38ch;
-}
-.metasep {
-  color: var(--text-dim);
-}
-.verchip {
-  font-family: var(--font-data);
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-}
-.metadate {
-  font-family: var(--font-data);
-  white-space: nowrap;
 }
 .vnote {
   display: flex;
@@ -2000,30 +2279,12 @@ async function refreshAfterDocChange(keepDocId: number) {
   min-width: 0;
   color: var(--text);
 }
-.vops {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-.vops button {
-  padding: 4px 9px;
-  font-size: 12px;
-  border-radius: 7px;
-}
-.vops-hint {
-  margin-left: 2px;
-  font-size: 10.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
 
 /* —— 右栏：AI 修改总结卡片（teal 浅底） —— */
 .vai {
   margin: 14px 20px 0;
   padding: 12px 14px;
-  border: 1px solid #d2eee9;
+  border: 0;
   border-radius: 10px;
   background: var(--brand-soft);
 }
@@ -2119,45 +2380,6 @@ async function refreshAfterDocChange(keepDocId: number) {
   box-shadow: none;
 }
 
-/* —— 右栏：对比选择条（保留 .comparebar + button.primary） —— */
-.comparebar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 14px;
-  padding: 10px 20px;
-  border-top: 1px solid var(--border-faint);
-  border-bottom: 1px solid var(--border-soft);
-  background: var(--surface-2);
-}
-.comparebar b {
-  flex: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-head);
-}
-.comparebar .version-select {
-  flex: none;
-  width: 184px;
-  min-width: 0;
-}
-.comparebar .version-select :deep(.app-select) {
-  width: 100%;
-}
-.comparebar button.primary {
-  flex: none;
-  padding: 6px 14px;
-  font-size: 12px;
-}
-.comparebar small {
-  font-size: 10.5px;
-  line-height: 1.5;
-}
-.compare-hint {
-  flex: 1 1 100%;
-}
-
 /* —— 右栏：正文对比（红 / 绿成对并排） —— */
 .vdiff {
   padding: 14px 20px 16px;
@@ -2193,9 +2415,29 @@ async function refreshAfterDocChange(keepDocId: number) {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  margin-left: auto;
   font-size: 10.5px;
   color: var(--text-muted);
+}
+.vdiff-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex: none;
+}
+.vdiff-tool {
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.vdiff-tool:hover {
+  color: var(--primary-strong);
+}
+.vdiff-tool.on {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-weight: 600;
 }
 .lg {
   display: inline-flex;
@@ -2312,16 +2554,14 @@ async function refreshAfterDocChange(keepDocId: number) {
   gap: 5px;
   min-width: 0;
   padding: 10px 11px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 8px;
 }
 .diff-side.old {
   background: #fdf2f2;
-  border-color: #f6dbd8;
 }
 .diff-side.new {
   background: #eff8f4;
-  border-color: #cfece4;
 }
 .diff-side.placeholder {
   align-content: start;
@@ -2405,10 +2645,6 @@ async function refreshAfterDocChange(keepDocId: number) {
   padding: 5px 10px;
   font-size: 12px;
 }
-.vfoot-hint {
-  margin-left: auto;
-  font-size: 10.5px;
-}
 
 /* —— 从文件「版本」跳转：文件定位标识（只标识，不恢复旧高亮） —— */
 .focus-file {
@@ -2481,6 +2717,16 @@ async function refreshAfterDocChange(keepDocId: number) {
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text-muted);
+}
+.custom-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+.custom-error {
+  margin: 10px 0 0;
+  font-size: 12px;
 }
 .splitlist {
   display: grid;
@@ -2739,18 +2985,12 @@ async function refreshAfterDocChange(keepDocId: number) {
     position: static;
     max-height: none;
     overflow: visible;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-    align-items: start;
-  }
-  .vcontext {
-    grid-column: 1 / -1;
   }
 }
 @media (max-width: 680px) {
   .docheader,
   .vdiff,
-  .vfoot,
-  .comparebar {
+  .vfoot {
     padding-left: 14px;
     padding-right: 14px;
   }
@@ -2764,15 +3004,11 @@ async function refreshAfterDocChange(keepDocId: number) {
   .vdoctitle {
     font-size: 16px;
   }
-  .comparebar .version-select {
-    width: 100%;
-    flex: 1 1 130px;
+  .vtitleline {
+    flex-wrap: wrap;
   }
-  .comparebar .compare-hint {
-    display: none;
-  }
-  .vfoot-hint {
-    display: none;
+  .dochead-actions {
+    margin-left: auto;
   }
 }
 </style>

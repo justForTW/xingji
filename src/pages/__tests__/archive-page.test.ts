@@ -109,4 +109,95 @@ describe('ArchivePage 成果归档页', () => {
     expect(firstRow()).toBe('AICoding技术侧推广方案（汇报稿）')
     wrapper.unmount()
   })
+
+  it('搜索带图标与可访问名称；已选筛选可一键清除并恢复全部', async () => {
+    const router = makeRouter()
+    await router.push('/archive')
+    await router.isReady()
+    const wrapper = mount(ArchivePage, { global: { plugins: [router] } })
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+
+    const search = wrapper.find('input.search')
+    expect(search.attributes('aria-label')).toBe('搜索成果')
+    expect(wrapper.find('.searchbox svg').exists()).toBe(true)
+    expect(wrapper.find('button.clearfilters').exists()).toBe(false)
+
+    await search.setValue('培训')
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    await pickAppOption(wrapper.element, '按类型筛选', '方案')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.find('button.clearfilters').exists()).toBe(true)
+
+    await wrapper.find('button.clearfilters').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect((search.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+    expect(wrapper.find('button.clearfilters').exists()).toBe(false)
+    expect(wrapper.find('tbody tr td b').text()).toBe('AICoding技术侧推广方案（汇报稿）')
+    wrapper.unmount()
+  })
+
+  it('行内「更多」菜单与文件中心一致：另存副本打开弹窗、追溯进入文档版本；Esc 关闭并归还焦点', async () => {
+    const router = makeRouter()
+    await router.push('/archive')
+    await router.isReady()
+    const wrapper = mount(ArchivePage, { global: { plugins: [router] }, attachTo: document.body })
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+
+    // 操作列：主操作「打开」仍在行内，低频操作收进图标「更多」
+    const opsRow = wrapper.findAll('tbody tr')[0]
+    expect(opsRow.findAll('button.ghost.op').map((b) => b.text())).toEqual(['打开'])
+    const trigger = opsRow.find('button[aria-label^="更多操作："]')
+    expect(trigger.exists()).toBe(true)
+    expect(trigger.attributes('title')).toContain('更多操作：')
+    expect(trigger.attributes('aria-haspopup')).toBe('menu')
+    expect(trigger.find('svg').exists()).toBe(true)
+
+    await trigger.trigger('click')
+    await flushPromises()
+    let menu = document.querySelector('.more-menu') as HTMLElement | null
+    expect(menu).toBeTruthy()
+    expect(menu!.getAttribute('role')).toBe('menu')
+    expect([...menu!.querySelectorAll('[role="menuitem"]')].map((b) => (b.textContent ?? '').trim())).toEqual([
+      '另存副本…',
+      '追溯文档版本',
+    ])
+
+    // Esc 关闭并把焦点还给触发按钮
+    menu!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector('.more-menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger.element)
+
+    // 另存副本：打开弹窗（保留原记录与历史说明），取消关闭
+    await trigger.trigger('click')
+    await flushPromises()
+    ;(document.querySelector('.more-menu [role="menuitem"]') as HTMLButtonElement).click()
+    await flushPromises()
+    const dlg = document.querySelector('.dialog') as HTMLElement
+    expect(dlg).toBeTruthy()
+    expect(dlg.textContent).toContain('另存成果副本')
+    expect(dlg.textContent).toContain('AICoding技术侧推广方案（汇报稿）')
+    expect(dlg.textContent).toContain('不覆盖原记录')
+    ;([...dlg.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === '取消') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(document.querySelector('.dialog')).toBeNull()
+
+    // 追溯：跳任务详情「文档版本」页签（当前首行为 taskId=1）
+    await trigger.trigger('click')
+    await flushPromises()
+    ;(document.querySelectorAll('.more-menu [role="menuitem"]')[1] as HTMLButtonElement).click()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/task/1')
+    expect(router.currentRoute.value.query).toEqual({ tab: '文档版本' })
+    wrapper.unmount()
+  })
 })

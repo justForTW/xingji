@@ -31,11 +31,23 @@ async function mountPage() {
   return { wrapper, router }
 }
 
+async function settle(n = 5) {
+  for (let i = 0; i < n; i++) await flushPromises()
+}
+
+/** 搜索是 250ms 防抖（只 fake 了 Date，setTimeout 为真实计时器）。 */
+async function waitDebounce(ms = 320) {
+  await new Promise((resolve) => setTimeout(resolve, ms))
+  await settle()
+}
+
 function findDomButton(label: string): HTMLButtonElement | undefined {
   return [...document.querySelectorAll('button')].find(
     (b) => (b.textContent ?? '').trim() === label,
   ) as HTMLButtonElement | undefined
 }
+
+const cleanups: Array<() => void> = []
 
 beforeEach(() => {
   resetMockDb()
@@ -48,9 +60,14 @@ describe('BoardPage S5 —— 日历 / 时间线视图', () => {
   it('日历视图接 list_calendar：按 due_at 展示任务、逾期标识、月份切换与任务跳转', async () => {
     const { wrapper, router } = await mountPage()
 
-    // S1 置灰按钮已启用
-    const calBtn = wrapper.findAll('button').find((b) => b.text() === '日历')!
-    const tlBtn = wrapper.findAll('button').find((b) => b.text() === '时间线')!
+    // 视图切换已启用：纯图标按钮，aria-label/title 提供可访问名称
+    const calBtn = wrapper.find('button[aria-label="日历"]')
+    const tlBtn = wrapper.find('button[aria-label="时间线"]')
+    expect(calBtn.exists()).toBe(true)
+    expect(tlBtn.exists()).toBe(true)
+    expect(calBtn.attributes('title')).toBe('日历')
+    expect(calBtn.find('svg').exists()).toBe(true)
+    expect(calBtn.find('.sr-only').text()).toBe('日历')
     expect(calBtn.attributes('disabled')).toBeUndefined()
     expect(tlBtn.attributes('disabled')).toBeUndefined()
 
@@ -99,7 +116,7 @@ describe('BoardPage S5 —— 日历 / 时间线视图', () => {
 
   it('时间线接 list_timeline：计划区间条 + 未计划列表 + 任务跳转', async () => {
     const { wrapper, router } = await mountPage()
-    await wrapper.findAll('button').find((b) => b.text() === '时间线')!.trigger('click')
+    await wrapper.find('button[aria-label="时间线"]').trigger('click')
     await flushPromises()
     await flushPromises()
 
@@ -136,7 +153,12 @@ describe('BoardPage S5 —— 日历 / 时间线视图', () => {
 
   it('导出按钮：ExportTasksModal → export_tasks（XLSX），展示导出路径', async () => {
     const { wrapper } = await mountPage()
-    await wrapper.findAll('button').find((b) => b.text() === '导出')!.trigger('click')
+    const exportBtn = wrapper.find('button[aria-label="导出任务"]')
+    expect(exportBtn.exists()).toBe(true)
+    expect(exportBtn.text()).toBe('')
+    expect(exportBtn.attributes('title')).toBe('导出任务')
+    expect(exportBtn.find('svg').exists()).toBe(true)
+    await exportBtn.trigger('click')
     await flushPromises()
     await flushPromises()
     expect(document.querySelector('.dialog')?.textContent ?? '').toContain('导出任务')
@@ -156,6 +178,114 @@ describe('BoardPage S5 —— 日历 / 时间线视图', () => {
     expect(last?.filter).toEqual({ topicId: null, from: '', to: '', status: undefined })
     wrapper.unmount()
   })
+
+  it('工具条：视图/导出纯图标、新建任务唯一主按钮；优先级分段、清空仅筛选时显示', async () => {
+    const { wrapper } = await mountPage()
+
+    // 视图切换：4 个纯图标按钮（aria-label + title 同名，线性 SVG 图标）
+    for (const m of ['看板', '列表', '日历', '时间线']) {
+      const btn = wrapper.find(`button[aria-label="${m}"]`)
+      expect(btn.exists()).toBe(true)
+      expect(btn.attributes('title')).toBe(m)
+      expect(btn.find('svg').exists()).toBe(true)
+      // 视觉上只有图标；sr-only 文本仅供读屏（也兼容既有按文本找「列表」的测试）
+      expect(btn.find('.sr-only').text()).toBe(m)
+    }
+    expect(wrapper.find('button[aria-label="看板"]').attributes('aria-pressed')).toBe('true')
+
+    // 导出：纯图标按钮，aria-label/title「导出任务」
+    const exportBtn = wrapper.find('button[aria-label="导出任务"]')
+    expect(exportBtn.text()).toBe('')
+    expect(exportBtn.attributes('title')).toBe('导出任务')
+    expect(exportBtn.find('svg').exists()).toBe(true)
+
+    // 主操作唯一且在右：新建任务（heading 内唯一的 primary）
+    const primaries = wrapper.findAll('.heading-actions button.primary')
+    expect(primaries).toHaveLength(1)
+    expect(primaries[0].text()).toContain('新建任务')
+    expect(wrapper.find('.heading-actions').text()).toContain('新建任务')
+
+    // 优先级：AppSegmented 四段（全部 / 紧急 / 高 / 普通）
+    const seg = wrapper.find('[role="radiogroup"][aria-label="优先级"]')
+    expect(seg.exists()).toBe(true)
+    expect(seg.findAll('button').map((b) => b.text().trim())).toEqual(['全部', '紧急', '高', '普通'])
+    expect(seg.find('button.active').text().trim()).toBe('全部')
+    expect(wrapper.find('button.clearbtn').exists()).toBe(false)
+
+    // 选「高」→ 清空出现；看板仅剩 3 张高优先级卡片
+    await clickSegmented(wrapper.element, '优先级', '高')
+    await settle()
+    expect(wrapper.find('button.clearbtn').exists()).toBe(true)
+    expect(wrapper.findAll('.task')).toHaveLength(3)
+    expect(wrapper.text()).toContain('W-026')
+    expect(wrapper.text()).not.toContain('W-030')
+
+    // 清空 → 恢复全部 8 项，清空按钮隐藏
+    await wrapper.find('button.clearbtn').trigger('click')
+    await settle()
+    expect(wrapper.find('button.clearbtn').exists()).toBe(false)
+    expect(wrapper.findAll('.task')).toHaveLength(8)
+    expect(wrapper.find('[role="radiogroup"][aria-label="优先级"] button.active').text().trim()).toBe('全部')
+
+    wrapper.unmount()
+  })
+
+  it('AI 上下文：无筛选全部授权；筛选后 scope 收窄到可见任务；清空恢复全部', async () => {
+    interface CtxDetail {
+      label?: string
+      scope?: { kind: string; taskIds?: number[] } | null
+      promptHints?: string[]
+    }
+    const events: CtxDetail[] = []
+    const onCtx = (e: Event) => events.push((e as CustomEvent<CtxDetail>).detail)
+    window.addEventListener('xingji:ai-context', onCtx)
+    cleanups.push(() => window.removeEventListener('xingji:ai-context', onCtx))
+    const last = () => events[events.length - 1]
+
+    const { wrapper } = await mountPage()
+    // 无筛选 → 全部授权（scope null）
+    expect(last().label).toBe('任务工作台 · 全部任务')
+    expect(last().scope).toBeNull()
+    expect(last().promptHints).toContain('当前筛选：无（全部任务）')
+    expect(last().promptHints).toContain('当前可见 8 项任务')
+
+    // 优先级 → 高：scope tasks 只含可见任务（W-026/W-027/W-028 → 1/2/3）
+    await clickSegmented(wrapper.element, '优先级', '高')
+    await settle()
+    expect(last().label).toBe('任务工作台 · 高优先级')
+    expect(last().scope?.kind).toBe('tasks')
+    expect([...(last().scope?.taskIds ?? [])].sort((a, b) => a - b)).toEqual([1, 2, 3])
+    expect(last().promptHints).toContain('当前筛选：高优先级')
+    expect(last().promptHints).toContain('当前可见 3 项任务')
+
+    // 叠加搜索：可见任务收窄到 W-026
+    await wrapper.find('input[aria-label="搜索"]').setValue('AICoding')
+    await waitDebounce()
+    expect(last().label).toBe('任务工作台 · 筛选「AICoding」· 高优先级')
+    expect(last().scope).toEqual({ kind: 'tasks', taskIds: [1] })
+    expect(last().promptHints).toContain('当前筛选：关键词「AICoding」 · 高优先级')
+    expect(last().promptHints).toContain('当前可见 1 项任务')
+
+    // 清空 → 全部任务、scope null
+    await wrapper.find('button.clearbtn').trigger('click')
+    await settle()
+    await waitDebounce()
+    expect(last().label).toBe('任务工作台 · 全部任务')
+    expect(last().scope).toBeNull()
+    expect(last().promptHints).toContain('当前可见 8 项任务')
+
+    // 搜不到任务时仍收窄为空 tasks scope（fail-closed，不回退为全部授权）
+    await wrapper.find('input[aria-label="搜索"]').setValue('不存在的关键词XYZ')
+    await waitDebounce()
+    expect(last().label).toBe('任务工作台 · 筛选「不存在的关键词XYZ」')
+    expect(last().scope).toEqual({ kind: 'tasks', taskIds: [] })
+    expect(last().promptHints).toContain('当前可见 0 项任务')
+
+    wrapper.unmount()
+  })
 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  for (const fn of cleanups.splice(0)) fn()
+  vi.useRealTimers()
+})

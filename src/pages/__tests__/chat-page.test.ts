@@ -85,6 +85,13 @@ describe('ChatPage AI 对话', () => {
     expect(text).toContain('read_version')
     expect(text).toContain('关于AICoding技术侧推广方案的报告 · V0.4')
     expect(text).toContain('文件：智能研发工作台方案.pptx')
+    // 开发术语不进入可见文案；重新生成入口跟随最后一条 AI 回答，不在输入区
+    expect(text).not.toContain('事件级')
+    expect(text).not.toContain('流式')
+    expect(wrapper.find('.composer .regen-btn').exists()).toBe(false)
+    const seedAssistant = wrapper.findAll('.message.assistant').at(-1)!
+    expect(seedAssistant.find('button.regen-btn').exists()).toBe(true)
+    expect(seedAssistant.find('button.regen-btn').attributes('aria-label')).toBe('重新生成')
 
     const refs = wrapper.findAll('.ref')
     expect(refs).toHaveLength(2)
@@ -159,10 +166,17 @@ describe('ChatPage AI 对话', () => {
     // 停止后模型选择恢复可用
     expect(wrapper.find('button[aria-label="对话模型"]').attributes('disabled')).toBeUndefined()
 
-    // 重新生成：不追加用户消息，追加新的助手消息
-    const regenBtn = wrapper.findAll('button').find((b) => b.text() === '重新生成')!
+    // 重新生成入口在最后一条 AI 回答下方（图标按钮，aria/title「重新生成」）；输入区不再有
+    expect(wrapper.find('.composer .regen-btn').exists()).toBe(false)
+    const lastAssistant = wrapper.findAll('.message.assistant').at(-1)!
+    const regenBtn = lastAssistant.find('button.regen-btn')
+    expect(regenBtn.exists()).toBe(true)
+    expect(regenBtn.attributes('aria-label')).toBe('重新生成')
+    expect(regenBtn.attributes('title')).toBe('重新生成')
+    expect(regenBtn.find('svg').exists()).toBe(true)
     expect(regenBtn.attributes('disabled')).toBeUndefined()
     await regenBtn.trigger('click')
+    // 等待重新生成完成：追加的是新的助手回答，不追加用户消息
     await vi.waitFor(
       async () => {
         await flushPromises()
@@ -172,6 +186,7 @@ describe('ChatPage AI 对话', () => {
     )
     expect(store.messages.filter((m) => m.role === 'user')).toHaveLength(2)
     expect(store.messages[store.messages.length - 1].status).toBe('已完成')
+    expect(wrapper.findAll('.message.assistant').at(-1)!.find('button.regen-btn').exists()).toBe(true)
     wrapper.unmount()
   })
 

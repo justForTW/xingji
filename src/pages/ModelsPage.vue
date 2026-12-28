@@ -11,6 +11,7 @@ import AppDatePicker from '@/components/AppDatePicker.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppSegmented from '@/components/AppSegmented.vue'
+import AppIcon from '@/components/AppIcon.vue'
 
 type Tab = '模型服务' | '场景配置' | '用量监测'
 const TABS: Tab[] = ['模型服务', '场景配置', '用量监测']
@@ -116,6 +117,22 @@ const metricModelId = ref<number | ''>('')
 const metricScenario = ref<ModelScenario | ''>('')
 const metricFrom = ref('')
 const metricTo = ref('')
+/** 时间范围属低频筛选：默认收起，按钮上始终展示已选范围。 */
+const showRange = ref(false)
+
+const rangeSummary = computed(() => {
+  const from = metricFrom.value
+  const to = metricTo.value
+  if (from && to) return `${from} ~ ${to}`
+  if (from) return `${from} 起`
+  if (to) return `截至 ${to}`
+  return '全部时间'
+})
+
+function clearRange() {
+  metricFrom.value = ''
+  metricTo.value = ''
+}
 
 const metricModelOptions = computed(() => [
   { label: '全部模型', value: '', icon: 'model' },
@@ -373,6 +390,24 @@ watch([metricModelId, metricScenario, metricFrom, metricTo], () => {
 function scenarioLabel(s: ModelScenario): string {
   return SCENARIOS.find((x) => x.key === s)?.label ?? s
 }
+
+/** 该模型作为哪些场景的默认模型（模型列表里优先展示「默认路由」）。 */
+function defaultRouteLabels(modelId: number): string[] {
+  return SCENARIOS.filter((s) =>
+    modelsStore.routes.some((r) => r.scenario === s.key && r.modelId === modelId),
+  ).map((s) => s.label)
+}
+
+/** 场景路由的一句话当前状态：默认模型 + 已启用的备选模型。 */
+function routeStateLabel(key: ModelScenario): string {
+  const f = routeForms[key]
+  const nameOf = (id: number | null) =>
+    id == null ? null : (modelsStore.models.find((m) => m.id === id)?.name ?? `#${id}`)
+  const def = nameOf(f.modelId)
+  const fb = f.fallbackAuthorized ? nameOf(f.fallbackId) : null
+  if (!def) return '尚未选择默认模型'
+  return fb ? `默认 ${def} · 备选 ${fb}` : `默认 ${def} · 未启用备选`
+}
 </script>
 
 <template>
@@ -380,7 +415,10 @@ function scenarioLabel(s: ModelScenario): string {
     <div>
       <h1>模型管理控制台</h1>
     </div>
-    <button class="primary" @click="openAdd">＋ 新增模型服务</button>
+    <button v-if="tab === '模型服务'" type="button" class="primary" @click="openAdd">
+      <AppIcon name="plus" :size="16" />
+      <span>新增模型服务</span>
+    </button>
   </div>
 
   <div class="panel">
@@ -390,36 +428,58 @@ function scenarioLabel(s: ModelScenario): string {
 
     <!-- 模型服务 -->
     <div v-if="tab === '模型服务'">
-      <div class="toolbar">
-        <span class="pill">启用 {{ enabledCount }} / {{ modelsStore.models.length }}</span>
-        <span class="muted">凭据脱敏 · 不回显 · 示例端点</span>
+      <div class="toolbar lstoolbar">
+        <span class="enabledsum">
+          <span class="statusdot" :class="{ on: enabledCount > 0 }" aria-hidden="true"></span>
+          启用 {{ enabledCount }} / {{ modelsStore.models.length }}
+        </span>
         <div class="spacer"></div>
-        <button @click="refreshAll">刷新</button>
+        <button
+          type="button"
+          class="iconbtn"
+          aria-label="刷新模型服务"
+          title="刷新模型服务"
+          @click="refreshAll"
+        >
+          <AppIcon name="refresh-cw" :size="16" />
+        </button>
       </div>
       <div class="tablewrap">
         <table>
           <thead>
             <tr>
-              <th>服务名称 / 模型标识</th>
+              <th>模型服务</th>
               <th>服务地址</th>
               <th>能力</th>
               <th>测试状态</th>
-              <th>启用</th>
-              <th>操作</th>
+              <th class="enablecol">启用</th>
+              <th class="opcol">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="m in modelsStore.models" :key="m.id">
               <td>
                 <b>{{ m.name }}</b>
-                <small class="block">{{ m.modelKey }}</small>
-                <small class="muted block">{{ m.provider }} · {{ m.hasCredential ? '凭据已配置' : '未配置凭据' }}</small>
+                <small class="block modelkey">{{ m.modelKey }}</small>
+                <div class="modelmeta">
+                  <span class="muted">{{ m.provider }}</span>
+                  <span class="cred" :class="{ on: m.hasCredential }">
+                    {{ m.hasCredential ? '凭据已配置' : '未配置凭据' }}
+                  </span>
+                </div>
+                <div class="routerow" :class="{ none: defaultRouteLabels(m.id).length === 0 }">
+                  <AppIcon name="route" :size="12" />
+                  <span v-if="defaultRouteLabels(m.id).length">
+                    默认路由 · {{ defaultRouteLabels(m.id).join(' / ') }}
+                  </span>
+                  <span v-else>未设默认路由</span>
+                </div>
               </td>
               <td>
-                <span class="model-chip muted">{{ m.baseUrl }}</span>
-                <small class="block">{{ m.protocol }}</small>
+                <span class="addr" :title="m.baseUrl">{{ m.baseUrl }}</span>
+                <small class="block muted">{{ m.protocol }}</small>
               </td>
-              <td>{{ m.capabilities || '—' }}</td>
+              <td><span class="cap">{{ m.capabilities || '—' }}</span></td>
               <td>
                 <span v-if="m.tested && m.testResult && (m.testResult.error || !m.testResult.connectivity)" class="tag urgent">测试失败</span>
                 <span v-else-if="m.tested" class="tag">样例通过</span>
@@ -432,7 +492,14 @@ function scenarioLabel(s: ModelScenario): string {
                 >{{ m.testResult.error }}</small>
               </td>
               <td>
-                <button class="enable-toggle" :class="{ active: m.enabled }" @click="toggleEnabled(m)">
+                <button
+                  type="button"
+                  class="enable-toggle"
+                  :class="{ active: m.enabled }"
+                  :aria-pressed="m.enabled"
+                  :title="m.enabled ? '已启用，点击停用' : '已停用，点击启用'"
+                  @click="toggleEnabled(m)"
+                >
                   {{ m.enabled ? '已启用' : '已停用' }}
                 </button>
               </td>
@@ -449,81 +516,86 @@ function scenarioLabel(s: ModelScenario): string {
         <EmptyState
           v-if="modelsStore.models.length === 0 && !modelsStore.loading"
           title="尚未登记模型服务"
-          hint="点击右上角「新增模型服务」登记端点"
+          hint="点击右上角「新增模型服务」登记服务"
         />
       </div>
-      <div class="toolbar">
-        <span class="muted">停用模型将拒绝新的任务请求；凭据仅以引用存入系统钥匙串，列表与响应均不回显明文。</span>
+      <div class="hintline">
+        <AppIcon name="shield" :size="13" />
+        <span>停用模型将拒绝新的任务请求；凭据仅以引用存入系统钥匙串，列表与响应均不回显明文。</span>
       </div>
     </div>
 
     <!-- 场景配置 -->
     <div v-else-if="tab === '场景配置'" class="info">
-      <h3>场景路由</h3>
-      <div v-for="s in SCENARIOS" :key="s.key" class="routeblock">
-        <div class="routehead">
-          <b>{{ s.label }}</b>
-          <span class="tag">备选默认禁用</span>
-        </div>
-        <div class="formgrid">
-          <label>
-            默认模型
-            <AppSelect
-              :model-value="routeForms[s.key].modelId"
-              :options="defaultModelOptions()"
-              aria-label="默认模型"
-              searchable
-              placeholder="请选择"
-              :empty-value="null"
-              @update:model-value="routeForms[s.key].modelId = $event"
-              @change="onDefaultModelChange(s.key)"
-            />
-          </label>
-          <label>
-            备选模型
-            <AppSelect
-              :model-value="routeForms[s.key].fallbackId"
-              :options="fallbackModelOptions(s.key)"
-              aria-label="备选模型"
-              searchable
-              placeholder="不启用（默认）"
-              :empty-value="null"
-              :disabled="!routeForms[s.key].fallbackAuthorized"
-              disabled-hint="未授权：请先勾选下方「显式授权备选模型同等数据范围」"
-              @update:model-value="routeForms[s.key].fallbackId = $event"
-            />
-          </label>
-          <label>
-            最大并发
-            <input v-model.number="routeForms[s.key].maxConcurrency" type="number" min="1" />
-          </label>
-          <label>
-            超时（秒）
-            <input v-model.number="routeForms[s.key].timeoutSec" type="number" min="1" />
-          </label>
-          <label class="wide inline-check">
-            <input
-              :checked="routeForms[s.key].fallbackAuthorized"
-              type="checkbox"
-              @change="onFallbackAuthorizedChange(s.key, $event)"
-            />
-            显式授权备选模型同等数据范围（勾选后方可启用备选）
-          </label>
+      <div class="tabhead">
+        <h3>场景路由</h3>
+        <span class="tag neutral">备选默认禁用</span>
+        <div class="spacer"></div>
+        <button type="button" class="primary" :disabled="savingRoutes" @click="saveRoutes">
+          {{ savingRoutes ? '保存中…' : '保存场景配置' }}
+        </button>
+      </div>
+      <div class="routeblocks">
+        <div v-for="s in SCENARIOS" :key="s.key" class="routeblock">
+          <div class="routehead">
+            <b>{{ s.label }}</b>
+            <span class="routestate">{{ routeStateLabel(s.key) }}</span>
+          </div>
+          <div class="formgrid">
+            <label>
+              默认模型
+              <AppSelect
+                :model-value="routeForms[s.key].modelId"
+                :options="defaultModelOptions()"
+                aria-label="默认模型"
+                searchable
+                placeholder="请选择"
+                :empty-value="null"
+                @update:model-value="routeForms[s.key].modelId = $event"
+                @change="onDefaultModelChange(s.key)"
+              />
+            </label>
+            <label>
+              备选模型
+              <AppSelect
+                :model-value="routeForms[s.key].fallbackId"
+                :options="fallbackModelOptions(s.key)"
+                aria-label="备选模型"
+                searchable
+                placeholder="不启用（默认）"
+                :empty-value="null"
+                :disabled="!routeForms[s.key].fallbackAuthorized"
+                disabled-hint="未授权：请先勾选下方「显式授权备选模型同等数据范围」"
+                @update:model-value="routeForms[s.key].fallbackId = $event"
+              />
+            </label>
+            <label>
+              最大并发
+              <input v-model.number="routeForms[s.key].maxConcurrency" type="number" min="1" />
+            </label>
+            <label>
+              超时（秒）
+              <input v-model.number="routeForms[s.key].timeoutSec" type="number" min="1" />
+            </label>
+            <label class="wide inline-check">
+              <input
+                :checked="routeForms[s.key].fallbackAuthorized"
+                type="checkbox"
+                @change="onFallbackAuthorizedChange(s.key, $event)"
+              />
+              显式授权备选模型同等数据范围（勾选后方可启用备选）
+            </label>
+          </div>
         </div>
       </div>
       <div class="notice">
-        自动版本总结 / 周期总结仅在模型及数据范围获准后启用。禁止自动切换未授权端点；备选模型默认禁用，须显式授权同等数据范围。
-      </div>
-      <div class="bottom" style="justify-content:flex-start">
-        <button class="primary" :disabled="savingRoutes" @click="saveRoutes">
-          {{ savingRoutes ? '保存中…' : '保存场景配置' }}
-        </button>
+        备选模型默认禁用，须显式授权同等数据范围后方可启用；系统不会自动切换到未授权或已停用的服务。
       </div>
     </div>
 
     <!-- 用量监测 -->
     <div v-else class="info">
-      <div class="toolbar" style="padding:0 0 14px">
+      <div class="toolbar usagefilters">
         <label class="muted">模型</label>
         <AppSelect
           v-model="metricModelId"
@@ -543,11 +615,36 @@ function scenarioLabel(s: ModelScenario): string {
           :empty-value="''"
           class="metric-select-sm"
         />
-        <label class="muted">从</label>
-        <AppDatePicker v-model="metricFrom" aria-label="起始日期" />
-        <label class="muted">至</label>
-        <AppDatePicker v-model="metricTo" aria-label="结束日期" />
-        <button @click="loadMetrics">刷新</button>
+        <button
+          type="button"
+          class="ghost rangetoggle"
+          :aria-expanded="showRange ? 'true' : 'false'"
+          aria-controls="usage-range"
+          @click="showRange = !showRange"
+        >
+          <AppIcon name="calendar" :size="14" />
+          <span>时间范围 · {{ rangeSummary }}</span>
+          <AppIcon name="chevron-down" :size="13" class="rangetoggle-chev" />
+        </button>
+        <div class="spacer"></div>
+        <button
+          type="button"
+          class="iconbtn"
+          aria-label="刷新用量数据"
+          title="刷新用量数据"
+          @click="loadMetrics"
+        >
+          <AppIcon name="refresh-cw" :size="16" />
+        </button>
+        <div v-if="showRange" id="usage-range" class="rangerow">
+          <label class="muted">从</label>
+          <AppDatePicker v-model="metricFrom" aria-label="起始日期" />
+          <label class="muted">至</label>
+          <AppDatePicker v-model="metricTo" aria-label="结束日期" />
+          <button v-if="metricFrom || metricTo" type="button" class="ghost clearrange" @click="clearRange">
+            清除时间
+          </button>
+        </div>
       </div>
 
       <div v-if="metrics" class="stats">
@@ -585,8 +682,9 @@ function scenarioLabel(s: ModelScenario): string {
           </tbody>
         </table>
       </div>
-      <div class="notice" style="margin-top:12px">
-        实测优先，缺失标「未知」；可按模型 / 场景 / 时间范围聚合，数据仅用于本地统计。
+      <div class="hintline">
+        <AppIcon name="info" :size="13" />
+        <span>缺失数据标「未知」；可按模型 / 场景 / 时间范围聚合，仅用于本地统计。</span>
       </div>
     </div>
   </div>
@@ -617,7 +715,7 @@ function scenarioLabel(s: ModelScenario): string {
         />
       </label>
       <label class="wide">
-        Base URL
+        服务地址
         <input v-model="form.baseUrl" placeholder="https://gateway.example.internal/v1" />
       </label>
       <label>
@@ -661,24 +759,13 @@ function scenarioLabel(s: ModelScenario): string {
   padding: 2px 12px 0;
   flex-wrap: wrap;
 }
-.model-chip {
-  display: inline-block;
-  max-width: 260px;
-  padding: 2px 6px;
-  border: 1px solid var(--border-faint);
-  border-radius: 5px;
-  background: var(--surface-2);
-  font-family: var(--font-code);
-  font-size: 11px;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
 .block {
   display: block;
   margin-top: 2px;
 }
 .ops {
   white-space: nowrap;
+  text-align: right;
 }
 .op {
   padding: 4px 8px;
@@ -688,12 +775,61 @@ function scenarioLabel(s: ModelScenario): string {
   background: var(--primary-soft);
   color: var(--primary-strong);
 }
+.op:focus-visible,
+.iconbtn:focus-visible,
+.enable-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .danger-text {
   color: var(--danger-emphasis);
 }
 .danger-text:hover {
   background: var(--danger-subtle);
   color: var(--danger-emphasis);
+}
+.opcol {
+  width: 148px;
+}
+.enablecol {
+  width: 92px;
+}
+.iconbtn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+.iconbtn:hover {
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary-strong);
+  box-shadow: none;
+}
+.lstoolbar {
+  padding: 12px 18px;
+  gap: 8px;
+}
+.enabledsum {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.statusdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.statusdot.on {
+  background: var(--success, #13977f);
 }
 .info {
   padding: 18px 20px 20px;
@@ -704,6 +840,21 @@ function scenarioLabel(s: ModelScenario): string {
   letter-spacing: -0.01em;
   margin: 0 0 14px;
   color: var(--text-head);
+}
+.tabhead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.tabhead h3 {
+  margin: 0;
+}
+.tag.neutral {
+  background: var(--surface-2);
+  border-color: var(--border-faint);
+  color: var(--text-muted);
 }
 .enable-toggle {
   min-width: 66px;
@@ -727,6 +878,75 @@ function scenarioLabel(s: ModelScenario): string {
   font-size: 13.5px;
   color: var(--text-head);
 }
+.modelkey {
+  font-family: var(--font-code);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.modelmeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.cred {
+  color: var(--text-muted);
+}
+.cred.on {
+  color: var(--success-emphasis, #0b6e5f);
+}
+.routerow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--primary-strong);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.routerow svg {
+  color: var(--primary);
+}
+.routerow.none {
+  color: var(--text-muted);
+}
+.routerow.none svg {
+  color: var(--text-dim);
+}
+.addr {
+  display: block;
+  max-width: 260px;
+  font-family: var(--font-code);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.cap {
+  display: inline-block;
+  max-width: 200px;
+  color: var(--text);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.hintline {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border-faint);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.hintline svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-dim);
+}
 .metric-select {
   min-width: 160px;
 }
@@ -736,23 +956,31 @@ function scenarioLabel(s: ModelScenario): string {
 .protocol-seg {
   justify-self: start;
 }
+.routeblocks {
+  border-top: 1px solid var(--border-faint);
+}
 .routeblock {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  padding: 15px 18px;
-  margin-bottom: 12px;
-  background: var(--surface-2);
+  padding: 16px 0 18px;
+  border-bottom: 1px solid var(--border-faint);
+}
+.routeblock:last-child {
+  border-bottom: 0;
 }
 .routehead {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 12px;
 }
 .routehead b {
   font-size: 15px;
   font-weight: 600;
   color: var(--text-head);
+}
+.routestate {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 .inline-check {
   display: inline-flex;
@@ -762,17 +990,61 @@ function scenarioLabel(s: ModelScenario): string {
   cursor: pointer;
   font-weight: 500;
 }
+.usagefilters {
+  padding: 0 0 14px;
+}
+.rangetoggle {
+  height: 36px;
+  padding: 0 10px;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.rangetoggle[aria-expanded='true'] {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  border-color: transparent;
+}
+.rangetoggle:focus-visible,
+.clearrange:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.rangetoggle-chev {
+  transition: transform var(--dur-fast) ease;
+}
+.rangetoggle[aria-expanded='true'] .rangetoggle-chev {
+  transform: rotate(180deg);
+}
+.rangerow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.clearrange {
+  height: 30px;
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.clearrange:hover {
+  color: var(--primary-strong);
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  gap: 1px;
   margin-bottom: 16px;
+  overflow: hidden;
+  background: var(--border-faint);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-card);
 }
 .stat {
   padding: 14px 16px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
   display: grid;
   gap: 4px;
 }
@@ -797,6 +1069,9 @@ function scenarioLabel(s: ModelScenario): string {
 @media (max-width: 650px) {
   .stats {
     grid-template-columns: 1fr 1fr;
+  }
+  .routeblock {
+    padding-left: 0;
   }
 }
 .testerr {

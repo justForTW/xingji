@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, type CSSProperties } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { TimelineItem, TimelineKind, TimelineResult } from '@/api/types'
 import { client, errorMessage } from '@/api/client'
 import AppSegmented, { type SegmentOption } from '@/components/AppSegmented.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import { setAiContext, tasksScope } from '@/lib/aiContext'
 import { addDays, currentMonth, monthRange, todayStr, weekdayCn, weekdayMon } from '@/lib/dates'
 
 type RangeKey = 'today' | 'week' | 'month' | 'all'
@@ -50,6 +51,20 @@ function kindMeta(kind: string): KindMeta {
   return KIND_META[kind] ?? { label: kind, color: '#788b9c', soft: '#eef2f5', border: '#d9e1e8' }
 }
 
+/** 行为类型图标：与时间一起构成条目的第一视觉层。 */
+const KIND_ICONS: Record<string, string> = {
+  version: 'history',
+  file: 'file-text',
+  activity: 'notebook-pen',
+  chat: 'message-square',
+  result: 'square-check-big',
+  task: 'circle-dot',
+}
+
+function kindIcon(kindName: string): string {
+  return KIND_ICONS[kindName] ?? 'circle-dot'
+}
+
 const range = ref<RangeKey>('all')
 const kind = ref<KindKey>('all')
 const result = ref<TimelineResult | null>(null)
@@ -89,6 +104,8 @@ async function load() {
   const seq = ++requestSeq
   loading.value = true
   error.value = ''
+  // 新筛选的数据到达前不沿用旧条目：AI 上下文随之 fail-closed（空 scope）。
+  result.value = null
   try {
     const bounds = rangeBounds(range.value)
     const data = await client.get_work_timeline({
@@ -118,6 +135,39 @@ function onKindChange(v: string | number) {
   kind.value = next
   void load()
 }
+
+// —— AI 上下文：与「时间范围 + 类型」筛选后的实际 items 一致 ——
+// 取当前可见条目的 taskId 集合；空集合也传空数组（fail-closed）。
+const visibleTaskIds = computed(() =>
+  (result.value?.items ?? [])
+    .map((it) => it.taskId)
+    .filter((id): id is number => id != null),
+)
+
+function syncAiContext() {
+  const parts = ['工作轨迹', activeRangeText.value]
+  if (kind.value !== 'all') parts.push(kindMeta(kind.value).label)
+  const ids = visibleTaskIds.value
+  setAiContext({
+    label: parts.join(' · '),
+    scope: tasksScope(ids),
+    promptHints: [
+      `时间范围：${activeRangeText.value}`,
+      `轨迹类型：${kind.value === 'all' ? '全部' : kindMeta(kind.value).label}`,
+      ids.length > 0 ? `涉及 ${new Set(ids).size} 项任务` : '当前范围无可关联任务',
+    ],
+  })
+}
+
+watch(
+  [
+    range,
+    kind,
+    () => (result.value?.items ?? []).map((it) => `${it.id}:${it.taskId ?? ''}`).join('|'),
+  ],
+  syncAiContext,
+  { immediate: true },
+)
 
 onMounted(() => {
   void load()
@@ -312,16 +362,26 @@ function taskLink(it: TimelineItem): string {
               >
                 <div class="tl-top">
                   <time class="tl-time" :datetime="it.at.replace(' ', 'T')">{{ timeText(it.at) }}</time>
-                  <span class="tl-code">{{ it.taskCode ?? (it.taskId != null ? `任务 #${it.taskId}` : '未关联任务') }}</span>
-                  <span v-if="it.taskTitle" class="tl-tasktitle">{{ it.taskTitle }}</span>
-                  <span class="kindtag"><i class="kdot" aria-hidden="true"></i>{{ kindMeta(it.kind).label }}</span>
+                  <span class="kindtag">
+                    <AppIcon :name="kindIcon(it.kind)" :size="13" class="kindicon" aria-hidden="true" />
+                    <span>{{ kindMeta(it.kind).label }}</span>
+                  </span>
+                  <span class="spacer"></span>
+                  <AppIcon v-if="it.taskId != null" name="chevron-right" :size="15" class="tl-go" />
                 </div>
                 <h3 class="tl-title">
                   <span class="tltitle-text">{{ it.title }}</span>
                   <span v-if="it.versionLabel" class="ver">{{ it.versionLabel }}</span>
-                  <AppIcon v-if="it.taskId != null" name="chevron-right" :size="15" class="tl-go" />
                 </h3>
                 <p v-if="it.detail" class="tl-detail" :title="it.detail">{{ it.detail }}</p>
+                <div class="tl-meta">
+                  <span class="tl-code">{{ it.taskCode ?? (it.taskId != null ? `任务 #${it.taskId}` : '未关联任务') }}</span>
+                  <span
+                    v-if="it.taskTitle && it.taskTitle !== it.detail"
+                    class="tl-tasktitle"
+                    :title="it.taskTitle"
+                  >{{ it.taskTitle }}</span>
+                </div>
               </component>
             </article>
           </li>
@@ -391,25 +451,19 @@ function taskLink(it: TimelineItem): string {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-faint);
+  margin-top: 9px;
 }
 .totalpill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 9px;
-  border: 1px solid #d2eee9;
-  border-radius: var(--radius-pill);
-  background: var(--primary-softer);
-  color: var(--primary-strong);
+  color: var(--text-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
 }
 .totalpill :deep(.app-icon) {
-  color: var(--primary);
+  color: var(--text-dim);
 }
 .countrow {
   display: flex;
@@ -426,11 +480,11 @@ function taskLink(it: TimelineItem): string {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
   transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease;
 }
@@ -448,7 +502,6 @@ function taskLink(it: TimelineItem): string {
 }
 .countchip.on {
   background: var(--ks);
-  border-color: var(--kb);
   color: var(--text-strong);
 }
 .rangetext {
@@ -628,18 +681,40 @@ function taskLink(it: TimelineItem): string {
 .tl-top {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 7px;
+  gap: 7px;
   min-width: 0;
-  margin-bottom: 1px;
+  margin-bottom: 2px;
 }
 .tl-time {
   font-family: var(--font-data);
-  font-size: 12px;
-  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 700;
   letter-spacing: 0.01em;
-  color: var(--text-muted);
+  color: var(--text-strong);
   white-space: nowrap;
+}
+.kindtag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--k);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.kindicon {
+  flex: none;
+  color: var(--k);
+}
+.tl-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+  margin-top: 3px;
 }
 .tl-code {
   font-family: var(--font-data);
@@ -657,26 +732,6 @@ function taskLink(it: TimelineItem): string {
   max-width: min(340px, 46vw);
   font-size: 12px;
   color: var(--text-muted);
-}
-.kindtag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 6px;
-  border: 1px solid var(--kb);
-  border-radius: var(--radius-pill);
-  background: var(--ks);
-  color: var(--k);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.65;
-  white-space: nowrap;
-}
-.kdot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--k);
 }
 .tl-title {
   display: flex;
@@ -708,6 +763,7 @@ function taskLink(it: TimelineItem): string {
   white-space: nowrap;
 }
 .tl-go {
+  flex: none;
   color: var(--text-dim);
   transition: transform var(--dur-base) ease, color var(--dur-base) ease;
 }

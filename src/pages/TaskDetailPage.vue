@@ -11,6 +11,7 @@ import { useVersionsStore } from '@/stores/versions'
 import { useActivitiesStore } from '@/stores/activities'
 import { useArchiveStore } from '@/stores/archive'
 import { generateFileToast } from '@/lib/format'
+import { openAiSidebar, setAiContext, tasksScope } from '@/lib/aiContext'
 import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
@@ -65,11 +66,6 @@ const PRIORITY_DOT: Record<Priority, string> = {
   普通: '#08796f',
   高: '#b07a1c',
   紧急: '#c94839',
-}
-const PRIORITY_TONE: Record<Priority, string> = {
-  普通: 'normal',
-  高: 'high',
-  紧急: 'urgent',
 }
 const PRIORITY_HINT: Record<Priority, string> = {
   普通: '按常规节奏推进',
@@ -165,6 +161,41 @@ function syncLocal() {
 }
 
 watch(() => detail.value?.task, syncLocal, { immediate: true })
+
+/** 任务级 AI 上下文：检索范围严格绑定当前任务（tasks scope）。 */
+function buildAiContext() {
+  const t = detail.value?.task
+  if (!t || t.id !== taskId.value) return null
+  const requirement = (t.requirement ?? '').replace(/\s+/g, ' ').trim()
+  const hints = [t.title]
+  if (requirement) {
+    hints.push(`要求：${requirement.length > 80 ? `${requirement.slice(0, 80)}…` : requirement}`)
+  }
+  return {
+    label: `任务详情 · ${t.code} ${t.title}`,
+    scope: tasksScope([t.id]),
+    promptHints: hints,
+  }
+}
+
+// 任务数据就绪或 taskId 变化时同步上报上下文；侧栏按 fullPath 绑定，路由变化自动失效。
+watch(
+  [taskId, () => detail.value?.task],
+  () => {
+    const ctx = buildAiContext()
+    if (ctx) setAiContext(ctx)
+  },
+  { immediate: true },
+)
+
+// 参数切换（/task/1 → /task/2）时复用当前组件：重新载入任务、文件与办理记录。
+watch(taskId, (id, prev) => {
+  if (prev === undefined || id === prev || !Number.isFinite(id)) return
+  activeTab.value = '任务详情'
+  void load()
+  void loadS2()
+  void loadS3()
+})
 
 const statusOptions = computed<SelectOption[]>(() =>
   ALL_STATUSES.map((s) => ({
@@ -742,11 +773,14 @@ async function confirmDeleteTask(deleteFiles: boolean) {
   }
 }
 
-/** 从任务带入引用上下文打开 AI 对话。 */
+/** 就地打开全局 AI 侧栏，并把当前任务作为上下文（不跳转 /chat）。 */
 function askAi() {
-  const t = detail.value?.task
-  if (!t) return
-  router.push({ name: 'chat', query: { taskId: String(t.id), taskCode: t.code, taskTitle: t.title } })
+  const ctx = buildAiContext()
+  if (!ctx) {
+    toast('任务信息加载中，请稍候', 'info')
+    return
+  }
+  openAiSidebar({ context: ctx })
 }
 
 async function onRetrySummary(summary: AiChangeSummary) {
@@ -793,9 +827,14 @@ async function onCancelSummary(summary: AiChangeSummary) {
   <div v-if="detail" class="td-page">
     <header class="td-head">
       <div class="td-headmain">
-        <button type="button" class="backlink" @click="router.push('/board')">
-          <AppIcon name="arrow-left" :size="15" />
-          <span>返回任务</span>
+        <button
+          type="button"
+          class="ghost iconbtn backlink"
+          aria-label="返回任务"
+          title="返回任务"
+          @click="router.push('/board')"
+        >
+          <AppIcon name="arrow-left" :size="18" />
         </button>
         <div class="td-titlerow">
           <h1>{{ detail.task.title }}</h1>
@@ -807,9 +846,6 @@ async function onCancelSummary(summary: AiChangeSummary) {
         <div class="td-meta">
           <span class="metachip num">{{ detail.task.code }}</span>
           <span class="metachip"><AppIcon name="folder" :size="13" />{{ topicName }}</span>
-          <span class="priopill" :class="PRIORITY_TONE[detail.task.priority]" :title="`优先级：${detail.task.priority}`">
-            <AppIcon name="flag" :size="12" />{{ detail.task.priority }}
-          </span>
           <span class="metachip">
             <AppIcon name="calendar-days" :size="13" />
             {{ detail.task.dueAt ? `截止 ${detail.task.dueAt}` : '未设截止日期' }}
@@ -817,11 +853,11 @@ async function onCancelSummary(summary: AiChangeSummary) {
         </div>
       </div>
       <div class="td-actions">
-        <button type="button" class="ghost" @click="askAi">
+        <button type="button" class="primary ai-entry" title="就当前任务打开 AI 侧栏" @click="askAi">
           <AppIcon name="sparkles" :size="15" />
           <span>AI 对话</span>
         </button>
-        <button type="button" class="danger" @click="openDeleteTask">
+        <button type="button" class="ghost delete-btn" @click="openDeleteTask">
           <AppIcon name="trash-2" :size="15" />
           <span>删除任务</span>
         </button>
@@ -854,13 +890,6 @@ async function onCancelSummary(summary: AiChangeSummary) {
             <p class="req">{{ detail.task.requirement || '待补充具体工作要求。' }}</p>
             <div class="fieldgrid">
               <div class="field">
-                <label>截止日期</label>
-                <div class="fval">
-                  <AppIcon name="calendar-days" :size="14" class="fval-ic" />
-                  {{ detail.task.dueAt ?? '—' }}
-                </div>
-              </div>
-              <div class="field">
                 <label>办理状态</label>
                 <div class="inline">
                   <AppSelect
@@ -883,7 +912,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
                   @change="changePriority"
                 />
               </div>
-              <div class="field">
+              <div class="field field-wide">
                 <label>完成进度</label>
                 <div class="progressfield">
                   <div class="progrow">
@@ -899,7 +928,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
           <section class="info">
             <h3><AppIcon name="folder" :size="17" />本地工作文件夹</h3>
             <div v-if="detail.workspace" class="path">{{ detail.workspace.rootPath }}</div>
-            <div v-else class="notice">未绑定本地目录（可稍后在 S2 文件中心关联）</div>
+            <div v-else class="notice">未绑定本地目录，可在文件中心关联。</div>
             <div class="actions">
               <button type="button" :disabled="!detail.workspace" @click="openLocalDirectory">
                 <AppIcon name="folder-open" :size="14" />打开本地目录
@@ -954,8 +983,6 @@ async function onCancelSummary(summary: AiChangeSummary) {
               </div>
             </div>
             <div class="fieldgrid">
-              <div class="field"><label>任务编号</label><div class="fval num">{{ detail.task.code }}</div></div>
-              <div class="field"><label>所属专题</label><div class="fval">{{ topicName }}</div></div>
               <div class="field"><label>任务类型</label><div class="fval">{{ detail.task.taskType || '—' }}</div></div>
               <div class="field"><label>创建时间</label><div class="fval">{{ detail.task.createdAt }}</div></div>
               <div class="field"><label>完成时间</label><div class="fval">{{ detail.task.completedAt || '—' }}</div></div>
@@ -973,7 +1000,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
               <small class="muted">{{ r.versionLabel ?? '—' }} · {{ r.formedAt ?? '未填写形成时间' }}</small>
               <small v-if="r.purpose" class="muted resnote">{{ r.purpose }}</small>
             </div>
-            <div class="actions">
+            <div class="actions actions-end">
               <button type="button" @click="openMarkResult">
                 <AppIcon name="plus" :size="14" />登记成果
               </button>
@@ -1078,7 +1105,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
       <div v-else class="info activity-tab">
         <div class="acthead">
           <h3><AppIcon name="history" :size="18" />办理记录</h3>
-          <span class="muted">手动记录与系统自动事件（状态变更、成果登记等）按时间倒序留痕</span>
+          <span class="muted">手动与系统事件按时间倒序</span>
         </div>
         <div class="addact">
           <AppSelect
@@ -1264,30 +1291,42 @@ async function onCancelSummary(summary: AiChangeSummary) {
 .td-headmain {
   flex: 1 1 420px;
   min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
 }
-.backlink {
-  margin: 0 0 6px -8px;
-  padding: 3px 8px;
+.iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
   box-shadow: none;
-  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+  flex: none;
 }
-.backlink:hover {
+.iconbtn:hover {
   background: var(--primary-soft);
   color: var(--primary-strong);
   border-color: transparent;
   box-shadow: none;
 }
-.backlink:focus-visible {
+.iconbtn:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 2px;
+}
+.backlink {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 2px 0 0 -6px;
 }
 .td-titlerow {
+  grid-column: 2;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1340,6 +1379,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
   flex: none;
 }
 .td-meta {
+  grid-column: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1358,29 +1398,6 @@ async function onCancelSummary(summary: AiChangeSummary) {
 .metachip svg {
   color: var(--text-dim);
 }
-.priopill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border-radius: var(--radius-chip);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-}
-.priopill.normal {
-  background: var(--prio-normal-bg);
-  color: var(--prio-normal);
-}
-.priopill.high {
-  background: var(--prio-high-bg);
-  color: var(--prio-high);
-}
-.priopill.urgent {
-  background: var(--prio-urgent-bg);
-  color: var(--prio-urgent);
-}
 .metachip.num {
   font-family: var(--font-data);
   font-variant-numeric: tabular-nums;
@@ -1394,6 +1411,28 @@ async function onCancelSummary(summary: AiChangeSummary) {
   gap: 8px;
   flex-wrap: wrap;
   flex-shrink: 0;
+}
+.ai-entry {
+  height: 36px;
+  padding: 0 14px;
+  gap: 6px;
+}
+.delete-btn {
+  height: 36px;
+  padding: 0 10px;
+  gap: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--danger-emphasis);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+}
+.delete-btn:hover {
+  background: var(--danger-subtle);
+  border-color: transparent;
+  color: var(--danger-emphasis);
+  box-shadow: none;
 }
 
 /* —— 页签：扁平 teal 2px 下划线（复用 base .tabs，图标线性） —— */
@@ -1439,14 +1478,21 @@ async function onCancelSummary(summary: AiChangeSummary) {
 .detailgrid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: 0;
   align-items: start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 .td-col {
   display: flex;
   flex-direction: column;
-  gap: 16px;
   min-width: 0;
+}
+.td-col + .td-col {
+  border-left: 1px solid var(--border);
 }
 .info {
   min-width: 0;
@@ -1455,6 +1501,20 @@ async function onCancelSummary(summary: AiChangeSummary) {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
+}
+/* 任务详情页签内：整体一张白卡 + 分节留白/分隔线，不再每节套边框卡。 */
+.detailgrid .info {
+  padding: 18px 22px 20px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.detailgrid .info + .info {
+  border-top: 1px solid var(--border-faint);
+}
+.td-col > .info:first-child {
+  padding-top: 20px;
 }
 .info h3 {
   display: flex;
@@ -1506,6 +1566,9 @@ async function onCancelSummary(summary: AiChangeSummary) {
   gap: 6px;
   min-width: 0;
   padding: 0;
+}
+.field-wide {
+  grid-column: 1 / -1;
 }
 .field > label {
   color: var(--text-muted);
@@ -1564,6 +1627,9 @@ async function onCancelSummary(summary: AiChangeSummary) {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 16px;
+}
+.actions-end {
+  justify-content: flex-end;
 }
 
 /* —— 子任务 —— */
@@ -1652,7 +1718,6 @@ async function onCancelSummary(summary: AiChangeSummary) {
   min-width: 0;
   padding: 12px 13px;
   background: var(--surface-2);
-  border: 1px solid var(--border-faint);
   border-radius: 9px;
 }
 .static {
@@ -1690,13 +1755,12 @@ async function onCancelSummary(summary: AiChangeSummary) {
   padding: 11px 13px;
   margin-bottom: 8px;
   background: var(--surface-2);
-  border: 1px solid var(--border-faint);
   border-radius: 9px;
   transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 .resrow:hover {
   background: var(--surface);
-  border-color: var(--border);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 .resrow:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -1833,6 +1897,10 @@ async function onCancelSummary(summary: AiChangeSummary) {
 @media (max-width: 1000px) {
   .detailgrid {
     grid-template-columns: 1fr;
+  }
+  .td-col + .td-col {
+    border-left: 0;
+    border-top: 1px solid var(--border);
   }
 }
 @media (max-width: 720px) {

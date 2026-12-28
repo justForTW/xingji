@@ -252,9 +252,9 @@ onBeforeUnmount(() => {
       <colgroup>
         <col v-if="selectable" class="c-check" />
         <col class="c-name" />
+        <col class="c-ver" />
         <col class="c-time" />
         <col class="c-size" />
-        <col class="c-ver" />
         <col class="c-ops" />
       </colgroup>
       <thead>
@@ -267,10 +267,10 @@ onBeforeUnmount(() => {
               @change="emit('selectAll', ($event.target as HTMLInputElement).checked)"
             />
           </th>
-          <th>名称</th>
+          <th>文件名</th>
+          <th class="col-ver">版本</th>
           <th class="col-time">修改时间</th>
           <th class="col-size">大小</th>
-          <th class="col-ver">版本</th>
           <th class="ops-head">操作</th>
         </tr>
       </thead>
@@ -328,11 +328,11 @@ onBeforeUnmount(() => {
               <span v-else-if="f.documentId != null" class="tag">已归组</span>
             </span>
           </td>
+          <td class="col-ver numcol">
+            <small :title="f.currentVersionLabel ?? '暂无版本'">{{ shortVersionLabel(f.currentVersionLabel) }}</small>
+          </td>
           <td class="col-time"><small>{{ shortDate(f.mtime) }}</small></td>
           <td class="col-size numcol"><small>{{ formatSize(f.size) }}</small></td>
-          <td class="col-ver numcol">
-            <small :title="f.currentVersionLabel ?? ''">{{ shortVersionLabel(f.currentVersionLabel) }}</small>
-          </td>
           <td class="ops">
             <button type="button" class="ghost op" @click="emit('open', f)">打开</button>
             <button v-if="f.state === 'active'" type="button" class="ghost op" @click="emit('preview', f)">预览</button>

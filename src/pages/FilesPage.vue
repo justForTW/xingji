@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { GroupChange, GroupSuggestion, PhysicalFile, Preview } from '@/api/types'
@@ -7,6 +7,7 @@ import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { formatSize } from '@/lib/format'
+import { openAiSidebar, pathsScope, setAiContext, tasksScope, type AiPageContext } from '@/lib/aiContext'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
@@ -108,6 +109,43 @@ const previewData = ref<Preview | null>(null)
 const previewLoading = ref(false)
 const previewError = ref('')
 
+// —— AI 上下文：多选文件 > 就地预览文件 > 当前任务 > 全部授权 ——
+const currentTaskCode = computed(() => {
+  if (taskId.value == null) return ''
+  const fromList = tasksStore.tasks.find((t) => t.id === taskId.value)
+  if (fromList) return fromList.code
+  if (tasksStore.detail?.task.id === taskId.value) return tasksStore.detail.task.code
+  return `#${taskId.value}`
+})
+const selectedFiles = computed(() => {
+  const ids = new Set(selectedIds.value)
+  return filesStore.files.filter((f) => ids.has(f.id))
+})
+function absFilePath(f: PhysicalFile): string {
+  const base = basePath.value.replace(/\/+$/, '')
+  const rel = f.relativePath.replace(/^\/+/, '')
+  return base ? `${base}/${rel}` : rel
+}
+const aiContext = computed<AiPageContext>(() => {
+  if (taskId.value == null) return { label: '文件中心 · 全部授权', scope: null }
+  const code = currentTaskCode.value
+  if (selectedIds.value.length > 0) {
+    return {
+      label: `文件中心 · 任务 ${code} · 已选 ${selectedIds.value.length} 个文件`,
+      scope: pathsScope(selectedFiles.value.map(absFilePath)),
+      promptHints: selectedFiles.value.map((f) => f.name).slice(0, 6),
+    }
+  }
+  if (previewFile.value) {
+    return {
+      label: `文件中心 · 任务 ${code} · 文件「${previewFile.value.name}」`,
+      scope: pathsScope([absFilePath(previewFile.value)]),
+    }
+  }
+  return { label: `文件中心 · 任务 ${code}`, scope: tasksScope([taskId.value]) }
+})
+watch(aiContext, (ctx) => setAiContext(ctx), { immediate: true })
+
 /** S5：从搜索/版本页定位文件（/files?taskId=..&file=..） */
 function applyRouteQuery() {
   const q = route?.query ?? {}
@@ -144,6 +182,7 @@ watch(
 watch(taskId, async (id) => {
   selectedIds.value = []
   folderCounts.value = null
+  if (previewOpen.value) closePreview()
   if (id == null) {
     filesStore.clear()
     return
@@ -221,16 +260,9 @@ watch(query, () => {
 })
 watch(folder, () => void refresh())
 
-/** 从当前任务（目录）带入引用上下文打开 AI 对话。 */
+/** 页头 sparkles：用 bridge 就地打开全局 AI 侧栏（不离开文件中心）。 */
 function askAi() {
-  if (taskId.value == null) return
-  const t = tasksStore.detail?.task ?? tasksStore.tasks.find((x) => x.id === taskId.value)
-  const query: Record<string, string> = { taskId: String(taskId.value) }
-  if (t) {
-    query.taskCode = t.code
-    query.taskTitle = t.title
-  }
-  router.push({ name: 'chat', query })
+  openAiSidebar({ context: aiContext.value })
 }
 
 async function onScan() {
@@ -309,6 +341,7 @@ watch(
 
 function closePreview() {
   previewOpen.value = false
+  previewFile.value = null
   previewLoading.value = false
   previewError.value = ''
   previewData.value = null
@@ -464,8 +497,131 @@ function selectAll(checked: boolean) {
   selectedIds.value = checked ? filesStore.files.filter((f) => f.state === 'active').map((f) => f.id) : []
   selectAnchor = checked ? (selectedIds.value[selectedIds.value.length - 1] ?? null) : null
 }
+function cancelSelection() {
+  selectedIds.value = []
+  selectAnchor = null
+}
 watch(selectedIds, (ids) => {
   if (ids.length === 0) selectAnchor = null
+})
+
+// —— 整理/更多溢出菜单：归组建议等低频工具收进来（右对齐、Esc/点击外、键盘可达） ——
+const arrangeOpen = ref(false)
+const arrangeTriggerEl = ref<HTMLButtonElement | null>(null)
+const arrangeMenuEl = ref<HTMLElement | null>(null)
+const arrangePos = reactive({ top: 0, left: 0 })
+const ARRANGE_WIDTH = 172
+const ARRANGE_EST_HEIGHT = 48
+
+/** 右对齐浮层：与文件行「更多」菜单同宽同位（底部不足时向上翻转）。 */
+function placeArrange(trigger: HTMLElement) {
+  const rect = trigger.getBoundingClientRect()
+  const vw = typeof window !== 'undefined' ? window.innerWidth || 1024 : 1024
+  const vh = typeof window !== 'undefined' ? window.innerHeight || 768 : 768
+  arrangePos.left = Math.min(Math.max(8, rect.right - ARRANGE_WIDTH), Math.max(8, vw - ARRANGE_WIDTH - 8))
+  arrangePos.top = rect.bottom + 6
+  void nextTick(() => {
+    const h = arrangeMenuEl.value?.offsetHeight || 0
+    if (rect.bottom + 6 + (h || ARRANGE_EST_HEIGHT) > vh - 8) {
+      arrangePos.top = Math.max(8, rect.top - (h || ARRANGE_EST_HEIGHT) - 6)
+    }
+  })
+}
+
+function arrangeItems(): HTMLButtonElement[] {
+  return Array.from(arrangeMenuEl.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [])
+}
+
+function focusArrangeItem(index = 0) {
+  void nextTick(() => {
+    const items = arrangeItems()
+    if (items.length === 0) return
+    items[(index + items.length) % items.length]?.focus()
+  })
+}
+
+function openArrange(focusIndex?: number) {
+  const trigger = arrangeTriggerEl.value
+  if (trigger) placeArrange(trigger)
+  arrangeOpen.value = true
+  if (focusIndex != null) focusArrangeItem(focusIndex)
+}
+
+function closeArrange(restoreFocus = false) {
+  if (!arrangeOpen.value) return
+  arrangeOpen.value = false
+  if (restoreFocus) {
+    const trigger = arrangeTriggerEl.value
+    void nextTick(() => trigger?.focus())
+  }
+}
+
+function toggleArrange() {
+  if (arrangeOpen.value) closeArrange(true)
+  else openArrange(0)
+}
+
+function onArrangeTriggerKeydown(e: KeyboardEvent) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    openArrange(e.key === 'ArrowDown' ? 0 : -1)
+  }
+}
+
+function onArrangeMenuKeydown(e: KeyboardEvent) {
+  const items = arrangeItems()
+  const idx = items.findIndex((b) => b === document.activeElement)
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    items[(idx + 1 + items.length) % items.length]?.focus()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    items[(idx - 1 + items.length) % items.length]?.focus()
+  } else if (e.key === 'Home') {
+    e.preventDefault()
+    items[0]?.focus()
+  } else if (e.key === 'End') {
+    e.preventDefault()
+    items[items.length - 1]?.focus()
+  } else if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    closeArrange(true)
+  } else if (e.key === 'Tab') {
+    e.preventDefault()
+    const trigger = arrangeTriggerEl.value
+    closeArrange(false)
+    trigger?.focus()
+  }
+}
+
+function onArrangeAction() {
+  closeArrange(false)
+  void openSuggest()
+}
+
+function onArrangeOutside(e: Event) {
+  if (!arrangeOpen.value) return
+  const t = e.target as Node | null
+  if (t && (arrangeMenuEl.value?.contains(t) || arrangeTriggerEl.value?.contains(t))) return
+  closeArrange(false)
+}
+function onArrangeDocKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && arrangeOpen.value) {
+    e.preventDefault()
+    closeArrange(true)
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', onArrangeOutside, true)
+  document.addEventListener('click', onArrangeOutside, true)
+  document.addEventListener('keydown', onArrangeDocKeydown)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onArrangeOutside, true)
+  document.removeEventListener('click', onArrangeOutside, true)
+  document.removeEventListener('keydown', onArrangeDocKeydown)
 })
 
 // —— 归组建议 ——
@@ -604,9 +760,8 @@ async function ungroupFile(f: PhysicalFile) {
           :panel-width="340"
           :max-height="320"
         />
-        <button type="button" class="ghost ai-btn" @click="askAi">
-          <AppIcon name="sparkles" :size="15" />
-          <span>AI 对话</span>
+        <button type="button" class="icon-btn ai-btn" title="行迹 AI" aria-label="行迹 AI" @click="askAi">
+          <AppIcon name="sparkles" :size="17" />
         </button>
       </div>
     </header>
@@ -624,7 +779,6 @@ async function ungroupFile(f: PhysicalFile) {
             <span>{{ folder === '全部' ? '全部文件' : folder }}</span>
           </span>
           <span v-if="basePath && !draggingFile" class="path board-path" :title="basePath">{{ basePath }}/</span>
-          <span v-if="selectedIds.length" class="selcount">已选 {{ selectedIds.length }} 个文件</span>
           <span v-if="draggingFile" class="dragtip">拖动「{{ draggingFile.name }}」到左侧 01~04 文件夹</span>
         </div>
         <div class="board-actions">
@@ -637,24 +791,42 @@ async function ungroupFile(f: PhysicalFile) {
               aria-label="搜索文件名称"
             />
           </label>
-          <button type="button" class="ghost tool-btn" @click="openSuggest">
-            <AppIcon name="sparkles" :size="15" />
-            <span>归组建议</span>
-          </button>
           <button
             type="button"
-            class="tool-btn"
-            :class="selectedIds.length > 0 ? 'primary' : 'ghost'"
-            :disabled="selectedIds.length === 0"
-            @click="openGroup"
+            class="icon-btn tool-icon"
+            aria-label="刷新扫描"
+            title="刷新扫描"
+            :disabled="filesStore.scanning"
+            :aria-busy="filesStore.scanning ? 'true' : undefined"
+            @click="onScan"
           >
+            <AppIcon name="refresh-cw" :size="16" :class="{ 'icon-spin': filesStore.scanning }" />
+          </button>
+          <button
+            ref="arrangeTriggerEl"
+            type="button"
+            class="icon-btn tool-icon"
+            aria-haspopup="menu"
+            :aria-controls="arrangeOpen ? 'files-arrange-menu' : undefined"
+            :aria-expanded="arrangeOpen ? 'true' : 'false'"
+            aria-label="整理与更多"
+            title="整理与更多"
+            @click="toggleArrange"
+            @keydown="onArrangeTriggerKeydown"
+          >
+            <AppIcon name="more" :size="17" />
+          </button>
+        </div>
+      </div>
+
+      <div v-if="selectedIds.length > 0" class="selection-bar" role="region" aria-label="批量操作">
+        <span class="selcount" role="status" aria-live="polite">已选 {{ selectedIds.length }} 个文件</span>
+        <div class="sel-actions">
+          <button type="button" class="primary tool-btn" @click="openGroup">
             <AppIcon name="layers" :size="15" />
             <span>归组到文档</span>
           </button>
-          <button type="button" class="ghost tool-btn" :disabled="filesStore.scanning" @click="onScan">
-            <AppIcon name="refresh-cw" :size="15" />
-            <span>{{ filesStore.scanning ? '扫描中…' : '刷新扫描' }}</span>
-          </button>
+          <button type="button" class="ghost tool-btn" @click="cancelSelection">取消选择</button>
         </div>
       </div>
 
@@ -689,6 +861,25 @@ async function ungroupFile(f: PhysicalFile) {
         </div>
       </div>
     </section>
+
+  <Teleport to="body">
+    <div
+      v-if="arrangeOpen"
+      id="files-arrange-menu"
+      ref="arrangeMenuEl"
+      class="arrange-menu"
+      role="menu"
+      aria-label="整理与更多"
+      :style="{ top: arrangePos.top + 'px', left: arrangePos.left + 'px' }"
+      @keydown="onArrangeMenuKeydown"
+      @click.stop
+    >
+      <button type="button" class="arrange-item" role="menuitem" tabindex="-1" @click="onArrangeAction">
+        <AppIcon name="sparkles" :size="15" />
+        <span>归组建议</span>
+      </button>
+    </div>
+  </Teleport>
 
   <AppModal
     :open="previewOpen"
@@ -876,15 +1067,69 @@ async function ungroupFile(f: PhysicalFile) {
   min-width: 260px;
   max-width: 380px;
 }
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: none;
+  transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease,
+    color var(--dur-base) ease;
+}
+.icon-btn:hover {
+  border-color: var(--holo-border-strong);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  box-shadow: none;
+}
+.icon-btn:active {
+  transform: none;
+  background: var(--accent-subtle-strong);
+  box-shadow: none;
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.icon-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .ai-btn {
   height: 37px;
-  padding: 0 12px;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--text);
+  width: 37px;
 }
 .ai-btn .app-icon {
   color: var(--primary);
+}
+.tool-icon {
+  height: 34px;
+  width: 34px;
+  border-color: var(--border-soft);
+  color: var(--text-muted);
+}
+.tool-icon:hover {
+  color: var(--primary-strong);
+}
+.icon-spin {
+  animation: files-icon-spin 0.9s linear infinite;
+}
+@keyframes files-icon-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-spin {
+    animation: none;
+  }
 }
 
 /* —— 文件中心主卡：白底浅边，左侧目录 + 右侧文件表 —— */
@@ -936,16 +1181,28 @@ async function ungroupFile(f: PhysicalFile) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-faint);
+  background: var(--primary-softer);
+}
 .selcount {
   flex: none;
-  padding: 2px 8px;
-  border: 1px solid var(--holo-border);
-  border-radius: 6px;
-  background: var(--primary-softer);
   color: var(--primary-strong);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
+}
+.sel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .dragtip {
   flex: none;
@@ -1020,6 +1277,10 @@ async function ungroupFile(f: PhysicalFile) {
 .tool-btn .app-icon {
   flex: none;
 }
+.tool-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .board-body {
   display: grid;
   grid-template-columns: 188px minmax(0, 1fr);
@@ -1034,6 +1295,50 @@ async function ungroupFile(f: PhysicalFile) {
 }
 .minw {
   min-width: 0;
+}
+
+/* —— 整理/更多溢出菜单（Teleport 到 body；与行内更多菜单同一套浮层语言） —— */
+.arrange-menu {
+  position: fixed;
+  z-index: 60;
+  width: 172px;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.arrange-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  box-shadow: none;
+}
+.arrange-item:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  box-shadow: none;
+}
+.arrange-item:active {
+  transform: none;
+}
+.arrange-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .scanbar {

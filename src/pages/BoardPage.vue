@@ -18,8 +18,9 @@ import DeleteChoiceModal from '@/components/DeleteChoiceModal.vue'
 import UndoToast from '@/components/UndoToast.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { dissolveCard } from '@/lib/particleDissolve'
-import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
+import AppSegmented, { type SegmentOption } from '@/components/AppSegmented.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import { setAiContext, tasksScope } from '@/lib/aiContext'
 import type { DissolveHandle } from '@/lib/particleDissolve'
 
 type ViewMode = '看板' | '列表' | '日历' | '时间线'
@@ -57,12 +58,18 @@ const view = ref<ViewMode>(initialView)
 const query = ref<string>((route.query.query as string) ?? '')
 const priority = ref<Priority | ''>('')
 
-const PRIORITY_OPTIONS: SelectOption[] = [
-  { value: '', label: '全部优先级' },
-  { value: '紧急', label: '紧急', dot: 'var(--prio-urgent)' },
-  { value: '高', label: '高', dot: 'var(--prio-high)' },
-  { value: '普通', label: '普通', dot: 'var(--prio-normal)' },
+const PRIORITY_OPTIONS: SegmentOption[] = [
+  { value: '', label: '全部', title: '全部优先级' },
+  { value: '紧急', label: '紧急', title: '紧急优先级', dot: 'var(--prio-urgent)' },
+  { value: '高', label: '高', title: '高优先级', dot: 'var(--prio-high)' },
+  { value: '普通', label: '普通', title: '普通优先级', dot: 'var(--prio-normal)' },
 ]
+
+const hasFilter = computed(() => query.value.trim() !== '' || priority.value !== '')
+
+function onPriorityChange(v: string | number) {
+  priority.value = String(v) as Priority | ''
+}
 const showNew = ref(false)
 const presetStatus = ref<TaskStatus>('待办')
 
@@ -180,6 +187,39 @@ watch(calMonth, () => {
   if (view.value === '日历') void loadCalendar()
 })
 
+// —— AI 上下文：与当前筛选结果（query / priority 后的可见任务）保持一致 ——
+// 有筛选 → 只授权当前可见任务（空结果也传空数组，fail-closed）；无筛选 → 全部授权。
+const visibleTaskIds = computed(() => tasks.tasks.map((t) => t.id))
+
+function syncAiContext() {
+  const keyword = query.value.trim()
+  const prio = priority.value
+  const filtering = Boolean(keyword || prio)
+  const labelParts = ['任务工作台']
+  const filterParts: string[] = []
+  if (keyword) filterParts.push(`筛选「${keyword}」`)
+  if (prio) filterParts.push(`${prio}优先级`)
+  labelParts.push(filtering ? filterParts.join('· ') : '全部任务')
+
+  const filterText = [keyword ? `关键词「${keyword}」` : '', prio ? `${prio}优先级` : '']
+    .filter(Boolean)
+    .join(' · ')
+  setAiContext({
+    label: labelParts.join(' · '),
+    scope: filtering ? tasksScope(visibleTaskIds.value) : null,
+    promptHints: [
+      filtering ? `当前筛选：${filterText}` : '当前筛选：无（全部任务）',
+      `当前可见 ${visibleTaskIds.value.length} 项任务`,
+    ],
+  })
+}
+
+watch(
+  [query, priority, () => visibleTaskIds.value.join(','), () => route.fullPath],
+  syncAiContext,
+  { immediate: true },
+)
+
 onMounted(async () => {
   await topics.fetchList()
   await refresh()
@@ -187,6 +227,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   alive = false
+  if (timer) clearTimeout(timer)
   // 路由离开 / 组件卸载：取消待删除（不提交），清理 timers / rAF / 粒子层并恢复卡片
   cancelPendingDelete()
 })
@@ -467,8 +508,14 @@ function clearFilters() {
       </p>
     </div>
     <div class="heading-actions">
-      <button type="button" class="ghost exportbtn" @click="exportOpen = true">
-        <AppIcon name="download" :size="15" />导出
+      <button
+        type="button"
+        class="ghost iconbtn exportbtn"
+        aria-label="导出任务"
+        title="导出任务"
+        @click="exportOpen = true"
+      >
+        <AppIcon name="download" :size="17" />
       </button>
       <button type="button" class="primary newtask" @click="openNew('待办')">
         <AppIcon name="plus" :size="16" />新建任务
@@ -483,11 +530,15 @@ function clearFilters() {
           v-for="m in VIEW_MODES"
           :key="m"
           type="button"
+          class="iconbtn viewbtn"
           :class="{ active: view === m }"
           :aria-pressed="view === m"
+          :aria-label="m"
+          :title="m"
           @click="setView(m)"
         >
-          <AppIcon :name="VIEW_ICONS[m]" :size="15" />{{ m }}
+          <AppIcon :name="VIEW_ICONS[m]" :size="17" />
+          <span class="sr-only">{{ m }}</span>
         </button>
       </div>
       <div class="spacer"></div>
@@ -500,16 +551,14 @@ function clearFilters() {
           placeholder="搜索任务名称、编号或专题"
         />
       </label>
-      <AppSelect
-        v-model="priority"
-        class="priority-select"
+      <AppSegmented
+        :model-value="priority"
         :options="PRIORITY_OPTIONS"
+        class="priority-seg"
         aria-label="优先级"
-        clearable
-        empty-value=""
-        :panel-width="190"
+        @update:model-value="onPriorityChange"
       />
-      <button type="button" class="ghost clearbtn" @click="clearFilters">清空</button>
+      <button v-if="hasFilter" type="button" class="ghost clearbtn" @click="clearFilters">清空</button>
     </div>
 
     <KanbanBoard
@@ -606,7 +655,7 @@ function clearFilters() {
     </div>
 
     <div v-else-if="view === '日历'" class="panel calview">
-      <div class="viewhint muted">日历视图按任务实际截止日期（due_at）展示，不受上方搜索 / 优先级筛选影响；可在月历中点击任务查看详情。</div>
+      <div class="viewhint muted">日历按任务截止日期展示，不受上方搜索 / 优先级筛选影响；点击任务可查看详情。</div>
       <TaskCalendar
         :tasks="calTasks"
         :month="calMonth"
@@ -620,7 +669,7 @@ function clearFilters() {
     </div>
 
     <div v-else class="panel tlview">
-      <div class="viewhint muted">时间线按任务开始日期到截止日期的区间展示，缺开始或截止日期的任务进入「未计划」；不受上方搜索 / 优先级筛选影响。</div>
+      <div class="viewhint muted">时间线按任务开始到截止的计划区间展示，缺开始或截止日期归入「未计划」；不受上方搜索 / 优先级筛选影响。</div>
       <TaskTimeline :tasks="tlTasks" :today="today" :topic-names="topicNames" :loading="tlLoading" @open="openTask" />
     </div>
   </div>
@@ -718,12 +767,26 @@ function clearFilters() {
 .heading-actions {
   align-items: center;
 }
-.exportbtn {
-  padding: 8px 11px;
+.iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--radius-btn);
   color: var(--text-muted);
 }
-.exportbtn:hover {
+.iconbtn:hover {
   color: var(--primary-strong);
+}
+.iconbtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.exportbtn {
+  height: var(--btn-height);
 }
 .newtask {
   height: var(--btn-height);
@@ -744,11 +807,26 @@ function clearFilters() {
 }
 .viewseg {
   flex: none;
+  padding: 2px;
+  gap: 1px;
 }
-.viewseg button {
-  height: 31px;
-  padding: 0 12px;
-  gap: 5px;
+.viewseg .viewbtn {
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.viewseg .viewbtn:hover {
+  background: var(--surface);
+  color: var(--primary);
+}
+.viewseg .viewbtn.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 4px rgba(24, 38, 60, 0.12);
 }
 .searchbox {
   display: flex;
@@ -789,10 +867,10 @@ function clearFilters() {
 .searchbox .search:focus-visible {
   outline: none;
 }
-.priority-select {
+.priority-seg {
   flex: none;
-  width: 136px;
-  min-width: 136px;
+  height: 36px;
+  align-items: center;
 }
 .clearbtn {
   flex: none;

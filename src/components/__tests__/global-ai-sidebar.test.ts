@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { client } from '@/api/client'
 import { resetMockDb } from '@/api/mock'
 import { useChatStore } from '@/stores/chat'
+import { openAiSidebar } from '@/lib/aiContext'
 import App from '@/App.vue'
 import GlobalAiSidebar from '@/components/GlobalAiSidebar.vue'
 
@@ -86,6 +87,10 @@ async function waitForModelsReady(wrapper: VueWrapper) {
 
 function textarea(wrapper: VueWrapper) {
   return wrapper.find('textarea[aria-label="向行迹 AI 提问"]')
+}
+
+function contextTitle(wrapper: VueWrapper) {
+  return wrapper.find('.ai-context').attributes('title') ?? ''
 }
 
 beforeEach(() => {
@@ -170,7 +175,8 @@ describe('全局 AI 侧边栏（顶栏入口 + 上下文 + 就地问答）', () 
       },
       { timeout: 2000, interval: 40 },
     )
-    expect(wrapper.find('.ai-context').attributes('title')).toBe('检索范围：当前任务')
+    expect(contextTitle(wrapper)).toContain('本轮实际范围：1 项任务（任务：#1）')
+    expect(contextTitle(wrapper)).toContain('全局授权 4 个目录')
 
     await router.push('/files?taskId=4&fileId=8')
     await vi.waitFor(
@@ -210,7 +216,8 @@ describe('全局 AI 侧边栏（顶栏入口 + 上下文 + 就地问答）', () 
         await flushPromises()
         expect(ctxText()).toContain('任务工作台')
         expect(ctxText()).toContain('关键词「准入」')
-        expect(wrapper.find('.ai-context').attributes('title')).toBe('检索范围：全部授权目录')
+        expect(contextTitle(wrapper)).toContain('本轮实际范围：全部授权目录')
+        expect(contextTitle(wrapper)).toContain('全局授权 4 个目录')
       },
       { timeout: 2000, interval: 40 },
     )
@@ -233,7 +240,7 @@ describe('全局 AI 侧边栏（顶栏入口 + 上下文 + 就地问答）', () 
     )
     await flushPromises()
     expect(ctxText()).toContain('当前文档「制度修订说明」')
-    expect(wrapper.find('.ai-context').attributes('title')).toBe('检索范围：全部授权目录')
+    expect(contextTitle(wrapper)).toContain('本轮实际范围：全部授权目录')
 
     // 切换路由后旧页面的自定义上下文自动失效
     await router.push('/files?taskId=1')
@@ -448,7 +455,7 @@ describe('全局 AI 侧边栏（顶栏入口 + 上下文 + 就地问答）', () 
     )
     await flushPromises()
     expect(wrapper.find('.ai-context').text()).toContain('当前文档「制度修订说明」')
-    expect(wrapper.find('.ai-context').attributes('title')).toBe('检索范围：当前任务')
+    expect(contextTitle(wrapper)).toContain('本轮实际范围：1 项任务（任务：#7）')
 
     const chip = wrapper.findAll('.ai-chip').find((c) => c.text().includes('提取待办事项'))!
     await chip.trigger('click')
@@ -475,5 +482,284 @@ describe('全局 AI 侧边栏（顶栏入口 + 上下文 + 就地问答）', () 
       },
       { timeout: 5000, interval: 60 },
     )
+  })
+
+  it('页面派发 xingji:ai-open 即可就地打开侧栏；detail.prompt 非空时预填但不自动发送', async () => {
+    const { wrapper } = await mountApp('/board')
+    expect(wrapper.find('.ai-drawer').exists()).toBe(false)
+
+    window.dispatchEvent(new CustomEvent('xingji:ai-open', { detail: { prompt: '' } }))
+    await flushPromises()
+    expect(wrapper.find('.ai-drawer').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="行迹 AI"]').attributes('aria-expanded')).toBe('true')
+
+    window.dispatchEvent(new CustomEvent('xingji:ai-open', { detail: { prompt: '请总结当前任务的风险' } }))
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        const input = textarea(wrapper).element as HTMLTextAreaElement
+        expect(input.value).toBe('请总结当前任务的风险')
+        expect(document.activeElement).toBe(input)
+      },
+      { timeout: 2000, interval: 40 },
+    )
+    expect(wrapper.findAll('.ai-msg.user')).toHaveLength(0)
+  })
+
+  it('App 卸载时移除 xingji:ai-open 监听', async () => {
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const { wrapper } = await mountApp('/board')
+    const added = add.mock.calls.find(([type]) => type === 'xingji:ai-open')
+    expect(added).toBeTruthy()
+    wrapper.unmount()
+    expect(remove).toHaveBeenCalledWith('xingji:ai-open', added![1])
+  })
+
+  it('xingji:ai-prompt：侧栏关闭时也收到并保留草稿，打开后预填、聚焦、调高且不自动发送', async () => {
+    const { wrapper } = await mountSidebar('/board', false)
+    expect(wrapper.find('.ai-drawer').exists()).toBe(false)
+
+    window.dispatchEvent(new CustomEvent('xingji:ai-prompt', { detail: { text: '请核对预算报告口径' } }))
+    await flushPromises()
+    expect(wrapper.find('.ai-drawer').exists()).toBe(false)
+
+    // jsdom 的 scrollHeight 恒为 0：临时模拟多行文本高度，验证 autoGrow 调高。
+    const own = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'scrollHeight')
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', { configurable: true, get: () => 96 })
+    try {
+      await wrapper.setProps({ open: true })
+      await waitForModelsReady(wrapper)
+      const input = textarea(wrapper).element as HTMLTextAreaElement
+      expect(input.value).toBe('请核对预算报告口径')
+      await vi.waitFor(
+        () => {
+          expect(document.activeElement).toBe(input)
+          expect(input.style.height).toBe('96px')
+        },
+        { timeout: 2000, interval: 40 },
+      )
+      expect(wrapper.findAll('.ai-msg.user')).toHaveLength(0)
+
+      // 已打开时再次收到 → 替换预填并重新聚焦（仍不自动发送）
+      window.dispatchEvent(new CustomEvent('xingji:ai-prompt', { detail: { text: '解释重点变化与风险' } }))
+      await vi.waitFor(
+        async () => {
+          await flushPromises()
+          expect(input.value).toBe('解释重点变化与风险')
+          expect(document.activeElement).toBe(input)
+        },
+        { timeout: 2000, interval: 40 },
+      )
+      expect(wrapper.findAll('.ai-msg.user')).toHaveLength(0)
+    } finally {
+      if (own) Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', own)
+      else delete (HTMLTextAreaElement.prototype as { scrollHeight?: number }).scrollHeight
+    }
+  })
+
+  it('同时展示「全局授权 N 个目录」与「本轮实际范围」：全部 / tasks / topics / paths / 空，title 同步', async () => {
+    const { wrapper } = await mountSidebar('/board')
+    const ctx = () => wrapper.find('.ai-context')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(ctx().text()).toContain('全局授权 4 个目录')
+      },
+      { timeout: 2000, interval: 40 },
+    )
+
+    expect(ctx().text()).toContain('本轮实际范围：全部授权目录')
+    expect(ctx().find('.ctx-ro').text()).toBe('只读')
+    expect(ctx().attributes('title')).toContain('本轮实际范围：全部授权目录')
+    expect(ctx().attributes('title')).toContain('全局授权 4 个目录')
+    expect(ctx().attributes('title')).toContain('仅只读检索')
+
+    const report = (detail: unknown) =>
+      window.dispatchEvent(new CustomEvent('xingji:ai-context', { detail }))
+
+    report({ label: '多选任务', scope: { kind: 'tasks', taskIds: [1, 4] } })
+    await flushPromises()
+    expect(ctx().text()).toContain('本轮实际范围：2 项任务')
+    expect(ctx().text()).not.toContain('本轮实际范围：全部授权目录')
+    expect(ctx().attributes('title')).toContain('任务：#1、#4')
+
+    report({ label: '多选专题', scope: { kind: 'topics', topicIds: [1, 2, 3] } })
+    await flushPromises()
+    expect(ctx().text()).toContain('本轮实际范围：3 个专题')
+    expect(ctx().attributes('title')).toContain('专题：#1、#2、#3')
+
+    report({ label: '多选路径', scope: { kind: 'paths', paths: ['/w/a.md', '/w/b.md'] } })
+    await flushPromises()
+    expect(ctx().text()).toContain('本轮实际范围：2 个路径')
+    expect(ctx().attributes('title')).toContain('路径：「/w/a.md」、「/w/b.md」')
+
+    const emptyCases = [
+      [{ kind: 'tasks', taskIds: [] }, '空任务范围'],
+      [{ kind: 'topics', topicIds: [] }, '空专题范围'],
+      [{ kind: 'paths', paths: [] }, '空路径范围'],
+    ] as const
+    for (const [scope, hint] of emptyCases) {
+      report({ label: '空范围', scope })
+      await flushPromises()
+      expect(ctx().text()).toContain('本轮实际范围：无（不检索）')
+      expect(ctx().attributes('title')).toContain(hint)
+      expect(ctx().find('.ctx-range').classes()).toContain('none')
+    }
+  })
+
+  it('空 scope fail-closed：显示「无（不检索）」，create_session / send_message 仍收到空数组（不回退路由任务范围）', async () => {
+    const { wrapper } = await mountSidebar('/task/1')
+    await waitForModelsReady(wrapper)
+
+    window.dispatchEvent(
+      new CustomEvent('xingji:ai-context', {
+        detail: { label: '未选择任务', scope: { kind: 'tasks', taskIds: [] } },
+      }),
+    )
+    await flushPromises()
+    expect(wrapper.find('.ai-context').text()).toContain('本轮实际范围：无（不检索）')
+    expect(contextTitle(wrapper)).toContain('空任务范围')
+
+    const createSpy = vi.spyOn(client, 'create_session')
+    const sendSpy = vi.spyOn(client, 'send_message')
+
+    await textarea(wrapper).setValue('请总结已选任务')
+    await textarea(wrapper).trigger('keydown', { key: 'Enter' })
+
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(createSpy).toHaveBeenCalledTimes(1)
+        expect(sendSpy).toHaveBeenCalledTimes(1)
+      },
+      { timeout: 2500, interval: 40 },
+    )
+    // 显式空数组真实下发，不能被替换成 route 的 tasks:[1] 或 null（全部授权）
+    expect(createSpy.mock.calls[0]?.[0]?.scope).toEqual({ kind: 'tasks', taskIds: [] })
+    expect(sendSpy.mock.calls[0]?.[0]?.scope).toEqual({ kind: 'tasks', taskIds: [] })
+  })
+
+  it('同路由多次 xingji:ai-context 即时更新；空 label 忽略；fullPath 变化后旧上下文失效', async () => {
+    const { wrapper, router } = await mountSidebar('/task/1')
+    const ctxText = () => wrapper.find('.ai-context').text()
+    const report = (detail: unknown) =>
+      window.dispatchEvent(new CustomEvent('xingji:ai-context', { detail }))
+
+    report({ label: '任务 1 · 选中文件 A', scope: { kind: 'paths', paths: ['/w/a.txt'] } })
+    await flushPromises()
+    expect(ctxText()).toContain('任务 1 · 选中文件 A')
+    expect(ctxText()).toContain('本轮实际范围：1 个路径')
+
+    // 同路由（fullPath 不变）再次派发 → 选择变化即时生效
+    report({ label: '任务 1 · 选中文件 B、C', scope: { kind: 'paths', paths: ['/w/b.txt', '/w/c.txt'] } })
+    await flushPromises()
+    expect(ctxText()).toContain('任务 1 · 选中文件 B、C')
+    expect(ctxText()).not.toContain('选中文件 A')
+    expect(ctxText()).toContain('本轮实际范围：2 个路径')
+
+    // 空 label 忽略：不清空、不改变当前 scope
+    report({ label: '   ', scope: null })
+    await flushPromises()
+    expect(ctxText()).toContain('任务 1 · 选中文件 B、C')
+    expect(ctxText()).toContain('本轮实际范围：2 个路径')
+
+    // 同路由但 fullPath 变化（query 改变）→ 旧自定义上下文失效，回到路由推导
+    await router.push('/task/1?tab=activity')
+    await flushPromises()
+    expect(ctxText()).not.toContain('选中文件 B、C')
+    expect(ctxText()).toContain('当前任务')
+    expect(ctxText()).toContain('本轮实际范围：1 项任务')
+  })
+
+  it('全局授权目录数量随打开刷新；读取失败显示「未知」但不阻塞侧栏', async () => {
+    const { wrapper } = await mountSidebar('/board')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.find('.ai-context').text()).toContain('全局授权 4 个目录')
+      },
+      { timeout: 2000, interval: 40 },
+    )
+
+    const roots = await client.list_authorized_roots()
+    await client.revoke_root(roots[0].id)
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.find('.ai-context').text()).toContain('全局授权 3 个目录')
+      },
+      { timeout: 2000, interval: 40 },
+    )
+  })
+
+  it('list_authorized_roots 失败：显示「全局授权 未知（读取失败）」，仍可正常提问', async () => {
+    vi.spyOn(client, 'list_authorized_roots').mockRejectedValue(new Error('grant list failed'))
+    const { wrapper } = await mountSidebar('/board')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.find('.ai-context').text()).toContain('全局授权 未知（读取失败）')
+      },
+      { timeout: 2000, interval: 40 },
+    )
+    await waitForModelsReady(wrapper)
+    expect(wrapper.find('.ai-error').exists()).toBe(false)
+    expect((textarea(wrapper).element as HTMLTextAreaElement).disabled).toBe(false)
+    expect(wrapper.find('.ai-context').text()).toContain('本轮实际范围：全部授权目录')
+  })
+
+  it('openAiSidebar({ context, prompt })：打开 + 上报上下文 + 预填（不自动发送）一次完成', async () => {
+    const { wrapper } = await mountApp('/task/1')
+    openAiSidebar({
+      context: {
+        label: '版本中心 · 《报告》 · V0.3 → V0.4',
+        scope: { kind: 'paths', paths: ['/w/a.md', '/w/b.md'] },
+      },
+      prompt: '解释重点变化、影响与风险',
+    })
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.find('.ai-drawer').exists()).toBe(true)
+        const ctx = wrapper.find('.ai-context').text()
+        expect(ctx).toContain('版本中心 · 《报告》 · V0.3 → V0.4')
+        expect(ctx).toContain('本轮实际范围：2 个路径')
+        const input = textarea(wrapper).element as HTMLTextAreaElement
+        expect(input.value).toBe('解释重点变化、影响与风险')
+        expect(document.activeElement).toBe(input)
+      },
+      { timeout: 2000, interval: 40 },
+    )
+    expect(wrapper.findAll('.ai-msg.user')).toHaveLength(0)
+  })
+
+  it('scope 语义：缺省 / 无效结构回退路由范围；显式 null 为全部授权；空数组不回退', async () => {
+    const { wrapper } = await mountSidebar('/task/1')
+    const ctxText = () => wrapper.find('.ai-context').text()
+    const report = (detail: unknown) =>
+      window.dispatchEvent(new CustomEvent('xingji:ai-context', { detail }))
+
+    report({ label: '缺省 scope' })
+    await flushPromises()
+    expect(ctxText()).toContain('本轮实际范围：1 项任务')
+
+    report({ label: '缺数组', scope: { kind: 'tasks' } })
+    await flushPromises()
+    expect(ctxText()).toContain('本轮实际范围：1 项任务')
+
+    report({ label: '未知 kind', scope: { kind: 'bogus' } })
+    await flushPromises()
+    expect(ctxText()).toContain('本轮实际范围：1 项任务')
+
+    report({ label: '显式 null', scope: null })
+    await flushPromises()
+    expect(ctxText()).toContain('本轮实际范围：全部授权目录')
+
+    report({ label: '空 tasks', scope: { kind: 'tasks', taskIds: [] } })
+    await flushPromises()
+    expect(ctxText()).toContain('本轮实际范围：无（不检索）')
   })
 })

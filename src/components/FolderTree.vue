@@ -97,7 +97,8 @@ function onDrop(f: FolderItem, e: DragEvent) {
   gap: 1px;
   min-width: 0;
   padding: 12px 8px 14px;
-  background: var(--surface-2);
+  /* 与工具栏/表格同处一个白面板：只用一条浅分隔线分层，不再嵌套第二层底色/描边 */
+  background: transparent;
   border-right: 1px solid var(--border-faint);
   transition: background-color var(--dur-base) ease;
 }

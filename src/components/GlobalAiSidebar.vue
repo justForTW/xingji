@@ -32,6 +32,9 @@ interface AiContextDetail {
   scope?: ChatScope | null
   promptHints?: string[]
 }
+interface AiPromptDetail {
+  text?: string
+}
 interface StoredCustomContext {
   label: string
   scope?: ChatScope | null
@@ -124,6 +127,25 @@ let hydrateSeq = 0
 
 const customContext = ref<StoredCustomContext | null>(null)
 
+// —— 全局授权目录数量（仅用于「全局授权 N 个目录」展示；读取失败不阻塞侧栏） ——
+const authorizedRootsCount = ref<number | null>(null)
+const authorizedRootsError = ref(false)
+let rootsSeq = 0
+
+async function loadAuthorizedRoots() {
+  const seq = ++rootsSeq
+  try {
+    const roots = await client.list_authorized_roots()
+    if (seq !== rootsSeq) return
+    authorizedRootsCount.value = Array.isArray(roots) ? roots.length : 0
+    authorizedRootsError.value = false
+  } catch {
+    if (seq !== rootsSeq) return
+    authorizedRootsCount.value = null
+    authorizedRootsError.value = true
+  }
+}
+
 function firstQuery(key: string): string {
   const v = route.query[key]
   const raw = Array.isArray(v) ? v[0] : v
@@ -150,25 +172,31 @@ function taskText(id: number): string {
   return `${t.code}「${t.title}」`
 }
 
-function normalizeScope(raw: ChatScope | null | undefined): ChatScope | null {
-  if (!raw || typeof raw !== 'object') return null
+/**
+ * 规范化页面上报的 scope：
+ * - undefined = 结构无效 / 缺数组（调用方回退路由范围）；
+ * - null = 显式「全部授权目录」；
+ * - 显式空数组保留为空 scope（fail-closed，绝不回退路由范围造成隐式扩大）。
+ */
+function normalizeScope(raw: ChatScope | null | undefined): ChatScope | null | undefined {
+  if (raw === null) return null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   if (raw.kind === 'tasks') {
-    const ids = (Array.isArray(raw.taskIds) ? raw.taskIds : [])
-      .map((n) => Number(n))
-      .filter((n) => Number.isSafeInteger(n) && n > 0)
-    return ids.length ? { kind: 'tasks', taskIds: [...new Set(ids)] } : null
+    if (!Array.isArray(raw.taskIds)) return undefined
+    const ids = raw.taskIds.map((n) => Number(n)).filter((n) => Number.isSafeInteger(n) && n > 0)
+    return { kind: 'tasks', taskIds: [...new Set(ids)] }
   }
   if (raw.kind === 'topics') {
-    const ids = (Array.isArray(raw.topicIds) ? raw.topicIds : [])
-      .map((n) => Number(n))
-      .filter((n) => Number.isSafeInteger(n) && n > 0)
-    return ids.length ? { kind: 'topics', topicIds: [...new Set(ids)] } : null
+    if (!Array.isArray(raw.topicIds)) return undefined
+    const ids = raw.topicIds.map((n) => Number(n)).filter((n) => Number.isSafeInteger(n) && n > 0)
+    return { kind: 'topics', topicIds: [...new Set(ids)] }
   }
   if (raw.kind === 'paths') {
-    const paths = (Array.isArray(raw.paths) ? raw.paths : []).map((p) => String(p).trim()).filter(Boolean)
-    return paths.length ? { kind: 'paths', paths: [...new Set(paths)] } : null
+    if (!Array.isArray(raw.paths)) return undefined
+    const paths = raw.paths.map((p) => String(p).trim()).filter(Boolean)
+    return { kind: 'paths', paths: [...new Set(paths)] }
   }
-  return null
+  return undefined
 }
 
 const routeContext = computed<SidebarContext>(() => {
@@ -248,13 +276,15 @@ const activeCustom = computed(() => {
 const context = computed<SidebarContext>(() => {
   const c = activeCustom.value
   if (!c) return routeContext.value
-  // scope 缺省 → 沿用路由推导的范围；显式 null → 全部授权；无法解析的 scope 同样回退路由范围。
-  const customScope =
-    c.scope === undefined
-      ? routeContext.value.scope
-      : c.scope === null
-        ? null
-        : (normalizeScope(c.scope) ?? routeContext.value.scope)
+  // scope 缺省 → 沿用路由推导的范围；显式 null → 全部授权；显式空数组 → 保留空 scope（fail-closed）；
+  // 只有结构无效 / 缺数组才回退路由范围。
+  let customScope: ChatScope | null
+  if (c.scope === undefined) {
+    customScope = routeContext.value.scope
+  } else {
+    const normalized = normalizeScope(c.scope)
+    customScope = normalized === undefined ? routeContext.value.scope : normalized
+  }
   return {
     label: c.label,
     scope: customScope,
@@ -263,12 +293,42 @@ const context = computed<SidebarContext>(() => {
   }
 })
 
-const scopeHint = computed(() => {
+/** 本轮实际范围的展示：空数组 / 零项一律「无（不检索）」，且真实空 scope 仍随请求下发。 */
+const scopeDetail = computed<{ text: string; empty: boolean; hint: string }>(() => {
   const s = context.value.scope
-  if (!s) return '检索范围：全部授权目录'
-  if (s.kind === 'tasks') return '检索范围：当前任务'
-  if (s.kind === 'topics') return '检索范围：指定专题'
-  return '检索范围：指定目录'
+  if (!s) return { text: '全部授权目录', empty: false, hint: '仅在全局授权目录内检索，不额外限定任务、专题或路径' }
+  if (s.kind === 'tasks') {
+    const ids = s.taskIds ?? []
+    if (ids.length === 0) return { text: '无（不检索）', empty: true, hint: '空任务范围，不发起检索' }
+    return { text: `${ids.length} 项任务`, empty: false, hint: `任务：${ids.map((id) => `#${id}`).join('、')}` }
+  }
+  if (s.kind === 'topics') {
+    const ids = s.topicIds ?? []
+    if (ids.length === 0) return { text: '无（不检索）', empty: true, hint: '空专题范围，不发起检索' }
+    return { text: `${ids.length} 个专题`, empty: false, hint: `专题：${ids.map((id) => `#${id}`).join('、')}` }
+  }
+  const paths = s.paths ?? []
+  if (paths.length === 0) return { text: '无（不检索）', empty: true, hint: '空路径范围，不发起检索' }
+  const shown = paths
+    .slice(0, 2)
+    .map((p) => `「${p}」`)
+    .join('、')
+  const more = paths.length > 2 ? ` 等 ${paths.length} 个` : ''
+  return { text: `${paths.length} 个路径`, empty: false, hint: `路径：${shown}${more}` }
+})
+
+const grantsText = computed(() => {
+  if (authorizedRootsError.value) return '全局授权 未知（读取失败）'
+  if (authorizedRootsCount.value == null) return '全局授权 读取中…'
+  return `全局授权 ${authorizedRootsCount.value} 个目录`
+})
+
+const scopeRangeText = computed(() => `本轮实际范围：${scopeDetail.value.text}`)
+
+/** title：同时说明本轮实际范围、全局授权与只读约束；空范围明确「不检索」。 */
+const scopeHint = computed(() => {
+  const info = scopeDetail.value
+  return `本轮实际范围：${info.text}（${info.hint}）；${grantsText.value}；仅只读检索`
 })
 
 // —— 对话：组件私有的局部状态（绝不与 ChatPage 的 chat store 混用） ——
@@ -403,6 +463,20 @@ function onAiContext(event: Event) {
     promptHints: hints,
     forPath: route.fullPath,
   }
+}
+
+/**
+ * 就地提问的预填：只写入草稿、聚焦输入框并调高，不自动发送。
+ * 监听在 setup 期注册，因此侧栏关闭（组件仍挂载、抽屉未渲染）时也能收到；
+ * 此时先保留草稿，等 `props.open` 变为 true 后由 handleOpen 聚焦/调高，内容仍在。
+ */
+function onAiPrompt(event: Event) {
+  const detail = (event as CustomEvent<AiPromptDetail | null | undefined>).detail
+  const text = typeof detail?.text === 'string' ? detail.text : ''
+  if (!text.trim()) return
+  draft.value = text
+  if (!props.open) return
+  focusDrawer()
 }
 
 function scrollBottom() {
@@ -600,14 +674,20 @@ function jumpCitation(c: ChatCitation) {
 function focusDrawer() {
   void nextTick(() => {
     const el = inputEl.value
-    if (el && !el.disabled) el.focus()
-    else drawerEl.value?.focus()
+    if (el && !el.disabled) {
+      el.focus()
+      if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
+    } else {
+      drawerEl.value?.focus()
+    }
+    autoGrow()
   })
 }
 
 function handleOpen() {
   focusDrawer()
   void loadModels()
+  void loadAuthorizedRoots()
   void hydrateContext()
   scrollBottom()
 }
@@ -623,10 +703,12 @@ let disposed = false
 // xingji:ai-context 时也不会错过（页面 mounted 早于本组件的 mounted）。
 if (typeof window !== 'undefined') {
   window.addEventListener('xingji:ai-context', onAiContext)
+  window.addEventListener('xingji:ai-prompt', onAiPrompt)
   window.addEventListener('keydown', onWindowKeydown)
 }
 
 onMounted(() => {
+  void loadAuthorizedRoots()
   void subscribeChatEvent(onChatEvent)
     .then((off) => {
       if (disposed) off()
@@ -639,6 +721,7 @@ onMounted(() => {
 onUnmounted(() => {
   disposed = true
   window.removeEventListener('xingji:ai-context', onAiContext)
+  window.removeEventListener('xingji:ai-prompt', onAiPrompt)
   window.removeEventListener('keydown', onWindowKeydown)
   if (unlisten) {
     unlisten()
@@ -707,6 +790,10 @@ watch(liveStatus, () => {
         <div class="ctx-text">
           <small>当前上下文</small>
           <strong :title="context.label">{{ context.label }}</strong>
+          <span class="ctx-scope">
+            <span class="ctx-grant">{{ grantsText }}</span>
+            <span class="ctx-range" :class="{ none: scopeDetail.empty }">{{ scopeRangeText }}</span>
+          </span>
         </div>
         <span class="ctx-ro" title="仅以只读方式检索已授权工作目录">只读</span>
       </div>
@@ -999,6 +1086,27 @@ watch(liveStatus, () => {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.ctx-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.ctx-grant {
+  white-space: nowrap;
+}
+.ctx-range {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ctx-range.none {
+  color: var(--warning-emphasis);
+  font-weight: 600;
 }
 .ctx-ro {
   flex: none;

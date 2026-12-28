@@ -53,6 +53,64 @@ describe('FileTable 文件表', () => {
     expect(rows[1].text()).toContain('缺失')
   })
 
+  it('列优先级：文件名 → 版本 → 修改时间 → 大小 → 操作；版本值短小，长文件名 title 可见完整路径', () => {
+    const longName = '关于AICoding技术侧推广方案的报告（终审修订版·含评审意见汇总）.docx'
+    const longFile = file({
+      id: 2,
+      name: longName,
+      relativePath: `03-过程材料/${longName}`,
+      folder: '03-过程材料',
+      ext: 'docx',
+      currentVersionLabel: '2026-12-20_v12',
+      mtime: '2026-12-25 09:16:00',
+      size: 88064,
+    })
+    const wrapper = mount(FileTable, {
+      props: { files: [file(), longFile], basePath: '/root', selectable: true, nameClick: 'preview' },
+    })
+    expect(wrapper.findAll('thead th').map((th) => th.text().trim())).toEqual([
+      '',
+      '文件名',
+      '版本',
+      '修改时间',
+      '大小',
+      '操作',
+    ])
+    // 表体列顺序与表头一致
+    const cells = wrapper.findAll('tbody tr')[0].findAll('td')
+    expect(cells[0].classes()).toContain('checkcol')
+    expect(cells[1].classes()).toContain('namecell')
+    expect(cells[2].classes()).toContain('col-ver')
+    expect(cells[3].classes()).toContain('col-time')
+    expect(cells[4].classes()).toContain('col-size')
+    expect(cells[5].classes()).toContain('ops')
+    // 版本列短小（完整自动标签留在 title）
+    const longRow = wrapper.findAll('tbody tr')[1]
+    expect(longRow.find('td.col-ver').text()).toBe('12-20_v12')
+    expect(longRow.find('td.col-ver small').attributes('title')).toBe('2026-12-20_v12')
+    // 长文件名截断由 CSS 负责，title 提供完整路径
+    const nameBtn = longRow.find('button.fname-btn')
+    expect(nameBtn.text()).toBe(longName)
+    expect(nameBtn.attributes('title')).toContain(`单击预览 · /root/03-过程材料/${longName}`)
+    wrapper.unmount()
+  })
+
+  it('保留勾选 / Shift 范围选择 / 表头全选的 emit 契约', async () => {
+    const files = [file(), file({ id: 2, name: '旧版方案草稿.docx', ext: 'docx' })]
+    const wrapper = mount(FileTable, { props: { files, basePath: '/root', selectable: true }, attachTo: document.body })
+    const boxes = wrapper.findAll('tbody input[type="checkbox"]')
+    await boxes[0].trigger('click')
+    expect(wrapper.emitted('toggle')![0]).toEqual([1, true, false])
+    await boxes[1].trigger('click', { shiftKey: true })
+    expect(wrapper.emitted('toggle')![1]).toEqual([2, true, true])
+    const selectAll = wrapper.find('thead input[type="checkbox"]')
+    await selectAll.trigger('click')
+    expect(wrapper.emitted('selectAll')![0]).toEqual([true])
+    await selectAll.trigger('click')
+    expect(wrapper.emitted('selectAll')![1]).toEqual([false])
+    wrapper.unmount()
+  })
+
   it('点击操作按钮 emit 打开；定位收纳在「更多」菜单中并可 emit', async () => {
     const wrapper = mount(FileTable, { props: { files: [file()], basePath: '/root' }, attachTo: document.body })
     const buttons = wrapper.findAll('.op')

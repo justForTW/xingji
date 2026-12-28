@@ -520,18 +520,33 @@ describe('v0.5 文件中心 —— 文件类型标记', () => {
   })
 })
 
-describe('v0.5 文件中心 —— 批量选择仍可用', () => {
-  it('勾选 / Shift 范围选择 / 表头全选与取消全选均工作；选中后归组按钮可用并打开归组弹窗', async () => {
+describe('v0.5.1 文件中心 —— 批量操作渐进展示', () => {
+  it('未选中不显示批量按钮/已选文案；勾选 / Shift 范围选择 / 表头全选与取消选择均工作', async () => {
     const { wrapper } = await mountFiles('/files?taskId=4')
     const rowList = () => wrapper.findAll('tbody tr')
     const check = (i: number) => rowList()[i].find('input[type="checkbox"]')
+    const groupButtons = () =>
+      [...document.querySelectorAll('button')].filter((b) => (b.textContent ?? '').includes('归组到文档'))
+    const clearButton = () =>
+      [...document.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === '取消选择')
     expect(rowList()).toHaveLength(3)
+
+    // 未选中：不显示选择条、不显示「已选」文案，也没有「归组到文档」「取消选择」按钮
+    expect(wrapper.find('.selection-bar').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已选')
+    expect(groupButtons()).toHaveLength(0)
+    expect(clearButton()).toBeUndefined()
 
     // 普通勾选第一行
     await check(0).trigger('click')
     await flushPromises()
     expect((check(0).element as HTMLInputElement).checked).toBe(true)
     expect(wrapper.text()).toContain('已选 1 个文件')
+    expect(wrapper.find('.selection-bar').exists()).toBe(true)
+    expect(groupButtons()).toHaveLength(1)
+    expect(groupButtons()[0].classList.contains('primary')).toBe(true)
+    expect(groupButtons()[0].hasAttribute('disabled')).toBe(false)
+    expect(clearButton()).toBeTruthy()
 
     // Shift 点第三行 → 连续选中 1..3
     await check(2).trigger('click', { shiftKey: true })
@@ -545,19 +560,28 @@ describe('v0.5 文件中心 —— 批量选择仍可用', () => {
     await selectAllBox.trigger('click')
     await flushPromises()
     expect(rowList().every((r) => !(r.find('input[type="checkbox"]').element as HTMLInputElement).checked)).toBe(true)
-    expect(wrapper.text()).not.toContain('已选 1 个文件')
-    expect(wrapper.text()).not.toContain('已选 3 个文件')
+    expect(wrapper.text()).not.toContain('已选')
+    expect(wrapper.find('.selection-bar').exists()).toBe(false)
+    expect(groupButtons()).toHaveLength(0)
 
-    // 再次全选 → 3 个 active
+    // 再次全选 → 3 个 active；点「取消选择」→ 全部取消并隐藏批量操作
     await selectAllBox.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('已选 3 个文件')
+    clearButton()!.click()
+    await flushPromises()
+    expect((selectAllBox.element as HTMLInputElement).checked).toBe(false)
+    expect(rowList().every((r) => !(r.find('input[type="checkbox"]').element as HTMLInputElement).checked)).toBe(true)
+    expect(wrapper.text()).not.toContain('已选')
+    expect(wrapper.find('.selection-bar').exists()).toBe(false)
+    expect(groupButtons()).toHaveLength(0)
 
-    // 归组按钮由禁用转为可用（primary），点击打开归组弹窗
-    const groupBtn = wrapper.findAll('button').find((b) => b.text().includes('归组到文档'))!
-    expect(groupBtn.attributes('disabled')).toBeUndefined()
-    expect(groupBtn.classes()).toContain('primary')
-    await groupBtn.trigger('click')
+    // 选中后「归组到文档」是 teal 主按钮，点击打开归组弹窗
+    await selectAllBox.trigger('click')
+    await flushPromises()
+    const groupBtn = groupButtons()[0] as HTMLButtonElement
+    expect(groupBtn.classList.contains('primary')).toBe(true)
+    groupBtn.click()
     await flushPromises()
     expect(dialogText()).toContain('归组到文档（3 个文件）')
     dialogButton('取消')!.click()

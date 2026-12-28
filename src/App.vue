@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmHost from './components/ConfirmHost.vue'
 import ToastHost from './components/ToastHost.vue'
@@ -68,6 +68,22 @@ const aiOpen = ref(false)
 const aiBtn = ref<HTMLButtonElement | null>(null)
 watch(aiOpen, (open, was) => {
   if (!open && was) void nextTick(() => aiBtn.value?.focus())
+})
+
+// 就地唤起：业务页面通过 openAiSidebar() 派发 window `xingji:ai-open`（detail.prompt 可空）。
+// 在 setup 期注册，避免页面 onMounted 早于 App 的 onMounted 派发时漏事件；卸载时清理。
+// detail.prompt 非空时转交 `xingji:ai-prompt` 预填（openAiSidebar 也会单独派发，幂等；不自动发送）。
+function onAiOpen(event: Event) {
+  aiOpen.value = true
+  const detail = (event as CustomEvent<{ prompt?: unknown } | null | undefined>).detail
+  const prompt = typeof detail?.prompt === 'string' ? detail.prompt : ''
+  if (prompt.trim() !== '') {
+    window.dispatchEvent(new CustomEvent('xingji:ai-prompt', { detail: { text: prompt } }))
+  }
+}
+if (typeof window !== 'undefined') window.addEventListener('xingji:ai-open', onAiOpen)
+onUnmounted(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('xingji:ai-open', onAiOpen)
 })
 
 // 侧栏底部装饰波纹：极细、低对比的轨迹线（纯装饰，不参与布局/交互）

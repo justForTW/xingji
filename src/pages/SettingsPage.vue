@@ -8,6 +8,7 @@ import { formatSize } from '@/lib/format'
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
+import AppIcon from '@/components/AppIcon.vue'
 
 /** 设置分类导航：点击定位到对应分节卡片。 */
 const SETTINGS_SECTIONS = [
@@ -46,7 +47,7 @@ const savingReminder = ref(false)
 const reminderMsg = ref('')
 
 const notifyPermission = computed(() => {
-  if (typeof Notification === 'undefined') return '当前环境不支持 Web 通知（桌面端由 Tauri notification 插件发送）'
+  if (typeof Notification === 'undefined') return '当前环境不支持系统通知'
   switch (Notification.permission) {
     case 'granted':
       return '已授权系统通知'
@@ -310,23 +311,24 @@ async function runExportLogs() {
 
   <div v-if="configStore.config" class="settingslayout">
     <nav class="settingsnav" aria-label="设置分类">
-      <span class="navlabel">设置分类</span>
       <button
-        v-for="(s, i) in SETTINGS_SECTIONS"
+        v-for="s in SETTINGS_SECTIONS"
         :key="s.id"
         type="button"
         class="navitem"
         @click="scrollToSection(s.id)"
       >
-        <span class="navnum" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</span>
         {{ s.label }}
       </button>
     </nav>
 
     <div class="stack">
-      <section id="settings-root" class="panel info">
-        <h3>工作根目录</h3>
-        <p class="muted">所有「自动创建标准目录」的任务将在此根目录下按「专题 / 编号_任务名 /」结构组织。</p>
+      <section id="settings-root" class="info">
+        <div class="sectionhead">
+          <h3>工作根目录</h3>
+          <button type="button" class="primary" :disabled="saving" @click="saveRoot">保存路径</button>
+        </div>
+        <p class="secthint">新建任务的标准目录与工作文件将在根目录下按「专题 / 编号_任务名 /」组织。</p>
         <div class="field">
           <label>当前路径</label>
           <div class="path">{{ configStore.config.rootPath ?? '未设置' }}</div>
@@ -335,23 +337,23 @@ async function runExportLogs() {
           <label>设置路径</label>
           <div class="pathrow">
             <input v-model="rootInput" :placeholder="tauri ? '点击「选择目录」' : '输入本地目录路径'" :readonly="tauri" />
-            <button v-if="tauri" @click="pickDirectory('root')">选择目录…</button>
-            <button class="primary" :disabled="saving" @click="saveRoot">保存路径</button>
+            <button v-if="tauri" type="button" @click="pickDirectory('root')">选择目录…</button>
           </div>
         </div>
-        <div class="notice" style="margin-top:12px">
-          数据与快照目录：{{ configStore.config.dataDir }}
-        </div>
+        <div class="sectnote">数据与快照目录：<span class="pathinline">{{ configStore.config.dataDir }}</span></div>
       </section>
 
-      <section id="settings-version" class="panel info">
-        <h3>版本策略</h3>
+      <section id="settings-version" class="info">
+        <div class="sectionhead">
+          <h3>版本策略</h3>
+          <button type="button" class="primary" :disabled="savingVersion" @click="saveVersionConfig">保存版本策略</button>
+        </div>
         <div class="field">
           <label>自动快照</label>
           <div class="switchrow">
             <AppSwitch v-model="versionAutoSave" aria-label="自动快照" />
             <span class="switchhint">
-              {{ versionAutoSave ? '已开启：文件变化时自动生成快照。重新开启后，下次扫描会保存停用期间改动文件的当前版本。' : '已关闭：仅在手动操作时生成版本' }}
+              {{ versionAutoSave ? '文件变化时自动生成快照；重新开启后，停用期间的改动会在下次扫描时补存当前版本。' : '已关闭：仅在手动操作时生成版本' }}
             </span>
           </div>
         </div>
@@ -367,23 +369,23 @@ async function runExportLogs() {
           <label>忽略规则</label>
           <input v-model="ignoreRules" placeholder="逗号分隔，例如 ~$*, .git, .DS_Store" />
         </div>
-        <div class="bottom" style="justify-content:flex-start; margin-top:12px">
-          <button class="primary" :disabled="savingVersion" @click="saveVersionConfig">保存版本策略</button>
-        </div>
-        <div class="notice">达到容量上限或保留期后，普通快照自动清理；关键版本与归档引用不可清理。</div>
+        <div class="sectnote">达到容量上限或保留期后，普通快照自动清理；关键版本与归档引用不可清理。</div>
       </section>
 
-      <section id="settings-reminder" class="panel info">
-        <h3>提醒设置</h3>
-        <p class="muted">
-          按日 / 临期（≤ N 天）/ 超期生成任务提醒，顶栏铃铛展示；每条提醒支持「稍后提醒（+1 天）」与「忽略」单次操作。默认只提醒未完成且未取消的活跃任务。
-        </p>
+      <section id="settings-reminder" class="info">
+        <div class="sectionhead">
+          <h3>提醒设置</h3>
+          <button type="button" class="primary" :disabled="savingReminder" @click="saveReminderConfig">
+            {{ savingReminder ? '保存中…' : '保存提醒设置' }}
+          </button>
+        </div>
+        <p class="secthint">按日 / 临期（≤ N 天）/ 超期在顶栏铃铛提醒；支持稍后提醒（+1 天）与忽略，仅提醒未完成、未取消的任务。</p>
         <div class="field">
           <label>启用提醒</label>
           <div class="switchrow">
             <AppSwitch v-model="reminderEnabled" aria-label="启用提醒" @change="onReminderEnabledChange" />
             <span class="switchhint">
-              {{ reminderEnabled ? '已开启：顶栏展示按日 / 临期 / 超期提醒' : '已关闭：顶栏铃铛隐藏，list_reminders 返回空' }}
+              {{ reminderEnabled ? '已开启：顶栏展示按日 / 临期 / 超期提醒' : '已关闭：顶栏铃铛隐藏，不再生成提醒' }}
             </span>
           </div>
         </div>
@@ -410,21 +412,23 @@ async function runExportLogs() {
           <label>通知权限</label>
           <div class="muted">{{ notifyPermission }}</div>
         </div>
-        <div class="bottom" style="justify-content:flex-start; margin-top:12px">
-          <button class="primary" :disabled="savingReminder" @click="saveReminderConfig">
-            {{ savingReminder ? '保存中…' : '保存提醒设置' }}
-          </button>
-        </div>
         <div v-if="reminderMsg" class="notice warn" style="margin-top:10px">{{ reminderMsg }}</div>
-        <div class="notice">
-          提醒配置持久化到后端 AppConfig（reminderEnabled / dueSoonDays / systemNotifications）；系统通知在桌面端由 Tauri notification 插件发送，需用户开启并授权。
-        </div>
+        <div class="sectnote">系统通知需在系统设置中允许；未授权时仅应用内铃铛提醒。</div>
       </section>
 
-      <section id="settings-diagnostics" class="panel info">
-        <div class="phead">
+      <section id="settings-diagnostics" class="info">
+        <div class="sectionhead">
           <h3>系统诊断</h3>
-          <button :disabled="system.loadingDiag" @click="refreshDiag">刷新诊断</button>
+          <button
+            type="button"
+            class="iconbtn"
+            aria-label="刷新诊断"
+            title="刷新诊断"
+            :disabled="system.loadingDiag"
+            @click="refreshDiag"
+          >
+            <AppIcon name="refresh-cw" :size="16" />
+          </button>
         </div>
         <div v-if="system.diagnostics" class="diag">
           <div class="diagrow">
@@ -468,16 +472,19 @@ async function runExportLogs() {
         <div v-else class="muted">加载诊断信息中…</div>
       </section>
 
-      <section id="settings-backup" class="panel info">
-        <h3>备份与恢复</h3>
-        <p class="muted">
-          备份包含元数据库、快照仓库与清单；勾选「含工作原文件」时一并备份工作原文件。恢复默认写入新目录，不覆盖现有数据，并校验快照哈希。
-        </p>
+      <section id="settings-backup" class="info">
+        <div class="sectionhead">
+          <h3>备份与恢复</h3>
+        </div>
+        <p class="secthint">备份包含元数据库、快照仓库与清单；勾选「含工作原文件」时一并备份工作原文件。恢复写入新目录，不覆盖现有数据，并校验快照哈希。</p>
         <div class="field">
           <label>备份目标目录</label>
           <div class="pathrow">
             <input v-model="backupDest" :placeholder="tauri ? '点击「选择目录」' : '输入备份目标目录'" :readonly="tauri" />
-            <button v-if="tauri" @click="pickDirectory('backup')">选择目录…</button>
+            <button v-if="tauri" type="button" @click="pickDirectory('backup')">选择目录…</button>
+            <button type="button" class="primary" :disabled="system.running" @click="runExportBackup">
+              {{ system.running && job?.kind === 'backup' ? '备份中…' : '导出备份' }}
+            </button>
           </div>
         </div>
         <div class="field">
@@ -487,14 +494,9 @@ async function runExportLogs() {
             同时备份工作原文件（originals/）
           </label>
         </div>
-        <div class="bottom" style="justify-content:flex-start; margin-top:6px">
-          <button class="primary" :disabled="system.running" @click="runExportBackup">
-            {{ system.running && job?.kind === 'backup' ? '备份中…' : '导出备份' }}
-          </button>
-        </div>
         <div v-if="job" class="notice jobbar">
           <span>{{ job.kind === 'backup' ? '备份' : job.kind === 'restore' ? '恢复' : job.kind }} · {{ job.message }}</span>
-          <div class="progress"><div :style="{ width:jobPercent + '%' }"></div></div>
+          <div class="progress"><div :style="{ width: jobPercent + '%' }"></div></div>
         </div>
         <div v-if="backupMsg" class="notice" style="margin-top:10px">{{ backupMsg }}</div>
 
@@ -504,7 +506,7 @@ async function runExportLogs() {
           <label>校验/恢复备份路径</label>
           <div class="pathrow">
             <input v-model="verifyPath" placeholder="已导出备份目录路径" />
-            <button :disabled="system.running" @click="runVerifyBackup">校验备份</button>
+            <button type="button" :disabled="system.running" @click="runVerifyBackup">校验备份</button>
           </div>
         </div>
         <div v-if="verifyResult" class="notice" :class="{ warn: !verifyResult.ok }" style="margin-bottom:10px">
@@ -520,34 +522,41 @@ async function runExportLogs() {
           <label>恢复目标目录</label>
           <div class="pathrow">
             <input v-model="restoreDest" :placeholder="tauri ? '点击「选择目录」' : '输入恢复目标目录（新位置）'" :readonly="tauri" />
-            <button v-if="tauri" @click="pickDirectory('restore')">选择目录…</button>
-            <button class="primary" :disabled="system.running" @click="runRestoreBackup">
-              {{ system.running && job?.kind === 'restore' ? '恢复中…' : '恢复备份' }}
+            <button v-if="tauri" type="button" @click="pickDirectory('restore')">选择目录…</button>
+            <button type="button" :disabled="system.running" @click="runRestoreBackup">
+              <AppIcon name="history" :size="14" />
+              <span>{{ system.running && job?.kind === 'restore' ? '恢复中…' : '恢复备份' }}</span>
             </button>
           </div>
         </div>
         <div v-if="restoreMsg" class="notice" style="margin-top:10px">{{ restoreMsg }}</div>
-        <div v-if="tauri" class="pathrow" style="margin-top:10px">
-          <button v-if="restoredPath" :disabled="switchingWorkspace" @click="selectStartupWorkspace('restored')">
-            下次启动打开此工作区
-          </button>
-          <button :disabled="switchingWorkspace" @click="selectStartupWorkspace('browse')">选择已恢复工作区…</button>
-          <button :disabled="switchingWorkspace" @click="selectStartupWorkspace('default')">下次启动打开默认工作区</button>
-        </div>
-        <div class="notice" style="margin-top:10px">
-          仅备份数据库无法恢复文档：备份必须包含快照仓库；恢复后自动校验快照哈希，失败不留指向缺失内容的成功记录。
+        <template v-if="tauri">
+          <p class="secthint" style="margin-top:12px">恢复后可指定下次启动的工作区（重启行迹后生效）：</p>
+          <div class="pathrow">
+            <button v-if="restoredPath" type="button" :disabled="switchingWorkspace" @click="selectStartupWorkspace('restored')">
+              下次启动打开此工作区
+            </button>
+            <button type="button" :disabled="switchingWorkspace" @click="selectStartupWorkspace('browse')">选择已恢复工作区…</button>
+            <button type="button" :disabled="switchingWorkspace" @click="selectStartupWorkspace('default')">下次启动打开默认工作区</button>
+          </div>
+        </template>
+        <div class="sectnote risk">
+          <AppIcon name="triangle-alert" :size="14" />
+          <span>仅备份数据库无法恢复文档：备份必须包含快照仓库；恢复后自动校验快照哈希，失败不留指向缺失内容的成功记录。</span>
         </div>
       </section>
 
-      <section id="settings-logs" class="panel info">
-        <h3>日志导出</h3>
-        <p class="muted">导出脱敏运行日志，不含文档正文与凭据（NFR-05/06）。</p>
+      <section id="settings-logs" class="info">
+        <div class="sectionhead">
+          <h3>日志导出</h3>
+          <button type="button" class="primary" :disabled="exportingLogs" @click="runExportLogs">导出日志</button>
+        </div>
+        <p class="secthint">导出脱敏运行日志，不含文档正文与凭据。</p>
         <div class="field">
           <label>日志导出目录</label>
           <div class="pathrow">
             <input v-model="logDest" :placeholder="tauri ? '点击「选择目录」' : '输入日志导出目录'" :readonly="tauri" />
-            <button v-if="tauri" @click="pickDirectory('log')">选择目录…</button>
-            <button class="primary" :disabled="exportingLogs" @click="runExportLogs">导出日志</button>
+            <button v-if="tauri" type="button" @click="pickDirectory('log')">选择目录…</button>
           </div>
         </div>
       </section>
@@ -560,7 +569,7 @@ async function runExportLogs() {
 <style scoped>
 .settingslayout {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
+  grid-template-columns: 188px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -569,18 +578,11 @@ async function runExportLogs() {
   top: 82px;
   display: grid;
   gap: 2px;
-  padding: 12px 10px;
+  padding: 8px 8px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-card);
-}
-.navlabel {
-  padding: 4px 10px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
 }
 .navitem {
   justify-content: flex-start;
@@ -594,6 +596,7 @@ async function runExportLogs() {
   font-size: 13px;
   color: var(--text);
   text-align: left;
+  font-weight: 500;
 }
 .navitem:hover {
   background: var(--primary-softer);
@@ -601,61 +604,81 @@ async function runExportLogs() {
   color: var(--primary-strong);
   box-shadow: none;
 }
-.navnum {
-  font-family: var(--font-data);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.navitem:hover .navnum {
-  color: var(--primary);
+.navitem:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .stack {
-  display: grid;
-  gap: 14px;
   min-width: 0;
-  counter-reset: setting;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 .info {
   padding: 22px 24px;
-  counter-increment: setting;
   scroll-margin-top: 82px;
 }
-.info h3 {
+.info + .info {
+  border-top: 1px solid var(--border);
+}
+.sectionhead {
   display: flex;
   align-items: center;
-  gap: 9px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.info h3 {
   font-size: var(--fs-section);
   font-weight: var(--fw-section);
   letter-spacing: -0.01em;
   line-height: 1.35;
-  margin: 0 0 12px;
+  margin: 0;
   color: var(--text-head);
 }
-.info h3::before {
-  content: counter(setting, decimal-leading-zero);
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--primary-soft);
-  color: var(--primary-strong);
-  font-family: var(--font-data);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.info > p.muted {
+.secthint {
   margin: 0 0 10px;
   font-size: 12.5px;
   line-height: 1.65;
+  color: var(--text-muted);
   max-width: 92ch;
+}
+.sectnote {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  max-width: 96ch;
+}
+.sectnote.risk {
+  padding: 9px 12px;
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
+  border-radius: var(--radius-btn);
+  margin-top: 14px;
+}
+.sectnote.risk svg {
+  flex: none;
+  margin-top: 2px;
+}
+.pathinline {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
 }
 .field {
   grid-template-columns: 132px minmax(0, 1fr);
   gap: 12px;
   padding: 10px 0;
   border-bottom: 1px solid var(--border-faint);
+}
+.field:last-of-type {
+  border-bottom: 0;
 }
 .field > label:first-child {
   padding-top: 8px;
@@ -667,6 +690,7 @@ async function runExportLogs() {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
 }
 .pathrow input {
   flex: 1;
@@ -691,22 +715,31 @@ async function runExportLogs() {
   color: var(--text);
   cursor: pointer;
 }
-.phead {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
+.iconbtn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
 }
-.phead h3 {
-  margin: 0;
+.iconbtn:hover {
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary-strong);
+  box-shadow: none;
+}
+.iconbtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .diag {
   display: grid;
   gap: 2px;
-  padding: 4px 14px 12px;
+  padding: 8px 14px 12px;
   background: var(--surface-2);
-  border: 1px solid var(--border-faint);
   border-radius: var(--radius-card);
 }
 .diagrow {
@@ -763,14 +796,13 @@ async function runExportLogs() {
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-    padding: 10px 12px;
-  }
-  .navlabel {
-    width: 100%;
-    padding: 2px 4px 4px;
+    padding: 8px 10px;
   }
   .navitem {
     width: auto;
+  }
+  .stack {
+    overflow: visible;
   }
 }
 @media (max-width: 650px) {

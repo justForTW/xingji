@@ -49,6 +49,9 @@ describe('任务删除后不残留旧文件/版本（v0.2.1）', () => {
   it('无任务时进入文件中心：清空残留的 files/documents，不显示旧任务文件', async () => {
     const tasks = useTasksStore()
     const files = useFilesStore()
+    const contexts: Array<{ label: string; scope?: unknown }> = []
+    const onContext = (e: Event) => contexts.push((e as CustomEvent).detail)
+    window.addEventListener('xingji:ai-context', onContext)
     // 先让 store 里存在旧任务的文件缓存
     await files.fetchFiles(1)
     expect(files.files.length).toBeGreaterThan(0)
@@ -60,7 +63,10 @@ describe('任务删除后不残留旧文件/版本（v0.2.1）', () => {
     expect(files.files).toHaveLength(0)
     expect(files.documents).toHaveLength(0)
     expect(wrapper.findAll('tbody tr')).toHaveLength(0)
+    // 无任务：AI 上下文回落「全部授权」，scope=null（不残留旧任务范围）
+    expect(contexts.at(-1)).toEqual({ label: '文件中心 · 全部授权', scope: null })
     wrapper.unmount()
+    window.removeEventListener('xingji:ai-context', onContext)
   })
 
   it('文件中心已打开时任务被删空：清空旧文件列表并显示空态', async () => {

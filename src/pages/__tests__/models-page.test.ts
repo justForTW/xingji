@@ -56,6 +56,37 @@ describe('ModelsPage 模型管理控制台', () => {
     wrapper.unmount()
   })
 
+  it('模型行优先展示默认路由；「新增模型服务」唯一主操作；刷新为带名称的图标按钮', async () => {
+    const wrapper = await mountPage()
+    const row = wrapper.findAll('tbody tr').find((r) => r.text().includes('行内 DeepSeek'))!
+    expect(row.text()).toContain('默认路由 · AI 对话')
+    expect(row.text()).toContain('AI 版本总结')
+    expect(row.text()).toContain('周期总结')
+    // 未承担默认路由的模型明确标出，避免把「已启用」误读为「默认」
+    const localRow = wrapper.findAll('tbody tr').find((r) => r.text().includes('本地模型服务'))!
+    expect(localRow.text()).toContain('未设默认路由')
+
+    const addBtns = wrapper.findAll('button').filter((b) => b.text().includes('新增模型服务'))
+    expect(addBtns).toHaveLength(1)
+    expect(addBtns[0].classes()).toContain('primary')
+    expect(addBtns[0].find('svg').exists()).toBe(true)
+
+    const refresh = wrapper.find('button[aria-label="刷新模型服务"]')
+    expect(refresh.exists()).toBe(true)
+    expect(refresh.attributes('title')).toBe('刷新模型服务')
+    expect(refresh.find('svg').exists()).toBe(true)
+
+    // 切到场景配置后：页头不与「保存场景配置」争夺主操作；场景状态摘要随默认模型展示
+    await clickTab(wrapper, '场景配置')
+    await flushPromises()
+    expect(wrapper.findAll('button').filter((b) => b.text().includes('新增模型服务'))).toHaveLength(0)
+    expect(wrapper.findAll('.routeblock')[0].text()).toContain('默认 行内 DeepSeek')
+    const save = wrapper.findAll('button').filter((b) => b.text().includes('保存场景配置'))
+    expect(save).toHaveLength(1)
+    expect(save[0].classes()).toContain('primary')
+    wrapper.unmount()
+  })
+
   it('编辑服务录入凭据后不回显，且模型标记为已配置凭据', async () => {
     const wrapper = await mountPage()
     const row = wrapper.findAll('tbody tr').find((r) => r.text().includes('本地模型服务'))!
@@ -340,6 +371,31 @@ describe('ModelsPage 模型管理控制台', () => {
     await flushPromises()
     expect(requestsText()).toContain('82')
     expect(sceneRequests()).toEqual(['35', '47', '0'])
+    wrapper.unmount()
+  })
+
+  it('用量监测：时间范围默认收起（已选摘要可见），按需展开/收起', async () => {
+    const wrapper = await mountPage()
+    await clickTab(wrapper, '用量监测')
+    await flushPromises()
+
+    const toggle = wrapper.find('button[aria-controls="usage-range"]')
+    expect(toggle.exists()).toBe(true)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text()).toContain('时间范围 · 全部时间')
+    expect(wrapper.find('button[aria-label="起始日期"]').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="结束日期"]').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('button[aria-controls="usage-range"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('button[aria-label="起始日期"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="结束日期"]').exists()).toBe(true)
+
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('button[aria-controls="usage-range"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('button[aria-label="起始日期"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

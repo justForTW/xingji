@@ -46,8 +46,13 @@ async function openDetail(wrapper: Wrapper, label: string): Promise<HTMLButtonEl
   // 点选版本历史行（目标版本 = 该版本），再由右栏操作条打开版本详情
   await row.trigger('click')
   await settle(3)
-  const detailBtn = wrapper.findAll('.vops button').find((b) => b.text() === '详情')
-  if (!detailBtn) throw new Error('右栏「详情」按钮未找到')
+  // 低频操作收纳在右栏「更多」菜单
+  const moreBtn = wrapper.find('button[aria-label="更多版本操作"]')
+  if (!moreBtn.exists()) throw new Error('右栏「更多」按钮未找到')
+  await moreBtn.trigger('click')
+  await flushPromises()
+  const detailBtn = wrapper.findAll('.vmore-menu [role="menuitem"]').find((b) => b.text() === '详情')
+  if (!detailBtn) throw new Error('右栏「更多」菜单中的「详情」按钮未找到')
   await detailBtn.trigger('click')
   await settle(4)
   const star = document.querySelector('.jelly-star') as HTMLButtonElement | null
@@ -59,8 +64,9 @@ function starLabel(star: HTMLButtonElement): string {
   return star.getAttribute('aria-label') ?? ''
 }
 
-function hasKeyTag(wrapper: Wrapper, label: string): boolean {
-  return rowByLabel(wrapper, label).find('.keytag').exists()
+/** 版本历史行里的关键版本标记：实心星形图标（aria-label/title=关键版本）。 */
+function hasKeyStar(wrapper: Wrapper, label: string): boolean {
+  return rowByLabel(wrapper, label).find('.pair-star[aria-label="关键版本"]').exists()
 }
 
 function mockMatchMedia(reduced: boolean) {
@@ -90,7 +96,7 @@ afterEach(() => {
 })
 
 describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', () => {
-  it('已关键版本显示琥珀填色 + aria-pressed=true / aria-label「取消关键版本」；取消后详情与版本历史同步移除「关键」', async () => {
+  it('已关键版本显示琥珀填色 + aria-pressed=true / aria-label「取消关键版本」；取消后详情与版本历史同步移除星标', async () => {
     const wrapper = await mountPage()
     const store = useVersionsStore()
     const star = await openDetail(wrapper, 'V0.2')
@@ -98,7 +104,8 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     expect(star.classList.contains('on')).toBe(true)
     expect(star.getAttribute('aria-pressed')).toBe('true')
     expect(starLabel(star)).toBe('取消关键版本')
-    expect(hasKeyTag(wrapper, 'V0.2')).toBe(true)
+    expect(hasKeyStar(wrapper, 'V0.2')).toBe(true)
+    expect(rowByLabel(wrapper, 'V0.2').find('.pair-star').attributes('title')).toBe('关键版本')
     expect(document.querySelector('.vd-keytag')?.textContent).toContain('关键')
 
     // 取消关键版本（V0.2 未被成果引用）
@@ -107,7 +114,7 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     expect(star.classList.contains('on')).toBe(false)
     expect(star.getAttribute('aria-pressed')).toBe('false')
     expect(starLabel(star)).toBe('收藏为关键版本')
-    expect(hasKeyTag(wrapper, 'V0.2')).toBe(false)
+    expect(hasKeyStar(wrapper, 'V0.2')).toBe(false)
     expect(document.querySelector('.vd-keytag')).toBeNull()
     expect(store.versions.find((v) => v.id === 2)?.protected).toBe(false)
     // 保持当前文档与详情弹窗选中
@@ -118,7 +125,7 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     wrapper.unmount()
   })
 
-  it('收藏为关键版本：aria-pressed 切换、琥珀填色、版本表「关键」tag 出现、详情「关键」tag 弹出', async () => {
+  it('收藏为关键版本：aria-pressed 切换、琥珀填色、版本历史星标出现、详情「关键」tag 弹出', async () => {
     const wrapper = await mountPage()
     const store = useVersionsStore()
     const star = await openDetail(wrapper, 'V0.2')
@@ -127,14 +134,14 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     star.click()
     await settle()
     expect(star.getAttribute('aria-pressed')).toBe('false')
-    expect(hasKeyTag(wrapper, 'V0.2')).toBe(false)
+    expect(hasKeyStar(wrapper, 'V0.2')).toBe(false)
 
     star.click()
     await settle()
     expect(star.classList.contains('on')).toBe(true)
     expect(star.getAttribute('aria-pressed')).toBe('true')
     expect(starLabel(star)).toBe('取消关键版本')
-    expect(hasKeyTag(wrapper, 'V0.2')).toBe(true)
+    expect(hasKeyStar(wrapper, 'V0.2')).toBe(true)
     expect(store.versions.find((v) => v.id === 2)?.protected).toBe(true)
 
     const modalTag = document.querySelector('.vd-keytag')
@@ -149,12 +156,12 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     wrapper.unmount()
   })
 
-  it('失败回滚：被成果引用的 V0.4 取消关键版本 → toast 错误、aria-pressed 回到 true、版本表「关键」保留、弹窗不关闭', async () => {
+  it('失败回滚：被成果引用的 V0.4 取消关键版本 → toast 错误、aria-pressed 回到 true、版本历史星标保留、弹窗不关闭', async () => {
     const wrapper = await mountPage()
     const store = useVersionsStore()
     const star = await openDetail(wrapper, 'V0.4')
     expect(star.getAttribute('aria-pressed')).toBe('true')
-    expect(hasKeyTag(wrapper, 'V0.4')).toBe(true)
+    expect(hasKeyStar(wrapper, 'V0.4')).toBe(true)
 
     star.click()
     await settle(6)
@@ -162,7 +169,7 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     expect(star.getAttribute('aria-pressed')).toBe('true')
     expect(star.classList.contains('on')).toBe(true)
     expect(starLabel(star)).toBe('取消关键版本')
-    expect(hasKeyTag(wrapper, 'V0.4')).toBe(true)
+    expect(hasKeyStar(wrapper, 'V0.4')).toBe(true)
     expect(store.versions.find((v) => v.id === 4)?.protected).toBe(true)
     expect(document.querySelector('.vd-keytag')).toBeTruthy()
     expect(document.querySelector('.dialog')).toBeTruthy()
@@ -210,7 +217,7 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     wrapper.unmount()
   })
 
-  it('reduced-motion：即时填色，不调用 WAAPI、不延迟 pop（星标与「关键」tag 立即出现）', async () => {
+  it('reduced-motion：即时填色，不调用 WAAPI、不延迟 pop（星标与版本历史星形立即出现）', async () => {
     mockMatchMedia(true)
     const animateSpy = vi.fn()
     Object.defineProperty(Element.prototype, 'animate', {
@@ -232,7 +239,7 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     const modalTag = document.querySelector('.vd-keytag')
     expect(modalTag).toBeTruthy()
     expect(modalTag!.classList.contains('pop')).toBe(false)
-    expect(hasKeyTag(wrapper, 'V0.2')).toBe(true)
+    expect(hasKeyStar(wrapper, 'V0.2')).toBe(true)
     wrapper.unmount()
   })
 
@@ -248,7 +255,7 @@ describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', (
     await settle()
     expect(star.getAttribute('aria-pressed')).toBe('true')
     expect(star.classList.contains('on')).toBe(true)
-    expect(hasKeyTag(wrapper, 'V0.1')).toBe(true)
+    expect(hasKeyStar(wrapper, 'V0.1')).toBe(true)
     wrapper.unmount()
   })
 })

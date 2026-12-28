@@ -20,6 +20,22 @@ const ALL_COUNTS = [
   { kind: 'task', count: 6 },
 ]
 
+interface CtxDetail {
+  label?: string
+  scope?: { kind: string; taskIds?: number[] } | null
+  promptHints?: string[]
+}
+
+function sortedIds(ids: number[] | undefined): number[] {
+  return [...(ids ?? [])].sort((a, b) => a - b)
+}
+
+function taskIdsOf(items: Array<{ taskId: number | null }>): number[] {
+  return sortedIds([
+    ...new Set(items.map((it) => it.taskId).filter((id): id is number => id != null)),
+  ])
+}
+
 function makeRouter() {
   const Stub = { template: '<div class="stub" />' }
   return createRouter({
@@ -59,6 +75,8 @@ function retryButton(wrapper: ReturnType<typeof mount>) {
   return wrapper.findAll('button').find((b) => b.text().trim() === '重试')
 }
 
+const cleanups: Array<() => void> = []
+
 beforeEach(() => {
   resetMockDb()
   setActivePinia(createPinia())
@@ -67,6 +85,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const fn of cleanups.splice(0)) fn()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -235,6 +254,82 @@ describe('TimelinePage 工作轨迹页', () => {
     expect(spy).toHaveBeenLastCalledWith({})
     expect(wrapper.findAll('.tl-item')).toHaveLength(37)
     expect(spy.mock.calls.length).toBeGreaterThanOrEqual(7)
+
+    wrapper.unmount()
+  })
+
+  it('AI 上下文：与时间范围 + 类型筛选一致，scope 取当前 items 的 taskId 集合', async () => {
+    const events: CtxDetail[] = []
+    const onCtx = (e: Event) => events.push((e as CustomEvent<CtxDetail>).detail)
+    window.addEventListener('xingji:ai-context', onCtx)
+    cleanups.push(() => window.removeEventListener('xingji:ai-context', onCtx))
+    const last = () => events[events.length - 1]
+
+    const { wrapper } = await mountPage()
+    const all = await client.get_work_timeline({})
+    expect(last().label).toBe('工作轨迹 · 全部时间')
+    expect(last().scope?.kind).toBe('tasks')
+    expect(sortedIds(last().scope?.taskIds)).toEqual(taskIdsOf(all.items))
+    expect(last().promptHints).toContain('时间范围：全部时间')
+    expect(last().promptHints).toContain('轨迹类型：全部')
+
+    // 今日：label 带日期、scope 只含今日条目的任务
+    await clickSegmented(wrapper.element, '时间范围', '今日')
+    await settle()
+    const today = await client.get_work_timeline({ from: '2026-12-25', to: '2026-12-25' })
+    expect(last().label).toBe('工作轨迹 · 今日 · 2026-12-25')
+    expect(sortedIds(last().scope?.taskIds)).toEqual(taskIdsOf(today.items))
+    expect(last().promptHints).toContain('时间范围：今日 · 2026-12-25')
+
+    // 类型 → 版本：label 含类型，scope 收窄为今日版本条目的任务
+    await clickSegmented(wrapper.element, '轨迹类型', '版本')
+    await settle()
+    const todayVersions = await client.get_work_timeline({
+      from: '2026-12-25',
+      to: '2026-12-25',
+      kinds: ['version'],
+    })
+    expect(last().label).toBe('工作轨迹 · 今日 · 2026-12-25 · 版本')
+    expect(sortedIds(last().scope?.taskIds)).toEqual(taskIdsOf(todayVersions.items))
+    expect(last().promptHints).toContain('轨迹类型：版本')
+
+    // 本周：scope 跟随本周（版本）items 重新计算
+    await clickSegmented(wrapper.element, '时间范围', '本周')
+    await settle()
+    const weekVersions = await client.get_work_timeline({
+      from: '2026-12-21',
+      to: '2026-12-27',
+      kinds: ['version'],
+    })
+    expect(last().label).toBe('工作轨迹 · 本周 · 2026-12-21 ~ 2026-12-27 · 版本')
+    expect(sortedIds(last().scope?.taskIds)).toEqual(taskIdsOf(weekVersions.items))
+    expect(last().promptHints).toContain('时间范围：本周 · 2026-12-21 ~ 2026-12-27')
+
+    wrapper.unmount()
+  })
+
+  it('AI 上下文 fail-closed：筛选无结果时仍上报空 tasks scope（不扩大授权）', async () => {
+    const events: CtxDetail[] = []
+    const onCtx = (e: Event) => events.push((e as CustomEvent<CtxDetail>).detail)
+    window.addEventListener('xingji:ai-context', onCtx)
+    cleanups.push(() => window.removeEventListener('xingji:ai-context', onCtx))
+    const last = () => events[events.length - 1]
+
+    const { wrapper } = await mountPage()
+    vi.setSystemTime(new Date('2027-01-01T09:00:00'))
+    await clickSegmented(wrapper.element, '时间范围', '今日')
+    await settle()
+    expect(wrapper.findAll('.tl-item')).toHaveLength(0)
+    expect(last().label).toBe('工作轨迹 · 今日 · 2027-01-01')
+    expect(last().scope).toEqual({ kind: 'tasks', taskIds: [] })
+    expect(last().promptHints).toContain('时间范围：今日 · 2027-01-01')
+    expect(last().promptHints).toContain('当前范围无可关联任务')
+
+    await clickSegmented(wrapper.element, '轨迹类型', '版本')
+    await settle()
+    expect(last().label).toBe('工作轨迹 · 今日 · 2027-01-01 · 版本')
+    expect(last().scope).toEqual({ kind: 'tasks', taskIds: [] })
+    expect(last().promptHints).toContain('轨迹类型：版本')
 
     wrapper.unmount()
   })

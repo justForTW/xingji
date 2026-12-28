@@ -1503,9 +1503,12 @@ function normalizeChatScope(raw: ChatScope | null | undefined): ChatScope | null
   const topicIds = (raw.topicIds ?? []).filter((n) => Number.isFinite(n))
   const taskIds = (raw.taskIds ?? []).filter((n) => Number.isFinite(n))
   const paths = (raw.paths ?? []).map((p) => normalizeRootPath(String(p))).filter(Boolean)
-  if (raw.kind === 'topics') return topicIds.length > 0 ? { kind: 'topics', topicIds: [...new Set(topicIds)] } : null
-  if (raw.kind === 'tasks') return taskIds.length > 0 ? { kind: 'tasks', taskIds: [...new Set(taskIds)] } : null
-  return paths.length > 0 ? { kind: 'paths', paths: [...new Set(paths)] } : null
+  // v0.5.1：显式空数组保持为空 scope（fail-closed，与真实 Rust ScopeFilter 一致），
+  // 不再折叠成 null（那会等价于「全部授权」，隐式放大读取范围）。
+  // 仅当结构无效/kind 未知时返回 null（由调用方回退路由/会话范围）。
+  if (raw.kind === 'topics') return { kind: 'topics', topicIds: [...new Set(topicIds)] }
+  if (raw.kind === 'tasks') return { kind: 'tasks', taskIds: [...new Set(taskIds)] }
+  return { kind: 'paths', paths: [...new Set(paths)] }
 }
 
 function chatScopeLabel(scope: ChatScope | null | undefined): string {

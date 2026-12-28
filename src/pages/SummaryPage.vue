@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type {
+  ChatScope,
   PeriodContent,
   PeriodItem,
   PeriodKind,
@@ -20,6 +21,9 @@ import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
 import AppDatePicker from '@/components/AppDatePicker.vue'
 import AppSelect from '@/components/AppSelect.vue'
+import AppSegmented from '@/components/AppSegmented.vue'
+import AppIcon from '@/components/AppIcon.vue'
+import { setAiContext, tasksScope } from '@/lib/aiContext'
 
 type SectionKey = 'keyProgress' | 'results' | 'modifications' | 'risks' | 'nextPlan'
 
@@ -53,6 +57,9 @@ const scopeTopicIds = ref<number[]>([])
 const scopeTaskIds = ref<number[]>([])
 const modelReady = ref(true)
 const modelRouteName = ref('')
+/** 专题 / 任务详细筛选默认折叠，范围摘要始终可见；展开收起不影响已选。 */
+const filtersOpen = ref(false)
+let pageUnmounted = false
 
 // 历史与选中
 const historyFilter = ref<PeriodKind | ''>('')
@@ -135,6 +142,8 @@ onMounted(async () => {
     toast(errorMessage(e), 'error')
   }
   if (store.list.length > 0) selectedId.value = store.list[0].id
+  // 加载期间若已离开页面，不再用旧页面的尾包 context 覆盖新路由的上下文。
+  if (!pageUnmounted) setAiContext(aiContext.value)
 })
 
 async function loadModelReady() {
@@ -160,6 +169,10 @@ function selectKind(kind: PeriodKind) {
   applyDefaultRange(kind)
 }
 
+function onPeriodChange(value: string | number) {
+  if (PERIOD_KINDS.some((k) => k.value === value)) selectKind(value as PeriodKind)
+}
+
 function resetRange() {
   applyDefaultRange(periodKind.value)
 }
@@ -178,6 +191,16 @@ function clearScope() {
   scopeTopicIds.value = []
   scopeTaskIds.value = []
 }
+
+const hasScope = computed(() => scopeTopicIds.value.length > 0 || scopeTaskIds.value.length > 0)
+
+/** 生成条上的范围摘要：未选 = 全部授权；选中后只显示数量，不挤占一行。 */
+const scopeSummary = computed(() => {
+  const parts: string[] = []
+  if (scopeTopicIds.value.length > 0) parts.push(`专题 ${scopeTopicIds.value.length}`)
+  if (scopeTaskIds.value.length > 0) parts.push(`任务 ${scopeTaskIds.value.length}`)
+  return parts.length > 0 ? parts.join(' · ') : '全部授权'
+})
 
 async function generate() {
   if (store.running) return
@@ -242,6 +265,57 @@ function scopeLabel(scope: PeriodScope | null | undefined): string {
   }
   return parts.length > 0 ? parts.join('；') : '全部授权范围'
 }
+
+/**
+ * 当前选中总结的范围 → AI 检索 scope：任务优先（ChatScope 一次只支持一种 kind），
+ * 其次专题；都没有 = 全部授权（null）。无选中时由生成条的筛选范围回退。
+ */
+function scopeFromIds(
+  topicIds: number[] | null | undefined,
+  taskIds: number[] | null | undefined,
+): ChatScope | null {
+  if (taskIds && taskIds.length > 0) return tasksScope(taskIds)
+  if (topicIds && topicIds.length > 0) return { kind: 'topics', topicIds: [...new Set(topicIds)] }
+  return null
+}
+
+function describeAiScope(scope: ChatScope | null): string {
+  if (!scope) return '全部授权'
+  if (scope.kind === 'tasks') {
+    const ids = scope.taskIds ?? []
+    const codes = ids.map((id) => tasksStore.tasks.find((t) => t.id === id)?.code ?? `#${id}`)
+    return `任务 ${ids.length} 项${codes.length ? `（${codes.slice(0, 5).join('、')}${codes.length > 5 ? ' 等' : ''}）` : ''}`
+  }
+  if (scope.kind === 'topics') {
+    const ids = scope.topicIds ?? []
+    const names = ids.map((id) => topicsStore.topics.find((t) => t.id === id)?.name ?? `#${id}`)
+    return `专题 ${ids.length} 项${names.length ? `（${names.slice(0, 5).join('、')}${names.length > 5 ? ' 等' : ''}）` : ''}`
+  }
+  return '指定范围'
+}
+
+/** 全局 AI 侧栏上下文：当前选中总结优先；无选中时回退到生成条的周期/起止/筛选范围。 */
+const aiContext = computed(() => {
+  const s = selected.value
+  const kind = s?.periodKind ?? periodKind.value
+  const rangeStart = s?.start ?? start.value
+  const rangeEnd = s?.end ?? end.value
+  const scope = s
+    ? scopeFromIds(s.scopeJson?.topicIds, s.scopeJson?.taskIds)
+    : scopeFromIds(scopeTopicIds.value, scopeTaskIds.value)
+  const periodText = periodKindLabel(kind)
+  return {
+    label: `工作总结 · ${periodText} ${rangeStart}~${rangeEnd}`,
+    scope,
+    promptHints: [
+      `周期：${periodText}总结（${rangeStart} ~ ${rangeEnd}）`,
+      `范围：${describeAiScope(scope)}`,
+      '重点关注：本期概览、重点任务进展、成果清单、问题与风险、下期计划',
+    ],
+  }
+})
+
+watch(aiContext, (ctx) => setAiContext(ctx))
 
 /**
  * 解析 locator 来源定位并跳转：约定含任务编号 W-###（或任务标题）；
@@ -391,138 +465,181 @@ function exportDraft() {
   URL.revokeObjectURL(url)
   toast('已导出 Markdown 草稿', 'success')
 }
+
+// —— 报告操作收纳：导出 / 查看 AI 原文 / 重新生成收进「更多」菜单 ——
+type ReportMenuKey = 'export' | 'original' | 'regenerate'
+interface ReportMenuItem {
+  key: ReportMenuKey
+  label: string
+  icon: string
+}
+const reportMenuItems = computed<ReportMenuItem[]>(() => {
+  const s = selected.value
+  if (!s) return []
+  const items: ReportMenuItem[] = []
+  if (s.status === '已完成' && s.contentJson) items.push({ key: 'export', label: '导出 Markdown', icon: 'download' })
+  if (s.originalJson) items.push({ key: 'original', label: '查看 AI 原文', icon: 'eye' })
+  if (s.status === '已完成') items.push({ key: 'regenerate', label: '重新生成', icon: 'refresh-cw' })
+  return items
+})
+const moreOpen = ref(false)
+const moreWrap = ref<HTMLElement | null>(null)
+const moreTrigger = ref<HTMLButtonElement | null>(null)
+
+function closeMore(returnFocus = false) {
+  if (!moreOpen.value) return
+  moreOpen.value = false
+  if (returnFocus) moreTrigger.value?.focus()
+}
+
+function runReportAction(key: ReportMenuKey) {
+  const s = selected.value
+  closeMore()
+  if (!s) return
+  if (key === 'export') exportDraft()
+  else if (key === 'original') originalOpen.value = true
+  else if (key === 'regenerate') void retrySummary(s)
+}
+
+function onDocPointerDown(e: MouseEvent) {
+  if (!moreOpen.value) return
+  const target = e.target as Node | null
+  if (target && moreWrap.value?.contains(target)) return
+  closeMore()
+}
+
+function onDocKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && moreOpen.value) closeMore(true)
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', onDocPointerDown, true)
+  document.addEventListener('keydown', onDocKeydown)
+})
+
+onBeforeUnmount(() => {
+  pageUnmounted = true
+  document.removeEventListener('mousedown', onDocPointerDown, true)
+  document.removeEventListener('keydown', onDocKeydown)
+})
+
+watch(selectedId, () => closeMore())
 </script>
 
 <template>
   <div class="heading">
-    <div>
-      <h1>工作总结</h1>
-    </div>
-    <button @click="router.push({ name: 'models' })">模型配置</button>
+    <h1>工作总结</h1>
   </div>
 
-  <div class="panel genpanel">
-    <div class="toolbar">
-      <label class="muted">周期</label>
-      <div class="seg">
+  <!-- 一行生成条：周期 · 起止 · 范围摘要 · 生成 -->
+  <section class="panel genpanel">
+    <div class="genbar">
+      <AppSegmented
+        :model-value="periodKind"
+        :options="PERIOD_KINDS"
+        aria-label="周期"
+        @update:model-value="onPeriodChange"
+      />
+      <div class="rangepick">
+        <AppDatePicker v-model="start" aria-label="起始日期" />
+        <span class="rangetilde" aria-hidden="true">~</span>
+        <AppDatePicker v-model="end" aria-label="结束日期" />
         <button
-          v-for="k in PERIOD_KINDS"
-          :key="k.value"
-          :class="{ active: periodKind === k.value }"
           type="button"
-          @click="selectKind(k.value)"
+          class="ghost iconbtn"
+          title="按周期默认"
+          aria-label="按周期默认"
+          @click="resetRange"
         >
-          {{ k.label }}
+          <AppIcon name="refresh-cw" :size="15" />
         </button>
       </div>
-      <label class="muted">起</label>
-      <AppDatePicker v-model="start" aria-label="起始日期" />
-      <label class="muted">止</label>
-      <AppDatePicker v-model="end" aria-label="结束日期" />
-      <button type="button" @click="resetRange">按周期默认</button>
-      <span class="muted">默认上一个完整周期，可自定义起止</span>
-    </div>
-
-    <div class="toolbar" style="padding-top:0">
-      <label class="muted">专题范围</label>
-      <div class="chips">
-        <button
-          v-for="t in topicsStore.topics"
-          :key="t.id"
-          type="button"
-          class="chip"
-          :class="{ active: scopeTopicIds.includes(t.id) }"
-          @click="toggleTopic(t.id)"
-        >
-          {{ t.name }}
-        </button>
-      </div>
-      <label class="muted">任务范围</label>
-      <div class="chips">
-        <button
-          v-for="t in tasksStore.tasks"
-          :key="t.id"
-          type="button"
-          class="chip"
-          :class="{ active: scopeTaskIds.includes(t.id) }"
-          @click="toggleTask(t.id)"
-        >
-          {{ t.code }}
-        </button>
-      </div>
-      <button type="button" class="ghost" @click="clearScope">清空范围</button>
-    </div>
-
-    <div class="toolbar" style="padding-top:0">
-      <span class="muted">不选范围 = 全部授权范围；专题与任务多选按并集聚合；未配置可用模型前不可生成。</span>
-      <div class="spacer"></div>
-      <span v-if="modelRouteName" class="pill">路由模型 · {{ modelRouteName }}</span>
-      <button class="primary" type="button" :disabled="store.running || !modelReady" @click="generate">
+      <button
+        type="button"
+        class="scopetoggle"
+        :class="{ open: filtersOpen }"
+        :aria-expanded="filtersOpen ? 'true' : 'false'"
+        :aria-controls="filtersOpen ? 'summary-scope-filters' : undefined"
+        title="展开或收起专题 / 任务范围筛选"
+        @click="filtersOpen = !filtersOpen"
+      >
+        <AppIcon name="filter" :size="14" />
+        <span class="scopetext">范围：{{ scopeSummary }}</span>
+        <AppIcon name="chevron-down" :size="14" class="chev" />
+      </button>
+      <button
+        class="primary genbtn"
+        type="button"
+        :disabled="store.running || !modelReady"
+        :title="modelRouteName ? `路由模型 · ${modelRouteName}` : '生成周期总结'"
+        @click="generate"
+      >
         {{ store.running ? '生成中…' : '生成周期总结' }}
       </button>
     </div>
 
-    <div v-if="!modelReady" class="notice warn" style="margin:0 16px 14px">
-      周期总结场景尚未配置可用模型，请先在「模型管理」启用模型并配置「周期总结」场景路由。
+    <div v-if="filtersOpen" id="summary-scope-filters" class="advpanel">
+      <div class="advrow">
+        <span class="advlabel">专题</span>
+        <div class="chips topic-chips" role="group" aria-label="专题范围">
+          <button
+            v-for="t in topicsStore.topics"
+            :key="t.id"
+            type="button"
+            class="chip"
+            :class="{ active: scopeTopicIds.includes(t.id) }"
+            :aria-pressed="scopeTopicIds.includes(t.id) ? 'true' : 'false'"
+            :title="t.name"
+            @click="toggleTopic(t.id)"
+          >
+            {{ t.name }}
+          </button>
+          <span v-if="topicsStore.topics.length === 0" class="muted">暂无可选专题</span>
+        </div>
+      </div>
+      <div class="advrow">
+        <span class="advlabel">任务</span>
+        <div class="chips task-chips" role="group" aria-label="任务范围">
+          <button
+            v-for="t in tasksStore.tasks"
+            :key="t.id"
+            type="button"
+            class="chip"
+            :class="{ active: scopeTaskIds.includes(t.id) }"
+            :aria-pressed="scopeTaskIds.includes(t.id) ? 'true' : 'false'"
+            :title="`${t.code} · ${t.title}`"
+            @click="toggleTask(t.id)"
+          >
+            {{ t.code }}
+          </button>
+          <span v-if="tasksStore.tasks.length === 0" class="muted">暂无可选任务</span>
+        </div>
+      </div>
+      <div class="advfoot">
+        <span class="muted advhint">不选范围 = 全部授权；专题与任务多选按并集聚合。</span>
+        <span class="spacer"></span>
+        <span v-if="modelRouteName" class="pill">路由模型 · {{ modelRouteName }}</span>
+        <button type="button" class="ghost small" :disabled="!hasScope" @click="clearScope">清空范围</button>
+      </div>
     </div>
 
-    <div v-if="store.job" class="notice jobbar" style="margin:0 16px 14px">
+    <div v-if="!modelReady" class="notice warn gennotice">
+      <span>周期总结场景尚未配置可用模型，请先在「模型管理」启用模型并配置「周期总结」场景路由。</span>
+      <button type="button" class="ghost small" @click="router.push({ name: 'models' })">前往模型管理</button>
+    </div>
+
+    <div v-if="store.job" class="notice jobbar gennotice">
       <span>周期总结生成 · {{ store.job.message }}</span>
       <div class="progress"><div :style="{ width:jobPercent + '%' }"></div></div>
     </div>
-  </div>
+  </section>
 
   <div class="summarygrid">
-    <!-- 历史总结 -->
-    <div class="panel histpanel">
-      <div class="histhead">
-        <b>历史总结</b>
-        <AppSelect
-          v-model="historyFilter"
-          :options="historyFilterOptions"
-          aria-label="按周期筛选"
-          clearable
-          :empty-value="''"
-          size="sm"
-          class="hist-select"
-        />
-      </div>
-      <div v-if="historyList.length === 0" class="histempty">
-        <EmptyState title="暂无周期总结" hint="选择周期后点击「生成周期总结」" />
-      </div>
-      <div
-        v-for="s in historyList"
-        :key="s.id"
-        class="histitem"
-        :class="{ active: selectedId === s.id }"
-        @click="selectedId = s.id"
-      >
-        <div class="histtop">
-          <b>{{ periodKindLabel(s.periodKind) }}总结</b>
-          <span class="tag" :class="statusClass(s.status)">{{ s.status }}</span>
-        </div>
-        <small class="muted">{{ s.start }} ~ {{ s.end }}</small>
-        <small class="muted block">生成于 {{ s.createdAt.slice(0, 16) }} · {{ modelNameOf(s.modelId) }}</small>
-        <div class="histactions">
-          <button type="button" class="ghost op" @click.stop="selectedId = s.id">查看</button>
-          <button
-            v-if="s.status === '失败'"
-            type="button"
-            class="ghost op"
-            :disabled="store.running"
-            @click.stop="retrySummary(s)"
-          >
-            重试
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 草稿详情 -->
-    <div class="panel detailpanel">
+    <!-- 报告正文（DOM 在前、更宽，视觉优先） -->
+    <article class="panel detailpanel" aria-label="周期总结报告">
       <template v-if="selected">
         <div class="detailhead">
-          <div>
+          <div class="detailmeta">
             <div class="dtitle">
               <b>{{ periodKindLabel(selected.periodKind) }}总结</b>
               <span class="tag" :class="statusClass(selected.status)">{{ selected.status }}</span>
@@ -543,41 +660,56 @@ function exportDraft() {
               编辑草稿
             </button>
             <button
-              v-if="selected.status === '已完成' && selected.contentJson"
-              type="button"
-              @click="exportDraft"
-            >
-              导出 Markdown
-            </button>
-            <button v-if="selected.originalJson" type="button" @click="originalOpen = true">查看 AI 原文</button>
-            <button
               v-if="selected.status === '失败'"
               type="button"
-              class="primary"
               :disabled="store.running"
               @click="retrySummary(selected)"
             >
               重试
             </button>
-            <button
-              v-if="selected.status === '已完成'"
-              type="button"
-              :disabled="store.running"
-              @click="retrySummary(selected)"
-            >
-              重新生成
-            </button>
+            <div v-if="reportMenuItems.length > 0" ref="moreWrap" class="morewrap">
+              <button
+                ref="moreTrigger"
+                type="button"
+                class="morebtn"
+                aria-haspopup="menu"
+                :aria-expanded="moreOpen ? 'true' : 'false'"
+                :aria-controls="moreOpen ? 'summary-report-menu' : undefined"
+                @click="moreOpen = !moreOpen"
+              >
+                更多
+                <AppIcon name="chevron-down" :size="14" />
+              </button>
+              <div
+                v-if="moreOpen"
+                id="summary-report-menu"
+                class="reportmenu"
+                role="menu"
+                aria-label="更多报告操作"
+              >
+                <button
+                  v-for="item in reportMenuItems"
+                  :key="item.key"
+                  type="button"
+                  role="menuitem"
+                  :disabled="store.running && item.key === 'regenerate'"
+                  @click="runReportAction(item.key)"
+                >
+                  <AppIcon :name="item.icon" :size="15" />
+                  <span>{{ item.label }}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
         <div
           v-if="selected.status === '分析中' || selected.status === '待处理'"
-          class="notice"
-          style="margin:0 18px 14px"
+          class="notice detailnotice"
         >
           {{ selected.status === '分析中' ? '模型正在聚合生成周期总结，完成后自动刷新草稿…' : '尚未开始分析。' }}
         </div>
-        <div v-else-if="selected.status === '失败'" class="notice warn" style="margin:0 18px 14px">
+        <div v-else-if="selected.status === '失败'" class="notice warn detailnotice">
           {{ selected.error || '生成失败，可重试。' }}
         </div>
         <div v-else-if="selected.contentJson" class="draftbody">
@@ -617,18 +749,67 @@ function exportDraft() {
             <h4>人工备注</h4>
             <p>{{ detailNotes }}</p>
           </div>
-          <div class="notice" style="margin-top:12px">
-            事实清单（重点进展 / 成果清单 / 修改要点）由本地数据生成并附来源定位；概览、风险与下期计划为模型推断（标记「推断」），无证据不编造。点击来源标签可跳转到对应任务、工作文件或文档版本。
-          </div>
-          <div class="notice" style="margin-top:10px">草稿不自动发布 / 归档；可人工编辑并保留 AI 原文对照。</div>
+          <p class="draftnote muted">
+            <AppIcon name="info" :size="13" />
+            <span>事实清单一律来自本地数据并附来源定位（点击可跳转）；「推断」内容由模型生成。草稿不会自动发布或归档。</span>
+          </p>
         </div>
       </template>
       <EmptyState
         v-else
         title="请选择或生成周期总结"
-        hint="在左侧选择历史总结，或在上方选择周期后点击「生成周期总结」"
+        hint="在历史列表选择总结，或在上方选择周期后点击「生成周期总结」"
       />
-    </div>
+    </article>
+
+    <!-- 历史总结（窄列，辅助浏览） -->
+    <aside class="panel histpanel" aria-label="历史总结">
+      <div class="histhead">
+        <b>历史总结</b>
+        <AppSelect
+          v-model="historyFilter"
+          :options="historyFilterOptions"
+          aria-label="按周期筛选"
+          clearable
+          :empty-value="''"
+          size="sm"
+          class="hist-select"
+        />
+      </div>
+      <div v-if="historyList.length === 0" class="histempty">
+        <EmptyState title="暂无周期总结" hint="选择周期后点击「生成周期总结」" />
+      </div>
+      <div
+        v-for="s in historyList"
+        :key="s.id"
+        class="histitem"
+        :class="{ active: selectedId === s.id }"
+        @click="selectedId = s.id"
+      >
+        <button
+          type="button"
+          class="histpick"
+          :aria-current="selectedId === s.id ? 'true' : undefined"
+          @click="selectedId = s.id"
+        >
+          <span class="histtop">
+            <b>{{ periodKindLabel(s.periodKind) }}总结</b>
+            <span class="tag" :class="statusClass(s.status)">{{ s.status }}</span>
+          </span>
+          <small class="muted">{{ s.start }} ~ {{ s.end }}</small>
+          <small class="muted block">生成于 {{ s.createdAt.slice(0, 16) }} · {{ modelNameOf(s.modelId) }}</small>
+        </button>
+        <button
+          v-if="s.status === '失败'"
+          type="button"
+          class="ghost op histretry"
+          :disabled="store.running"
+          @click.stop="retrySummary(s)"
+        >
+          重试
+        </button>
+      </div>
+    </aside>
   </div>
 
   <!-- 编辑草稿 -->
@@ -712,11 +893,116 @@ function exportDraft() {
 <style scoped>
 .genpanel {
   margin-bottom: 16px;
+  padding: 10px 12px;
+}
+.genbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.genbar :deep(.adp) {
+  width: 126px;
+}
+.rangepick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.rangetilde {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.iconbtn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--text-muted);
+}
+.iconbtn:hover {
+  color: var(--primary-strong);
+}
+.scopetoggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: none;
+}
+.scopetoggle:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--primary-strong);
+}
+.scopetoggle.open {
+  border-color: var(--holo-border-strong);
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+}
+.scopetoggle .chev {
+  color: var(--text-muted);
+  transition: transform var(--dur-base) ease;
+}
+.scopetoggle.open .chev {
+  transform: rotate(180deg);
+  color: var(--primary-strong);
+}
+.scopetext {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.genbtn {
+  margin-left: auto;
+}
+.advpanel {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px 4px 2px;
+  border-top: 1px solid var(--border-soft);
+}
+.advrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.advlabel {
+  flex: none;
+  width: 30px;
+  padding-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.advfoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.advhint {
+  font-size: 12px;
+}
+.gennotice {
+  margin: 10px 2px 0;
 }
 .chips {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
 }
 .chip {
   padding: 4px 10px;
@@ -744,19 +1030,22 @@ function exportDraft() {
 }
 .summarygrid {
   display: grid;
-  grid-template-columns: 308px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 292px;
+  grid-template-areas: 'detail hist';
   gap: 16px;
   align-items: start;
 }
 .histpanel {
   overflow: hidden;
+  grid-area: hist;
+  min-width: 0;
 }
 .histhead {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 15px 18px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--border-soft);
 }
 .histhead b {
@@ -773,7 +1062,9 @@ function exportDraft() {
 }
 .histitem {
   position: relative;
-  padding: 14px 18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
   border-bottom: 1px solid var(--border-faint);
   cursor: pointer;
   transition: background-color var(--dur-base) ease;
@@ -784,6 +1075,35 @@ function exportDraft() {
 .histitem.active {
   background: var(--primary-softer);
   box-shadow: inset 3px 0 0 var(--primary);
+}
+.histpick {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  padding: 13px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+}
+.histpick:hover {
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  transform: none;
+}
+.histpick:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.histpick small {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.5;
 }
 .histtop {
   display: flex;
@@ -801,29 +1121,31 @@ function exportDraft() {
   display: block;
   margin-top: 2px;
 }
-.histactions {
-  display: flex;
-  gap: 4px;
-  margin-top: 6px;
-}
-.histactions .op {
+.histretry {
+  flex: none;
+  margin: 11px 8px 0 0;
   padding: 3px 8px;
   color: var(--primary);
 }
-.histactions .op:hover {
+.histretry:hover {
   background: var(--primary-soft);
   color: var(--primary-strong);
 }
 .detailpanel {
   min-height: 460px;
+  min-width: 0;
+  grid-area: detail;
 }
 .detailhead {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 22px 28px 18px;
+  padding: 20px 24px 16px;
   border-bottom: 1px solid var(--border-soft);
+}
+.detailmeta {
+  min-width: 0;
 }
 .dtitle {
   display: flex;
@@ -840,14 +1162,66 @@ function exportDraft() {
   color: var(--text-head);
 }
 .dactions {
+  position: relative;
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
   align-items: flex-start;
 }
+.detailnotice {
+  margin: 14px 24px 0;
+}
+.morewrap {
+  position: relative;
+}
+.morebtn {
+  padding-right: 10px;
+}
+.morebtn[aria-expanded='true'] {
+  border-color: var(--holo-border-strong);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+.reportmenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 178px;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-popover);
+}
+.reportmenu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  box-shadow: none;
+  white-space: nowrap;
+}
+.reportmenu button:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+.reportmenu button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
 .draftbody {
-  max-width: 980px;
-  padding: 22px 28px 28px;
+  max-width: 900px;
+  padding: 20px 24px 24px;
   counter-reset: summary-sec;
 }
 .ov {
@@ -995,6 +1369,19 @@ function exportDraft() {
   line-height: 1.7;
   white-space: pre-wrap;
 }
+.draftnote {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-faint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.draftnote :deep(.app-icon) {
+  margin-top: 2px;
+}
 .notice.warn {
   background: var(--warning-subtle);
   color: var(--warning-emphasis);
@@ -1065,11 +1452,29 @@ function exportDraft() {
 @media (max-width: 1000px) {
   .summarygrid {
     grid-template-columns: 1fr;
+    grid-template-areas:
+      'detail'
+      'hist';
   }
   .detailhead,
   .draftbody {
     padding-left: 20px;
     padding-right: 20px;
+  }
+  .detailnotice {
+    margin-left: 20px;
+    margin-right: 20px;
+  }
+}
+@media (max-width: 640px) {
+  .genbar :deep(.adp) {
+    width: 118px;
+  }
+  .genbtn {
+    margin-left: 0;
+  }
+  .scopetext {
+    max-width: 170px;
   }
 }
 </style>
