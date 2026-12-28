@@ -74,8 +74,8 @@ describe('ChatPage AI 对话', () => {
     const text = wrapper.text()
     expect(text).toContain('AI 对话')
     expect(wrapper.find('button.new-session').text()).toContain('新建会话')
-    // 新版页头：说明 + 模型/范围控件；当前范围胶囊
-    expect(text).toContain('只读取已授权的本地工作目录')
+    // 新版页头：模型/范围控件；当前范围胶囊（v0.5.1 精简说明文案）
+    expect(text).toContain('只读授权目录 · 未读不引用 · 不写入')
     expect(text).toContain('当前范围')
     expect(text).toContain('全部授权目录')
     expect(text).toContain('AICoding材料跨目录检索')

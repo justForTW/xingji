@@ -714,7 +714,6 @@ watch(liveStatus, () => {
       <section class="ai-quick" aria-label="快捷操作">
         <div class="quick-head">
           <span>快捷操作</span>
-          <small>一键带入当前上下文</small>
         </div>
         <div class="chips">
           <button
@@ -754,8 +753,7 @@ watch(liveStatus, () => {
         <div v-if="messages.length === 0 && !hasModelNotice" class="ai-empty">
           <span class="empty-ico" aria-hidden="true"><AppIcon name="sparkles" :size="22" /></span>
           <b>从当前页面开始提问</b>
-          <p>行迹 AI 会结合当前上下文，在已授权的本地记录中检索并回答；无法确认的内容不会编造。</p>
-          <small>也可以用上方快捷操作，一键带入上下文</small>
+          <p>结合当前上下文，在已授权的本地记录中检索并回答。</p>
         </div>
 
         <template v-for="m in messages" :key="m.id">

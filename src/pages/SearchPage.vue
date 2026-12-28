@@ -136,7 +136,6 @@ onMounted(async () => {
   <div class="heading">
     <div>
       <h1>搜索结果</h1>
-      <p>跨任务、专题、文件、版本与全文的统一检索 · 来源路径 + 匹配片段 + 访问状态</p>
     </div>
     <div class="heading-actions">
       <button type="button" @click="router.push('/board')">返回工作台</button>

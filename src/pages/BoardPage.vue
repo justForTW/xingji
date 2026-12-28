@@ -464,10 +464,6 @@ function clearFilters() {
           <AppIcon name="flag" :size="13" />今天有 {{ dueTodayCount }} 项任务到期
         </span>
         <span v-else>今日无到期任务</span>
-        <span class="slogan-wrap">
-          <span class="subsep" aria-hidden="true">·</span>
-          <span class="slogan">管理工作安排、办理进度与过程成果</span>
-        </span>
       </p>
     </div>
     <div class="heading-actions">
@@ -629,7 +625,6 @@ function clearFilters() {
     </div>
   </div>
 
-  <div class="footerhint">拖动任务卡片调整状态；点击卡片查看工作文件夹和关联版本；删除任务后 6 秒内可撤销；日历 / 时间线视图支持按截止日期与计划区间总览任务。</div>
 
   <TaskFormModal
     :open="showNew"

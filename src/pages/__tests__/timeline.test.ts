@@ -77,7 +77,6 @@ describe('TimelinePage 工作轨迹页', () => {
 
     const text = wrapper.text()
     expect(text).toContain('工作轨迹')
-    expect(text).toContain('按时间回看修改记录，直接回到当时的版本')
     // 单一白卡：筛选区、计数与时间线同在一个 .trailpanel 容器内
     const panel = wrapper.find('.trailpanel')
     expect(panel.exists()).toBe(true)

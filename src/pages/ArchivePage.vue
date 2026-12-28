@@ -143,7 +143,6 @@ function trace(r: Result) {
   <div class="heading">
     <div>
       <h1>成果归档</h1>
-      <p>按专题 / 时间 / 类型检索正式成果，追溯关联任务与版本</p>
     </div>
     <button @click="router.push({ name: 'files' })">前往文件中心</button>
   </div>

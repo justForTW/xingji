@@ -70,7 +70,6 @@ function viewTasks(topic: Topic) {
   <div class="heading">
     <div>
       <h1>工作专题</h1>
-      <p>按长期建设方向汇总任务及成果</p>
     </div>
     <button class="primary" @click="openNew">＋ 新建专题</button>
   </div>

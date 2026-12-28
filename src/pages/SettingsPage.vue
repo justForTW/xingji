@@ -305,7 +305,6 @@ async function runExportLogs() {
   <div class="heading">
     <div>
       <h1>系统设置</h1>
-      <p>本地工作根目录、版本策略、提醒设置、系统诊断与备份恢复</p>
     </div>
   </div>
 

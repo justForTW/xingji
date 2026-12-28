@@ -379,7 +379,6 @@ function scenarioLabel(s: ModelScenario): string {
   <div class="heading">
     <div>
       <h1>模型管理控制台</h1>
-      <p>统一登记模型服务、场景路由、连接测试及调用统计</p>
     </div>
     <button class="primary" @click="openAdd">＋ 新增模型服务</button>
   </div>

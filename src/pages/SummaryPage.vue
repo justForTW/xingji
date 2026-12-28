@@ -397,7 +397,6 @@ function exportDraft() {
   <div class="heading">
     <div>
       <h1>工作总结</h1>
-      <p>按周 / 月 / 季度 / 半年 / 年聚合任务、办理记录、版本变更与成果，生成带来源定位的周期总结草稿</p>
     </div>
     <button @click="router.push({ name: 'models' })">模型配置</button>
   </div>

@@ -994,7 +994,6 @@ async function refreshAfterDocChange(keepDocId: number) {
   <div class="heading vheading">
     <div>
       <h1>版本中心</h1>
-      <p>选择相邻版本，核对修改的内容与依据。</p>
     </div>
     <div class="heading-actions">
       <button type="button" :disabled="documentId == null" @click="openMark">＋ 标记关键版本</button>
@@ -1092,7 +1091,6 @@ async function refreshAfterDocChange(keepDocId: number) {
         <div class="vside-title">
           <AppIcon name="git-compare-arrows" :size="14" />
           <span>版本历史</span>
-          <small class="vside-hint">选择要比较的版本</small>
         </div>
         <div v-if="historyRows.length === 0" class="vhist-empty muted">暂无版本，点击「标记关键版本」创建首个版本</div>
         <div v-else class="histlist">
@@ -1179,7 +1177,6 @@ async function refreshAfterDocChange(keepDocId: number) {
             >
               {{ generatingId === targetVersion.id ? '生成中…' : '生成文件' }}
             </button>
-            <span class="vops-hint">针对 {{ targetVersion.label ?? `#${targetVersion.id}` }} 的操作</span>
           </div>
         </header>
 
@@ -1284,9 +1281,8 @@ async function refreshAfterDocChange(keepDocId: number) {
             >
               {{ compareBusy ? '对比中…' : '对比' }}
             </button>
-            <small class="muted compare-hint">点击左侧版本历史可快速切换；段落增删改高亮</small>
           </template>
-          <small v-else class="muted">当前文档不足两个版本，标记关键版本后可进行对比。</small>
+          <small v-else class="muted">当前文档不足两个版本</small>
         </div>
 
         <!-- 正文对比：修改前红底红字 / 修改后绿底绿字，并排成对 -->

@@ -505,7 +505,6 @@ function roleLabel(m: ChatMessage): string {
   <div class="heading chathead">
     <div>
       <h1>AI 对话</h1>
-      <p>只读取已授权的本地工作目录；未读不引用，回答标注来源，可一键回到任务、文件与版本。</p>
     </div>
     <div class="head-actions">
       <span class="head-field">
@@ -572,7 +571,6 @@ function roleLabel(m: ChatMessage): string {
         <AppIcon name="shield" :size="14" />
         <div>
           <span>只读访问 {{ chat.grants.length }} 个授权目录</span>
-          <small>禁止访问未授权路径</small>
         </div>
       </div>
     </aside>
@@ -593,7 +591,6 @@ function roleLabel(m: ChatMessage): string {
         <span v-if="chat.running" class="livepill">
           <i class="livedot" aria-hidden="true"></i>{{ chat.liveStatus || '正在处理…' }}
         </span>
-        <span v-else class="chattop-meta">事件级流式 · 无 token 级打字机</span>
       </div>
 
       <div ref="messagesEl" class="messages">
@@ -601,14 +598,14 @@ function roleLabel(m: ChatMessage): string {
           <div class="blank chatblank">
             <span class="blankglyph" aria-hidden="true"><AppIcon name="sparkles" :size="22" /></span>
             <b>还没有对话</b>
-            <p>点击左侧「新建会话」开始；或从任务 / 工作文件 / 文档版本页带入引用上下文打开对话。</p>
+            <p>新建会话开始，或从版本页「就此修改提问」带入上下文。</p>
           </div>
         </template>
         <template v-else-if="chat.messages.length === 0">
           <div class="blank chatblank">
             <span class="blankglyph" aria-hidden="true"><AppIcon name="sparkles" :size="22" /></span>
             <b>向 AI 提问，开始梳理工作材料</b>
-            <p>可选一个范围后检索授权目录，或试试下面的问题。</p>
+            <p>选择范围后提问，或试试下面这些问题。</p>
             <div v-if="!contextLabel" class="quickprompts">
               <button
                 v-for="p in QUICK_PROMPTS"
@@ -774,9 +771,7 @@ function roleLabel(m: ChatMessage): string {
           <div v-if="scopeKind !== 'all' && currentScope() === null" class="muted scopenote">
             未选择具体{{ scopeKind === 'topics' ? '专题' : scopeKind === 'tasks' ? '任务' : '目录' }}时沿用会话范围。
           </div>
-          <small class="muted compnote">
-            事件级进度（无 token 级流式，DECISION-001）；只读取授权目录内文件，未读不引用，不执行 Shell / 写入 / 越权访问；浏览器演示为 mock 模拟。
-          </small>
+          <small class="muted compnote">只读授权目录 · 未读不引用 · 不写入</small>
         </div>
       </div>
     </div>

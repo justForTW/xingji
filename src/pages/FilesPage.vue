@@ -587,7 +587,6 @@ async function ungroupFile(f: PhysicalFile) {
     <header class="heading files-heading">
       <div class="heading-copy">
         <h1>文件中心</h1>
-        <p>按任务浏览本地工作材料、文档及归档位置，单击文件名即可预览；拖拽文件到左侧目录可移动归类。</p>
       </div>
       <div class="heading-actions">
         <span class="task-label">当前任务</span>
@@ -783,8 +782,7 @@ async function ungroupFile(f: PhysicalFile) {
     </template>
   </AppModal>
 
-  <AppModal :open="showGroup" title="归组到文档" @close="showGroup = false">
-    <p class="muted" style="margin-top:0">将已勾选的 {{ selectedIds.length }} 个文件归入逻辑文档，形成版本链。</p>
+  <AppModal :open="showGroup" :title="`归组到文档（${selectedIds.length} 个文件）`" @close="showGroup = false">
     <div class="formgrid">
       <label class="wide">
         归组方式

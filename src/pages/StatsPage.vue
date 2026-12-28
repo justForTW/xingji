@@ -156,8 +156,7 @@ const exportPreset = computed(() => ({
 <template>
   <div class="heading">
     <div>
-      <h1>工作统计</h1>
-      <p>任务办理情况与成果统计 · 实际完成日期口径 · 取消排除 · 未设时限不计完成率</p>
+      <h1 title="实际完成日期口径 · 取消排除 · 未设时限不计完成率">工作统计</h1>
     </div>
     <div class="heading-actions">
       <button type="button" @click="exportOpen = true">导出任务</button>

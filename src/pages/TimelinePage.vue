@@ -197,7 +197,6 @@ function taskLink(it: TimelineItem): string {
   <div class="heading tl-heading">
     <div>
       <h1>工作轨迹</h1>
-      <p>按时间回看修改记录，直接回到当时的版本。</p>
     </div>
     <div class="heading-actions">
       <button type="button" class="ghost refresh-btn" :disabled="loading" @click="load">
