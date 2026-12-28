@@ -14,6 +14,7 @@ import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
 import VersionDiffModal from '@/components/VersionDiffModal.vue'
+import ImageDiffView from '@/components/ImageDiffView.vue'
 import AiBeamCard from '@/components/AiBeamCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
@@ -268,6 +269,25 @@ function kindLabel(v: Version): string {
   return v.bizKind ?? '业务稿'
 }
 
+/** 版本所属文件名：优先文件表（fileId），否则退回 sourcePath 的 basename；无文件关联给占位文案。 */
+function fileNameOfVersion(v: Version): string {
+  const f = v.fileId != null ? filesStore.files.find((x) => x.id === v.fileId) : undefined
+  if (f?.name) return f.name
+  const path = v.sourcePath ?? ''
+  const base = path.replace(/\\/g, '/').split('/').pop() ?? ''
+  return base || (v.fileId != null ? `文件 #${v.fileId}` : '未关联文件')
+}
+
+/** 版本所属文件扩展名（小写，不带点）：优先 sourcePath，其次文件表。 */
+function fileExtOfVersion(v: Version): string {
+  const path = v.sourcePath ?? ''
+  const base = path.replace(/\\/g, '/').split('/').pop() ?? ''
+  const dot = base.lastIndexOf('.')
+  if (dot > 0) return base.slice(dot + 1).toLowerCase()
+  const f = v.fileId != null ? filesStore.files.find((x) => x.id === v.fileId) : undefined
+  return (f?.ext ?? '').toLowerCase()
+}
+
 function summaryStatusClass(s: SummaryStatus): string {
   if (s === '失败') return 'urgent'
   if (s === '跳过') return 'cancel'
@@ -283,22 +303,41 @@ const docTitle = computed(() => filesStore.documents.find((d) => d.id === docume
 const targetVersion = computed<Version | null>(
   () => versionsStore.versions.find((v) => v.id === compareToId.value) ?? versionsStore.versions[0] ?? null,
 )
-/** 目标版本在版本链中的相邻前一版（按时间倒序的下一项）；最早版本为 null。 */
-const prevVersion = computed<Version | null>(() => {
-  const t = targetVersion.value
-  if (!t) return null
-  const i = versionsStore.versions.findIndex((v) => v.id === t.id)
-  return i >= 0 && i + 1 < versionsStore.versions.length ? versionsStore.versions[i + 1] : null
+/**
+ * 同一文件的「前一版本」：versions 已按 createdAt desc / id desc 排序，
+ * 取 v 之后同一 fileId 的下一项（fileId 同为 null 视为同一类；找不到→null）。
+ * 一个逻辑文档含多个文件（docx / pptx / 图片等）时，绝不能拿相邻的其他文件版本当基准。
+ */
+function prevOf(v: Version): Version | null {
+  const vs = versionsStore.versions
+  const i = vs.findIndex((x) => x.id === v.id)
+  if (i < 0) return null
+  const fid = v.fileId ?? null
+  for (let j = i + 1; j < vs.length; j++) {
+    if ((vs[j].fileId ?? null) === fid) return vs[j]
+  }
+  return null
+}
+/** 目标版本的同文件前一版；该文件首个版本为 null。 */
+const prevVersion = computed<Version | null>(() =>
+  targetVersion.value ? prevOf(targetVersion.value) : null,
+)
+/** 多文件逻辑文档：版本历史行附加所属文件名标注（单文件文档保持原精简样式）。 */
+const showFileLabel = computed(() => {
+  const ids = new Set(versionsStore.versions.map((v) => v.fileId ?? null))
+  return ids.size > 1 || docFiles.value.length > 1
 })
+/** 是否存在任一「同文件版本对」（默认对比与全屏对比只能基于同文件；跨文件仅自定义对比，后端给 note）。 */
+const hasComparablePair = computed(() => versionsStore.versions.some((v) => prevOf(v) != null))
 /** 对比基准版本对象（用于「就此修改提问」与标签）。 */
 const fromVersion = computed<Version | null>(
   () => versionsStore.versions.find((v) => v.id === compareFromId.value) ?? null,
 )
-/** 左栏版本历史：每个目标版本一行（有前一版时展示「前一版 → 目标版」，最早版本单行）。 */
+/** 左栏版本历史：每个目标版本一行（prev 为同文件前一版；该文件首个版本 prev=null）。 */
 const historyRows = computed(() =>
-  versionsStore.versions.map((v, i) => ({
+  versionsStore.versions.map((v) => ({
     version: v,
-    prev: versionsStore.versions[i + 1] ?? null,
+    prev: prevOf(v),
   })),
 )
 /** 左侧历史选中的是版本对中的目标版本（旧 → 新 的「新」）。 */
@@ -349,9 +388,9 @@ const canAskAbout = computed(
 /** 当前版本对是否非相邻（自定义 pair）：给次级入口一个轻量状态提示。 */
 const isCustomPair = computed(() => {
   if (!canCompare.value) return false
-  const idx = versionsStore.versions.findIndex((v) => v.id === compareToId.value)
-  if (idx < 0) return false
-  return (versionsStore.versions[idx + 1]?.id ?? null) !== compareFromId.value
+  const to = versionsStore.versions.find((v) => v.id === compareToId.value)
+  if (!to) return false
+  return (prevOf(to)?.id ?? null) !== compareFromId.value
 })
 
 /**
@@ -402,14 +441,15 @@ watch(
 const compareVersionOptions = computed<SelectOption[]>(() =>
   versionsStore.versions.map((v) => {
     const kind = kindLabel(v)
+    const fileName = fileNameOfVersion(v)
     return {
       value: v.id,
-      label: `${v.label ?? `#${v.id}`}（${kind}）`,
-      description: [v.createdAt, v.note].filter(Boolean).join(' · '),
+      label: `${v.label ?? `#${v.id}`}（${kind}）· ${fileName}`,
+      description: [fileName, v.createdAt, v.note].filter(Boolean).join(' · '),
       meta: v.isCurrent ? '当前' : undefined,
       dot: v.isCurrent ? 'var(--success)' : undefined,
       icon: v.isCurrent ? undefined : 'report',
-      keywords: [v.label ?? '', kind, v.note ?? '', v.createdAt],
+      keywords: [v.label ?? '', kind, v.note ?? '', v.createdAt, fileName],
     }
   }),
 )
@@ -697,10 +737,9 @@ watch(documentId, async (id) => {
       pendingShowVersionId.value = null
       const v = versionsStore.versions.find((x) => x.id === showId)
       if (v) {
-        // 深链 versionId：右栏对应该版本 → 其相邻前一版
-        const idx = versionsStore.versions.findIndex((x) => x.id === v.id)
+        // 深链 versionId：右栏对应该版本 → 其同文件前一版（不能跨文件）
         compareToId.value = v.id
-        compareFromId.value = versionsStore.versions[idx + 1]?.id ?? null
+        compareFromId.value = prevOf(v)?.id ?? null
         showDetail(v)
       } else toast('目标版本不存在或已变更', 'info')
     }
@@ -724,24 +763,25 @@ watch(
 
 function ensureCompareDefaults() {
   const vs = versionsStore.versions
-  if (vs.length < 2) {
+  if (vs.length === 0) {
     compareFromId.value = null
-    compareToId.value = vs[0]?.id ?? null
+    compareToId.value = null
     return
   }
-  if (
-    compareToId.value != null &&
-    compareFromId.value != null &&
-    vs.some((v) => v.id === compareToId.value) &&
-    vs.some((v) => v.id === compareFromId.value)
-  ) {
+  const to = vs.find((v) => v.id === compareToId.value) ?? null
+  const from = vs.find((v) => v.id === compareFromId.value) ?? null
+  if (to && from && to.id !== from.id) return
+  // 目标版本有效、但它是该文件首个版本（本就没有同文件前一版）：保留该选择，不回退到其他文件。
+  if (to && prevOf(to) == null) {
+    compareToId.value = to.id
+    compareFromId.value = null
     return
   }
-  const targetIdx = Math.max(0, vs.findIndex((v) => v.isCurrent))
-  const target = vs[targetIdx] ?? vs[0]
-  const base = vs[targetIdx + 1] ?? vs[targetIdx - 1] ?? null
+  // 默认对：当前版本有同文件前一版 → 当前版本对；否则取最近一个有同文件前一版的版本；都不行则仅单选。
+  const current = vs.find((v) => v.isCurrent)
+  const target = (current && prevOf(current)) ? current : vs.find((v) => prevOf(v) != null) ?? vs[0]
   compareToId.value = target.id
-  compareFromId.value = base?.id ?? null
+  compareFromId.value = prevOf(target)?.id ?? null
 }
 
 function versionLabelOf(id: number | null): string {
@@ -791,6 +831,29 @@ const customCanCompare = computed(
     customFromId.value !== customToId.value,
 )
 
+const customFromVersion = computed(
+  () => versionsStore.versions.find((v) => v.id === customFromId.value) ?? null,
+)
+const customToVersion = computed(
+  () => versionsStore.versions.find((v) => v.id === customToId.value) ?? null,
+)
+/** 自定义对比允许跨文件，但后端会降级为 binary + note；前端在确认前给出明确提示。 */
+const customCrossFile = computed(() => {
+  const f = customFromVersion.value
+  const t = customToVersion.value
+  if (!f || !t || f.id === t.id) return false
+  if ((f.fileId ?? null) !== (t.fileId ?? null)) return true
+  const fe = fileExtOfVersion(f)
+  const te = fileExtOfVersion(t)
+  return fe !== '' && te !== '' && fe !== te
+})
+const customCrossFileHint = computed(() => {
+  const f = customFromVersion.value
+  const t = customToVersion.value
+  if (!customCrossFile.value || !f || !t) return ''
+  return `不同文件（${fileNameOfVersion(f)} → ${fileNameOfVersion(t)}），仅元数据对比；后端将返回跨文件说明，不提供内容级差异。`
+})
+
 /** 打开「自定义对比」：带入当前版本对（旧 → 新）作为初始值，可改为任意非相邻 pair。 */
 function openCustomCompare() {
   const vs = versionsStore.versions
@@ -802,8 +865,10 @@ function openCustomCompare() {
   const has = (id: number | null): id is number => id != null && vs.some((v) => v.id === id)
   const curFrom = has(compareFromId.value) ? compareFromId.value : null
   const curTo = has(compareToId.value) ? compareToId.value : null
-  let fromId = curFrom ?? (vs[1]?.id ?? vs[0].id)
-  let toId = curTo ?? vs[0].id
+  const target = curTo != null ? vs.find((v) => v.id === curTo)! : (vs.find((v) => v.isCurrent) ?? vs[0])
+  let toId = target.id
+  // 优先带入同文件前一版；若目标版本没有同文件前一版（如文件首个版本），再退回任意另一版本供跨文件对比。
+  let fromId = curFrom ?? (prevOf(target)?.id ?? vs.find((v) => v.id !== toId)?.id ?? toId)
   if (fromId === toId) fromId = vs.find((v) => v.id !== toId)?.id ?? fromId
   const fi = vs.findIndex((v) => v.id === fromId)
   const ti = vs.findIndex((v) => v.id === toId)
@@ -862,10 +927,9 @@ watch([compareFromId, compareToId], ([from, to]) => {
 
 /** 点选版本历史行：目标版本 = 该版本，基准版本 = 版本链中的相邻前一版（最早版本无基准）。 */
 function selectVersion(v: Version) {
-  const i = versionsStore.versions.findIndex((x) => x.id === v.id)
-  if (i < 0) return
+  if (!versionsStore.versions.some((x) => x.id === v.id)) return
   compareToId.value = v.id
-  compareFromId.value = versionsStore.versions[i + 1]?.id ?? null
+  compareFromId.value = prevOf(v)?.id ?? null
 }
 
 function diffTypeLabel(t: DiffBlock['type']): string {
@@ -1105,7 +1169,8 @@ function askAi() {
 /** 右栏「生成摘要」：对当前选中的版本对发起 AI 变更分析。 */
 async function onStartAnalysis() {
   const v = targetVersion.value
-  const p = fromVersion.value ?? prevVersion.value
+  // 与 AI 摘要标题同一来源：优先当前自定义版本对的基准，否则目标版本的同文件前一版。
+  const p = summaryPairFrom.value
   if (!v || !p || p.id === v.id) return
   await onGenerateSummary(v, p)
 }
@@ -1418,6 +1483,11 @@ async function refreshAfterDocChange(keepDocId: number) {
               </span>
               <span class="pair-meta">
                 {{ kindLabel(row.version) }} · {{ shortDate(row.version.createdAt) }}
+                <span
+                  v-if="showFileLabel"
+                  class="pair-file"
+                  :title="fileNameOfVersion(row.version)"
+                >{{ fileNameOfVersion(row.version) }}</span>
               </span>
             </span>
           </button>
@@ -1483,7 +1553,7 @@ async function refreshAfterDocChange(keepDocId: number) {
                     :disabled="!prevVersion || generatingId != null"
                     :title="
                       !prevVersion
-                        ? '该版本没有上一版本，无需生成文件'
+                        ? '该文件首个版本（没有上一版本），无需生成文件'
                         : `按该版本内容生成副本文件到源文件目录（${targetVersion.label ?? `v${targetVersion.id}`}）；上一版本副本将移入「原文件名」文件夹`
                     "
                     @click="onMoreAction('generate')"
@@ -1530,8 +1600,8 @@ async function refreshAfterDocChange(keepDocId: number) {
             <template v-if="!targetVersion">
               <span class="muted">加载版本中…</span>
             </template>
-            <template v-else-if="!prevVersion">
-              <span class="muted">无前一版本</span>
+            <template v-else-if="!summaryPairFrom">
+              <span class="muted">该文件首个版本，无前一版本</span>
             </template>
             <template v-else-if="targetSummary">
               <template v-if="targetSummary.status === '分析中' || beamHold[targetSummary.id]">
@@ -1616,16 +1686,41 @@ async function refreshAfterDocChange(keepDocId: number) {
           <template v-if="versionsStore.versions.length < 2">
             <div class="vdiff-state muted">当前文档不足两个版本，暂无正文可对比。标记关键版本后可在此查看红绿差异。</div>
           </template>
+          <template v-else-if="!compareFromId && !hasComparablePair">
+            <div class="vdiff-state muted">
+              当前文档各文件均只有一个版本，暂无同文件可对比的版本对；可点击「自定义对比」选择跨文件版本，查看元数据差异。
+            </div>
+          </template>
           <template v-else>
             <div v-if="compareBusy" class="vdiff-state muted" role="status">正在解析差异…</div>
             <div v-else-if="compareError" class="notice warn">{{ compareError }}</div>
             <template v-else-if="compareDiff">
+              <!-- 图片：旧图 / 新图 / 差异遮罩 + 像素统计（v0.5.4） -->
+              <template v-if="compareDiff.kind === 'image'">
+                <ImageDiffView
+                  v-if="compareDiff.imageDiff"
+                  :image="compareDiff.imageDiff"
+                  :from-label="versionLabelOf(compareFromId)"
+                  :to-label="versionLabelOf(compareToId)"
+                />
+                <div v-else class="vdiff-state muted">
+                  图片差异数据缺失，请打开全屏对比或本地打开两版本查看。
+                </div>
+                <p v-if="compareDiff.note" class="vdiff-note muted">{{ compareDiff.note }}</p>
+                <div class="vdiff-binary-actions">
+                  <button type="button" class="primary" @click="runCompare">全屏查看图片差异</button>
+                  <button type="button" @click="openLocalVersion('from')">用本地工具打开 {{ versionLabelOf(compareFromId) }}</button>
+                  <button type="button" @click="openLocalVersion('to')">用本地工具打开 {{ versionLabelOf(compareToId) }}</button>
+                </div>
+              </template>
               <!-- 二进制：仅元数据差异，完整元数据在「全屏对比」弹窗 / 本地打开 -->
-              <template v-if="compareDiff.kind === 'binary'">
+              <template v-else-if="compareDiff.kind === 'binary'">
                 <div class="vdiff-binary">
                   <span class="tag high">二进制文件 · 仅元数据差异</span>
-                  <p class="muted">
-                    二进制文件（如 PPTX / XLSX / PDF 等）不做段落级文本对比；可查看元数据差异，或用本地默认应用分别打开两版本。
+                  <!-- 具体原因以后端 note 为准（跨文件 / 无法解析 / 旧格式失败等），不再硬编码格式误述 -->
+                  <p v-if="compareDiff.note" class="muted vdiff-binary-note">{{ compareDiff.note }}</p>
+                  <p v-else class="muted">
+                    仅展示元数据差异；可查看元数据差异，或用本地默认应用分别打开两版本。
                   </p>
                   <div class="vdiff-binary-actions">
                     <button type="button" class="primary" @click="runCompare">查看元数据差异</button>
@@ -1690,7 +1785,13 @@ async function refreshAfterDocChange(keepDocId: number) {
                 </div>
               </template>
             </template>
-            <div v-else class="vdiff-state muted">选择两个不同版本后自动生成正文对比。</div>
+            <div v-else class="vdiff-state muted">
+              {{
+                compareFromId == null
+                  ? '该文件首个版本，暂无同文件可对比的前一版本；可在「自定义对比」选择其他版本查看差异。'
+                  : '选择两个不同版本后自动生成正文对比。'
+              }}
+            </div>
           </template>
         </section>
 
@@ -1909,7 +2010,7 @@ async function refreshAfterDocChange(keepDocId: number) {
 
   <AppModal :open="customCompareOpen" title="自定义对比" @close="closeCustomCompare">
     <p class="custom-hint">
-      选择任意两个版本（可不连续）。基准为旧版本、目标为新版本，确认后版本历史、AI 修改总结与正文对比同步更新。
+      选择任意两个版本（可不连续）。基准为旧版本、目标为新版本；跨文件对比仅展示元数据差异。确认后版本历史、AI 修改总结与正文对比同步更新。
     </p>
     <div class="formgrid">
       <label>
@@ -1943,6 +2044,9 @@ async function refreshAfterDocChange(keepDocId: number) {
         />
       </label>
     </div>
+    <p v-if="customCrossFileHint" class="custom-cross-hint notice warn" role="status">
+      {{ customCrossFileHint }}
+    </p>
     <p v-if="customCompareError" class="custom-error notice warn" role="alert">{{ customCompareError }}</p>
     <template #actions>
       <button type="button" class="primary" :disabled="!customCanCompare" @click="confirmCustomCompare">
@@ -2236,6 +2340,21 @@ async function refreshAfterDocChange(keepDocId: number) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pair-file {
+  display: inline-block;
+  max-width: 100%;
+  margin-left: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--border-soft, var(--border));
+  border-radius: 4px;
+  background: var(--surface-2, var(--surface));
+  color: var(--text-muted);
+  font-size: 10px;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .vhist-empty {
   padding: 10px 6px 4px;
@@ -2787,6 +2906,12 @@ async function refreshAfterDocChange(keepDocId: number) {
   padding: 5px 10px;
   font-size: 12px;
 }
+.vdiff-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
 
 /* —— 右栏：底部动作 —— */
 .vfoot {
@@ -2883,6 +3008,11 @@ async function refreshAfterDocChange(keepDocId: number) {
 .custom-error {
   margin: 10px 0 0;
   font-size: 12px;
+}
+.custom-cross-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
 }
 .splitlist {
   display: grid;

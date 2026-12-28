@@ -6,8 +6,9 @@ use std::path::Path;
 /// 单次 read_file 返回正文的字符上限（约 100KB 字符，按 Unicode 字符截断）。
 pub const MAX_CONTENT_CHARS: usize = 100 * 1024;
 
-/// Office 文档：正文由 `diff::extract_text` 提取（DOCX 段落/表格、XLSX 单元格、PPTX 幻灯片文本）。
-const OFFICE_EXTS: &[&str] = &["docx", "xlsx", "pptx"];
+/// Office / 旧版 Word 文档：正文由 `diff::extract_text` 提取
+/// （DOC/DOCX 段落、表格、页眉页脚；XLSX 单元格；PPTX 幻灯片/备注/图表/图示文本）。
+const OFFICE_EXTS: &[&str] = &["doc", "docx", "xlsx", "pptx"];
 /// 本地索引的单文件输入与输出上限。
 pub const MAX_INDEX_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_INDEX_CHARS: usize = 1024 * 1024;

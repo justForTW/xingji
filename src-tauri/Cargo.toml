@@ -1,6 +1,6 @@
 [package]
 name = "xingji"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 rust-version = "1.94"
 default-run = "xingji"
@@ -37,6 +37,11 @@ ureq = { version = "2", features = ["json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
 pdf-extract = "0.10"
+# .doc（Word 97-2003）OLE 复合文档容器解析
+cfb = "0.14"
+# 图片像素级对比（png/jpeg/gif/webp/bmp），不启用 rayon 等默认特性
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+base64 = "0.22"
 
 # 凭据存储：keyring 3 必须按平台启用原生后端；否则会静默回落到 mock（store 返回 Ok 但 get 永远 None）
 [target.'cfg(target_os = "macos")'.dependencies]

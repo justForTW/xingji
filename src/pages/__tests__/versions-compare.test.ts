@@ -167,6 +167,9 @@ describe('VersionsPage S5 —— 版本对比', () => {
     expect(text).toContain('02-参考资料/大模型准入培训材料.pptx')
     expect(text).toContain('已变更')
     expect(text).toContain('本地默认应用')
+    // v0.5.4：显示后端 note；删除「PPTX / XLSX / PDF 不做段落级文本对比」的旧误述
+    expect(text).toContain('未能提取可用于段落级对比的文本内容')
+    expect(text).not.toContain('二进制文件（如 PPTX / XLSX / PDF 等）不做段落级文本对比')
     expect(document.querySelectorAll('.dialog .dblock')).toHaveLength(0)
 
     // 分别用本地工具打开（open_path 拼接任务工作根目录）
@@ -212,13 +215,16 @@ describe('VersionsPage S5 —— 版本对比', () => {
     expect(wrapper.find('.vdiff').text()).toContain('（附录）原始调研提纲待补充')
     expect(wrapper.find('button[aria-label="全屏对比"]').attributes('disabled')).toBeUndefined()
 
-    // 最早版本 V0.1 没有前一版：不发起对比，AI 摘要提示无前一版本，全屏图标置灰
+    // 最早版本 V0.1 没有前一版：不发起对比，AI 摘要提示「该文件首个版本」，全屏图标置灰
     await wrapper.find('.vpair[data-to-label="V0.1"]').trigger('click')
     await settle()
     expect(wrapper.find('.vpair[data-to-label="V0.1"]').classes()).toContain('on')
     expect(wrapper.find('.vai').text()).toContain('无前一版本')
+    expect(wrapper.find('.vai').text()).toContain('该文件首个版本')
     expect(wrapper.find('.vai-range').exists()).toBe(false)
-    expect(wrapper.find('.vdiff').text()).toContain('选择两个不同版本后自动生成正文对比')
+    expect(wrapper.find('.vdiff').text()).toContain('该文件首个版本')
+    expect(wrapper.find('.vdiff').text()).toContain('暂无同文件可对比的前一版本')
+    expect(wrapper.find('.vdiff').text()).not.toContain('选择两个不同版本后自动生成正文对比')
     expect(wrapper.find('button[aria-label="全屏对比"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })

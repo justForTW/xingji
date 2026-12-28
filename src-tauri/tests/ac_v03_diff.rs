@@ -279,6 +279,9 @@ fn extract_text_behavior_unchanged() {
     assert_eq!(diff::extract_text(b"abc", "unsupported-ext"), None);
     assert!(diff::is_text_ext("txt"));
     assert!(diff::is_text_ext("docx"));
+    // v0.5.4：.doc（Word 97-2003）与 PDF 文本层纳入文本级对比。
+    assert!(diff::is_text_ext("doc"));
+    assert!(diff::is_text_ext("pdf"));
     assert!(!diff::is_text_ext("bin"));
 }
 

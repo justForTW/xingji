@@ -410,8 +410,9 @@ impl Carrier for ProcessCarrier {
 
     fn cancel(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
-        if let Some(child) = self.child.as_mut() {
-            terminate_carrier(child);
+        // take 后置空：进程树已结束，Drop 不再对旧 pid 重复 taskkill（避免 pid 复用误杀）。
+        if let Some(mut child) = self.child.take() {
+            terminate_carrier(&mut child);
         }
     }
 

@@ -309,20 +309,44 @@ pub fn enqueue(
     Ok(EnqueueResult { job_id: Some(job_id), summary_id, status: "待处理".into(), triggered: true })
 }
 
+/// 自动入队的「前置版本」：同一逻辑文档内、与新版本**同一 file_id**（含同为 NULL 的旧数据）
+/// 的最近更早版本。多文件逻辑文档中绝不能拿其他文件的相邻版本当基准（否则总结是跨文件差异）。
+fn auto_prior_version_id(
+    conn: &Connection,
+    document_id: i64,
+    new_version_id: i64,
+) -> Result<Option<i64>> {
+    // 新版本不存在 → 无前置（避免 file_id 未知时误匹配旧数据）。
+    let file_id = match conn
+        .query_row(
+            "SELECT file_id FROM version WHERE id=?1 AND document_id=?2",
+            params![new_version_id, document_id],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+    {
+        Some(fid) => fid,
+        None => return Ok(None),
+    };
+    // `IS ?3` 同时覆盖 file_id 有值 / NULL（旧数据 file_id 为 NULL）两种同文件判定。
+    let prior: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM version WHERE document_id=?1 AND id<?2 AND file_id IS ?3 \
+             ORDER BY id DESC LIMIT 1",
+            params![document_id, new_version_id, file_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(prior)
+}
+
 /// 快照成功后的自动入队（best-effort，绝不影响保存/快照/归档）。
 pub fn maybe_auto_enqueue(conn: &Connection, document_id: i64, new_version_id: i64) {
     let _ = (|| -> Result<()> {
         if model::resolve_route(conn, "version_summary").is_err() {
             return Ok(());
         }
-        let prior: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM version WHERE document_id=?1 AND id<?2 ORDER BY id DESC LIMIT 1",
-                params![document_id, new_version_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(from_id) = prior {
+        if let Some(from_id) = auto_prior_version_id(conn, document_id, new_version_id)? {
             enqueue(conn, document_id, Some(from_id), new_version_id)?;
         }
         Ok(())
@@ -794,6 +818,7 @@ fn sleep_interruptible(interval: Duration, stop: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
 
     #[test]
     fn transient_error_classification_is_bounded_to_retryable_causes() {
@@ -812,5 +837,125 @@ mod tests {
         assert!(!is_transient_error("快照缺失：abc123"));
         assert!(!is_transient_error("IO 错误：No such file or directory"));
         assert!(!is_transient_error(""));
+    }
+
+    /// 多文件逻辑文档 seed：文档 1 的版本链（id 升序 = 时间升序）为
+    /// 文件 11(v1,id1) → 文件 12(v1,id2) → 文件 11(v2,id3) → 文件 12(v2,id4) → 文件 11(v3,id5)。
+    /// 全局相邻前置版是 id4（不同文件）；同文件前置版应是 id3。
+    fn seed_multifile_doc(conn: &Connection) {
+        conn.execute_batch(
+            "INSERT INTO task(id, code, title) VALUES (1, 'T-1', '测试任务');
+             INSERT INTO workspace(id, task_id, root_path) VALUES (1, 1, '/tmp/xingji-root');
+             INSERT INTO document(id, task_id, title) VALUES (1, 1, '多文件文档');
+             INSERT INTO physical_file(id, document_id, workspace_id, relative_path) VALUES
+                (11, 1, 1, '报告.docx'), (12, 1, 1, '演示.pptx');
+             INSERT INTO snapshot_blob(hash, size, storage_path) VALUES
+                ('h1', 1, 's1'), ('h2', 1, 's2'), ('h3', 1, 's3'), ('h4', 1, 's4'),
+                ('h5', 1, 's5'), ('h6', 1, 's6'), ('h7', 1, 's7'), ('h8', 1, 's8'), ('h9', 1, 's9');
+             INSERT INTO version(id, document_id, file_id, blob_hash, created_at) VALUES
+                (1, 1, 11, 'h1', '2026-01-01 00:00:00'),
+                (2, 1, 12, 'h2', '2026-01-02 00:00:00'),
+                (3, 1, 11, 'h3', '2026-01-03 00:00:00'),
+                (4, 1, 12, 'h4', '2026-01-04 00:00:00'),
+                (5, 1, 11, 'h5', '2026-01-05 00:00:00');",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn auto_prior_version_is_same_file_not_global_adjacent() {
+        let conn = db::open_in_memory().unwrap();
+        seed_multifile_doc(&conn);
+
+        assert_eq!(
+            auto_prior_version_id(&conn, 1, 5).unwrap(),
+            Some(3),
+            "文件 11 的 v3 前置版应为同文件 v2(id=3)，不能是相邻的 v0.4/演示 pptx(id=4)"
+        );
+        assert_eq!(auto_prior_version_id(&conn, 1, 4).unwrap(), Some(2));
+        assert_eq!(auto_prior_version_id(&conn, 1, 3).unwrap(), Some(1));
+        assert_eq!(auto_prior_version_id(&conn, 1, 2).unwrap(), None);
+        assert_eq!(auto_prior_version_id(&conn, 1, 1).unwrap(), None);
+        assert_eq!(
+            auto_prior_version_id(&conn, 1, 999).unwrap(),
+            None,
+            "不存在的版本不应匹配出任何前置版本"
+        );
+    }
+
+    #[test]
+    fn auto_prior_version_matches_null_file_id_only_with_null() {
+        let conn = db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO task(id, code, title) VALUES (1, 'T-1', '测试任务');
+             INSERT INTO workspace(id, task_id, root_path) VALUES (1, 1, '/tmp/xingji-root');
+             INSERT INTO document(id, task_id, title) VALUES
+                (1, 1, '旧数据文档'), (2, 1, '混合文档');
+             INSERT INTO physical_file(id, document_id, workspace_id, relative_path) VALUES
+                (11, 1, 1, '旧文件.docx');
+             INSERT INTO snapshot_blob(hash, size, storage_path) VALUES
+                ('h1', 1, 's1'), ('h2', 1, 's2'), ('h3', 1, 's3'), ('h4', 1, 's4');
+             INSERT INTO version(id, document_id, file_id, blob_hash, created_at) VALUES
+                (1, 2, NULL, 'h1', '2026-01-01 00:00:00'),
+                (2, 2, 11, 'h2', '2026-01-02 00:00:00'),
+                (3, 2, NULL, 'h3', '2026-01-03 00:00:00'),
+                (4, 1, NULL, 'h4', '2026-01-04 00:00:00');",
+        )
+        .unwrap();
+        assert_eq!(
+            auto_prior_version_id(&conn, 2, 3).unwrap(),
+            Some(1),
+            "file_id 同为 NULL 的旧数据应互相配对"
+        );
+        assert_eq!(
+            auto_prior_version_id(&conn, 2, 2).unwrap(),
+            None,
+            "NULL 与非 NULL 不视为同文件"
+        );
+        assert_eq!(auto_prior_version_id(&conn, 2, 1).unwrap(), None);
+        assert_eq!(auto_prior_version_id(&conn, 1, 4).unwrap(), None);
+    }
+
+    #[test]
+    fn maybe_auto_enqueue_uses_same_file_prior_for_summary() {
+        let conn = db::open_in_memory().unwrap();
+        seed_multifile_doc(&conn);
+        // 配置 version_summary 路由（仅入队校验用，不真正调用模型）。
+        conn.execute_batch(
+            "INSERT INTO model_provider(id, name, provider, protocol, base_url)
+                VALUES (1, 'mock', 'openai', 'openai', 'http://127.0.0.1:9');
+             INSERT INTO model(id, provider_id, model_key) VALUES (1, 1, 'mock-model');
+             INSERT INTO model_route(scenario, model_id) VALUES ('version_summary', 1);",
+        )
+        .unwrap();
+
+        maybe_auto_enqueue(&conn, 1, 5);
+        let row: (i64, i64) = conn
+            .query_row(
+                "SELECT from_version_id, to_version_id FROM ai_change_summary WHERE document_id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (3, 5),
+            "自动摘要前置版本应取同文件 id=3，不能跨文件取全局相邻 id=4"
+        );
+        let jobs: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM ai_job WHERE kind='version_summary'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(jobs, 1);
+
+        // 幂等：同一版本再次触发不重复建 summary / job。
+        maybe_auto_enqueue(&conn, 1, 5);
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM ai_change_summary", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "重复触发应幂等");
     }
 }

@@ -1017,10 +1017,45 @@ pub struct DiffBlock {
 pub struct VersionDiff {
     pub from_version_id: i64,
     pub to_version_id: i64,
+    /// "text" | "binary" | "image"
     pub kind: String,
     pub blocks: Vec<DiffBlock>,
     pub metadata: Option<VersionDiffMeta>,
     pub note: Option<String>,
+    /// 仅图片内容对比时存在（kind="image"）；其它情况省略该字段。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_diff: Option<ImageDiff>,
+}
+
+/// 图片像素级对比结果（字段与共享契约严格一致，序列化为 camelCase）。
+/// 尺寸不同 / 图片过大时 `changed_pixels`、`changed_ratio`、`mean_abs_diff` 为 0，
+/// `degraded=true` 且 `limitation` 说明原因；解码失败则 VersionDiff.kind="binary"。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageDiff {
+    pub from_media_type: String,
+    pub to_media_type: String,
+    pub from_width: u32,
+    pub from_height: u32,
+    pub to_width: u32,
+    pub to_height: u32,
+    /// width * height
+    pub from_pixels: u64,
+    pub to_pixels: u64,
+    /// 任一 RGBA 通道差值 > 8 的像素数（尺寸不同/过大时为 0）
+    pub changed_pixels: u64,
+    /// changed_pixels / (width * height)（尺寸不同/过大时为 0）
+    pub changed_ratio: f64,
+    /// 全图 RGBA 通道绝对差的平均值（0..255，尺寸不同/过大时为 0）
+    pub mean_abs_diff: f64,
+    /// 变化包围盒 [x, y, width, height]；无变化或未逐像素对比时为 null
+    pub bbox: Option<[u32; 4]>,
+    /// 缩略 PNG data URL（最大边约 720px）
+    pub from_data_url: Option<String>,
+    pub to_data_url: Option<String>,
+    pub diff_data_url: Option<String>,
+    pub degraded: bool,
+    pub limitation: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

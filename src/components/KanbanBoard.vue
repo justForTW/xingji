@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Task, TaskStatus } from '@/api/types'
 import { BOARD_ORDER } from '@/lib/meta'
 import { todayStr } from '@/lib/dates'
@@ -28,6 +28,14 @@ const VIRTUAL_HEIGHT = 560
 const VIRTUAL_THRESHOLD = 30
 const CARD_STEP = 170 // 卡片固定高 158 + 间距 12
 
+// v0.5.4：任务太多时折叠为「仅任务名」紧凑列表。
+// 单列超过 COLLAPSE_AFTER 个任务默认折叠；可展开为完整卡片（原 CARD_STEP 虚拟滚动不变），
+// 折叠态用独立 COMPACT_STEP 虚拟列表，不改 TaskCard 高度。
+const COLLAPSE_AFTER = 5
+const COMPACT_STEP = 36 // 名称行 34 + 间距 2
+const COMPACT_VIRTUAL_THRESHOLD = 14 // 折叠态 >14 项即窗口化，列内滚动，避免长列撑高页面
+const expandedLanes = ref<Record<string, boolean>>({})
+
 /** 四列新状态色 / 线性图标（与 tokens.css 的 --status-* 对应，原型色值）。 */
 const LANE_META: Record<TaskStatus, { icon: string; color: string; bg: string }> = {
   待办: { icon: 'circle-dashed', color: 'var(--status-todo)', bg: 'var(--status-todo-bg)' },
@@ -46,6 +54,38 @@ const lanes = computed(() =>
 )
 
 const dragOver = ref<TaskStatus | null>(null)
+
+function isLaneExpanded(status: TaskStatus): boolean {
+  return !!expandedLanes.value[status]
+}
+function isLaneCollapsed(lane: { status: TaskStatus; tasks: Task[] }): boolean {
+  return lane.tasks.length > COLLAPSE_AFTER && !isLaneExpanded(lane.status)
+}
+function toggleLane(status: TaskStatus) {
+  expandedLanes.value = { ...expandedLanes.value, [status]: !expandedLanes.value[status] }
+}
+/** 折叠态名称行也可拖到其它列（与 TaskCard 同一 payload：text/plain = taskId）。 */
+function onCompactDragStart(t: Task, e: DragEvent) {
+  if (e.dataTransfer) {
+    e.dataTransfer.setData('text/plain', String(t.id))
+    e.dataTransfer.effectAllowed = 'move'
+  }
+}
+// 任务数回落到阈值内（例如筛选/拖走）时清掉展开态：下次再变多仍默认折叠。
+watch(
+  () => lanes.value.map((l) => `${l.status}:${l.tasks.length}`).join('|'),
+  () => {
+    let changed = false
+    const next = { ...expandedLanes.value }
+    for (const lane of lanes.value) {
+      if (lane.tasks.length <= COLLAPSE_AFTER && next[lane.status]) {
+        delete next[lane.status]
+        changed = true
+      }
+    }
+    if (changed) expandedLanes.value = next
+  },
+)
 
 function nameOf(topicId: number | null): string {
   return topicId == null ? '未分类' : (props.topicNames[topicId] ?? '未分类')
@@ -98,7 +138,44 @@ function onDrop(status: TaskStatus, e: DragEvent) {
           <AppIcon name="plus" :size="16" />
         </button>
       </div>
+      <button
+        v-if="lane.tasks.length > COLLAPSE_AFTER"
+        type="button"
+        class="lane-toggle"
+        :aria-expanded="isLaneExpanded(lane.status) ? 'true' : 'false'"
+        :aria-label="isLaneCollapsed(lane) ? `展开全部 ${lane.tasks.length} 项任务卡片` : '折叠为仅显示任务名'"
+        @click="toggleLane(lane.status)"
+      >
+        <AppIcon :name="isLaneCollapsed(lane) ? 'chevron-down' : 'chevron-up'" :size="14" />
+        <span>{{ isLaneCollapsed(lane) ? `展开全部 ${lane.tasks.length} 项` : '折叠为任务名' }}</span>
+      </button>
+      <!-- v0.5.4：任务过多 → 折叠为仅任务名的紧凑列表（可展开回完整卡片） -->
       <VirtualList
+        v-if="isLaneCollapsed(lane)"
+        class="lanebody lanebody-compact"
+        :items="lane.tasks"
+        :item-height="COMPACT_STEP"
+        :height="VIRTUAL_HEIGHT"
+        :threshold="COMPACT_VIRTUAL_THRESHOLD"
+        :key-of="taskKey"
+        :aria-label="`${lane.status}任务列表（已折叠，仅显示任务名）`"
+      >
+        <template #default="{ item }">
+          <button
+            type="button"
+            class="name-row"
+            :data-task-id="item.id"
+            :title="item.title"
+            draggable="true"
+            @dragstart="onCompactDragStart(item, $event)"
+            @click="emit('open', item)"
+          >
+            <span class="name-row-text">{{ item.title }}</span>
+          </button>
+        </template>
+      </VirtualList>
+      <VirtualList
+        v-else
         class="lanebody"
         :items="lane.tasks"
         :item-height="CARD_STEP"
@@ -206,6 +283,65 @@ function onDrop(status: TaskStatus, e: DragEvent) {
 }
 .lanebody {
   margin-bottom: 6px;
+}
+/* v0.5.4 折叠态：仅任务名的紧凑行 */
+.name-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 34px;
+  margin: 0 0 2px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+}
+.name-row:hover {
+  border-color: var(--border);
+  color: var(--primary-strong);
+}
+.name-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.name-row-text {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lanebody-compact {
+  margin-bottom: 2px;
+}
+.lane-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 7px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-btn);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none;
+}
+.lane-toggle:hover,
+.lane-toggle:focus-visible {
+  background: var(--surface);
+  color: var(--primary-strong);
+  border-color: var(--holo-border-strong);
 }
 .add {
   width: 100%;

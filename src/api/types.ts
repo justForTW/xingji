@@ -952,12 +952,39 @@ export interface VersionMeta {
   createdAt: string
 }
 
+/** 图片版本像素级差异（v0.5.4；来自后端 version_diff.rs，字段均为 camelCase）。 */
+export interface ImageDiff {
+  fromMediaType: string
+  toMediaType: string
+  fromWidth: number
+  fromHeight: number
+  toWidth: number
+  toHeight: number
+  fromPixels: number
+  toPixels: number
+  /** 任一通道差 > 8 的像素数；尺寸不同时后端置 0 并在 limitation 说明。 */
+  changedPixels: number
+  /** changedPixels / 总像素（0–1）。 */
+  changedRatio: number
+  /** 逐像素平均绝对差（0–255）。 */
+  meanAbsDiff: number
+  /** [x, y, width, height] 变化区域包围盒；无变化 / 尺寸不同 / 降级时为 null。 */
+  bbox: [number, number, number, number] | null
+  fromDataUrl: string | null
+  toDataUrl: string | null
+  diffDataUrl: string | null
+  degraded: boolean
+  limitation: string | null
+}
+
 export interface VersionDiff {
   fromVersionId: number
   toVersionId: number
-  kind: 'text' | 'binary'
+  kind: 'text' | 'binary' | 'image'
   blocks: DiffBlock[]
   metadata?: { from: VersionMeta; to: VersionMeta }
+  /** 仅 kind==='image' 时由后端返回。 */
+  imageDiff?: ImageDiff
   note?: string
 }
 

@@ -137,18 +137,33 @@ describe('S5 性能 —— 大列表窗口化虚拟滚动', () => {
     const lanes = wrapper.findAll('.lane')
     expect(lanes).toHaveLength(4)
     expect(lanes[0].find('.count').text()).toBe('60')
+    // v0.5.4：60 张/列默认折叠为仅任务名（紧凑虚拟列表）；不再先渲染完整卡片
     for (const lane of lanes) {
       expect(lane.find('.vlist').attributes('data-virtual')).toBe('on')
+      expect(lane.find('.lanebody-compact').exists()).toBe(true)
     }
-    const cards = wrapper.findAll('.task')
-    expect(cards.length).toBeGreaterThan(8)
-    expect(cards.length).toBeLessThan(80)
+    expect(wrapper.findAll('.task')).toHaveLength(0)
     expect(wrapper.text()).toContain('任务1')
     expect(wrapper.text()).not.toContain('任务237')
-    // 待办列滚动到底部 → 渲染列尾卡片
+    // 折叠名称行滚动到底部 → 渲染列尾任务名
+    await scrollTo(lanes[0].find('.vlist').element, 60 * 36)
+    expect(lanes[0].text()).toContain('任务237')
+    expect(lanes[0].findAll('.name-row').length).toBeLessThan(80)
+
+    // 点「展开全部 60 项」→ 恢复完整卡片，仍按 CARD_STEP 170 窗口化
+    await lanes[0].find('.lane-toggle').trigger('click')
+    await flushPromises()
+    const cards = lanes[0].findAll('.task')
+    expect(cards.length).toBeGreaterThan(4)
+    expect(cards.length).toBeLessThan(40)
+    expect(lanes[0].text()).toContain('任务1')
+    expect(lanes[0].text()).not.toContain('任务237')
+    // 其它列仍保持折叠（每列独立）
+    expect(lanes[1].find('.lanebody-compact').exists()).toBe(true)
+    // 展开后待办列滚动到底部 → 渲染列尾卡片
     await scrollTo(lanes[0].find('.vlist').element, 60 * 180)
     expect(lanes[0].text()).toContain('任务237')
-    expect(wrapper.findAll('.task').length).toBeLessThan(80)
+    expect(lanes[0].findAll('.task').length).toBeLessThan(80)
     wrapper.unmount()
 
     // 少量任务：全量渲染（不启用窗口化）

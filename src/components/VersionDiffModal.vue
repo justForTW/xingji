@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { DiffBlock, VersionDiff } from '@/api/types'
 import { formatSize } from '@/lib/format'
 import AppModal from './AppModal.vue'
+import ImageDiffView from './ImageDiffView.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -27,6 +28,8 @@ const stats = computed(() => {
   return s
 })
 const isBinary = computed(() => props.diff?.kind === 'binary')
+const isImage = computed(() => props.diff?.kind === 'image')
+const isText = computed(() => !isBinary.value && !isImage.value)
 
 const metaRows = computed(() => {
   const m = props.diff?.metadata
@@ -77,8 +80,10 @@ function prefix(t: DiffBlock['type']): string {
     <div v-else-if="error" class="notice warn">{{ error }}</div>
     <template v-else-if="diff">
       <div class="dhead">
-        <span class="tag" :class="isBinary ? 'high' : ''">{{ isBinary ? '二进制文件 · 仅元数据差异' : '文本段落对比' }}</span>
-        <template v-if="!isBinary">
+        <span class="tag" :class="isBinary ? 'high' : isImage ? 'normal' : ''">{{
+          isImage ? '图片内容对比' : isBinary ? '二进制文件 · 仅元数据差异' : '文本段落对比'
+        }}</span>
+        <template v-if="isText">
           <span class="count add">＋ 新增 {{ stats.added }}</span>
           <span class="count del">− 删除 {{ stats.deleted }}</span>
           <span class="count mod">~ 修改 {{ stats.modified }}</span>
@@ -87,8 +92,23 @@ function prefix(t: DiffBlock['type']): string {
       </div>
       <div v-if="diff.note" class="notice" style="margin-bottom:12px">{{ diff.note }}</div>
 
+      <!-- 图片：旧图 / 新图 / 差异遮罩 + 像素统计 -->
+      <template v-if="isImage">
+        <ImageDiffView
+          v-if="diff.imageDiff"
+          :image="diff.imageDiff"
+          :from-label="fromLabel"
+          :to-label="toLabel"
+        />
+        <div v-else class="muted empty">图片差异数据缺失，无法展示像素统计；请使用本地默认应用打开两版本查看。</div>
+        <div class="localrow">
+          <button type="button" @click="emit('open-local', 'from')">用本地工具打开 {{ fromLabel }}</button>
+          <button type="button" class="primary" @click="emit('open-local', 'to')">用本地工具打开 {{ toLabel }}</button>
+        </div>
+      </template>
+
       <!-- 文本：段落增删改高亮 -->
-      <template v-if="!isBinary">
+      <template v-else-if="isText">
         <div class="legend">
           <span class="lg"><i class="swatch added"></i>新增</span>
           <span class="lg"><i class="swatch deleted"></i>删除</span>
@@ -117,7 +137,7 @@ function prefix(t: DiffBlock['type']): string {
       <!-- 二进制：元数据差异 + 分别用本地工具打开 -->
       <template v-else>
         <div class="notice warn" style="margin-bottom:12px">
-          二进制文件（如 PPTX / XLSX / PDF 等）不做段落级文本对比；请核对元数据差异，并使用本地默认应用分别打开两版本查看具体内容。
+          仅展示元数据差异；可核对下方元数据，并使用本地默认应用分别打开两版本查看具体内容。
         </div>
         <div class="tablewrap">
           <table class="metatable">

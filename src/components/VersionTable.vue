@@ -41,19 +41,26 @@ function kindLabel(v: Version): string {
   return v.bizKind ?? '业务稿'
 }
 
-/** 版本按时间倒序，某版本的“前一版本”为其下一行（更早的一版）。 */
+/** 版本按 createdAt desc / id desc；某版本的“前一版本”为同 fileId 的下一行（更早的一版，不能跨文件）。 */
 function prevOfVersion(v: Version): Version | null {
   const i = props.versions.findIndex((x) => x.id === v.id)
-  return i >= 0 && i + 1 < props.versions.length ? props.versions[i + 1] : null
+  if (i < 0) return null
+  const fid = v.fileId ?? null
+  for (let j = i + 1; j < props.versions.length; j++) {
+    if ((props.versions[j].fileId ?? null) === fid) return props.versions[j]
+  }
+  return null
 }
 
 const summaryMap = computed(() => {
-  const m = new Map<number, AiChangeSummary>()
-  for (const s of props.summaries) m.set(s.toVersionId, s)
+  const m = new Map<string, AiChangeSummary>()
+  for (const s of props.summaries) m.set(`${s.fromVersionId}:${s.toVersionId}`, s)
   return m
 })
-function summaryFor(v: Version): AiChangeSummary | null {
-  return summaryMap.value.get(v.id) ?? null
+/** 摘要必须匹配同一版本对（同文件 prev → v），不能只按 toVersionId 误挂旧跨文件摘要。 */
+function summaryFor(v: Version, prev: Version | null): AiChangeSummary | null {
+  if (!prev) return null
+  return summaryMap.value.get(`${prev.id}:${v.id}`) ?? null
 }
 
 // 05 流光边框：分析中 → 已完成时，父级需在 0.38s 光束淡出期间保持 AiBeamCard 挂载，
@@ -117,7 +124,10 @@ onUnmounted(() => {
 })
 
 const rows = computed(() =>
-  visible.value.map((v) => ({ v, prev: prevOfVersion(v), summary: summaryFor(v) })),
+  visible.value.map((v) => {
+    const prev = prevOfVersion(v)
+    return { v, prev, summary: summaryFor(v, prev) }
+  }),
 )
 </script>
 
@@ -173,7 +183,7 @@ const rows = computed(() =>
           <td class="col-size numcol"><small>{{ formatSize(row.v.size) }}</small></td>
           <td class="ai-cell">
             <template v-if="!row.prev">
-              <span class="muted">无前一版本</span>
+              <span class="muted">该文件首个版本，无前一版本</span>
             </template>
             <template v-else-if="row.summary">
               <template v-if="row.summary.status === '分析中' || beamHold[row.summary.id]">
@@ -234,7 +244,7 @@ const rows = computed(() =>
               :disabled="!row.prev || generatingId != null"
               :title="
                 !row.prev
-                  ? '该版本没有上一版本，无需生成文件'
+                  ? '该文件首个版本（没有上一版本），无需生成文件'
                   : `按该版本内容生成副本文件到源文件目录（${row.v.label ?? `v${row.v.id}`}）；上一版本副本将移入「原文件名」文件夹`
               "
               @click="emit('generate-file', row.v)"

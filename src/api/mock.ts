@@ -31,6 +31,7 @@ import type {
   GrantMode,
   GroupChange,
   GroupSuggestion,
+  ImageDiff,
   JobHandle,
   JobInfo,
   JobProgress,
@@ -1910,7 +1911,11 @@ export function mockSimulateFileChange(
     db.documents.push(doc)
     f.documentId = doc.id
   }
-  const priorCurrentId = doc.currentVersionId
+  // 自动摘要配对须同文件：记录快照前，取同一 file_id 的最近更早版本（不能跨文件）。
+  const priorSameFileId =
+    db.versions
+      .filter((x) => x.documentId === doc.id && x.fileId === f.id)
+      .sort((a, b) => b.id - a.id)[0]?.id ?? null
   // 与后端 next_auto_label 一致：自动快照标签为「YYYY-MM-DD_vN」（已有标签中取最大 N + 1）
   let maxAutoN = 0
   for (const v of db.versions) {
@@ -1949,10 +1954,10 @@ export function mockSimulateFileChange(
   f.size = version.size
   f.currentVersionLabel = autoLabel
   if (ws) ws.scannedAt = now
-  // 与后端一致：快照成功且存在前一有效版本 → 自动入队 AI 变更总结（best-effort）
-  if (priorCurrentId != null) {
+  // 与后端一致：快照成功且同文件存在前一有效版本 → 自动入队 AI 变更总结（best-effort）
+  if (priorSameFileId != null) {
     save()
-    autoEnqueueSummary(doc.id, priorCurrentId, versionId)
+    autoEnqueueSummary(doc.id, priorSameFileId, versionId)
   } else {
     save()
   }
@@ -2061,7 +2066,9 @@ const TXT_FILE_CONTENT = '一、任务要求\n1. 梳理大模型准入流程、�
 
 const TEXT_EXTS = ['txt', 'md', 'csv', 'json', 'log', 'xml', 'yml', 'yaml']
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']
-const BINARY_DIFF_EXTS = ['pdf', 'ppt', 'pptx', 'xls', 'xlsx', 'zip', 'rar', '7z', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'mp4', 'mov', 'doc']
+/** 可做图片像素 diff 的扩展名（v0.5.4；svg 不参与像素对比）。 */
+const IMAGE_DIFF_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']
+const BINARY_DIFF_EXTS = ['pdf', 'ppt', 'pptx', 'xls', 'xlsx', 'zip', 'rar', '7z', 'mp4', 'mov', 'doc']
 const OFFICE_MIME: Record<string, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   doc: 'application/msword',
@@ -2477,6 +2484,79 @@ function paragraphsOf(v: Version): string[] {
   return [`${v.label ?? '版本'}（无正文段落）`]
 }
 
+function baseNameOfPath(p: string | null): string {
+  if (!p) return ''
+  const parts = p.replace(/\\/g, '/').split('/')
+  return parts[parts.length - 1] ?? ''
+}
+
+function imageMediaType(ext: string): string {
+  switch (ext) {
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg'
+    case 'gif':
+      return 'image/gif'
+    case 'webp':
+      return 'image/webp'
+    case 'bmp':
+      return 'image/bmp'
+    default:
+      return 'image/png'
+  }
+}
+
+/** mock 图片预览 data URL（SVG，仅浏览器演示；真实后端返回 PNG 缩略图）。 */
+function mockImageDataUrl(label: string, variant: 'old' | 'new' | 'diff'): string {
+  const palette =
+    variant === 'old'
+      ? ['#eef6f1', '#236d60']
+      : variant === 'new'
+        ? ['#eef2ff', '#3730a3']
+        : ['#f6f6f6', '#dc2626']
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90" viewBox="0 0 160 90"><rect width="160" height="90" fill="${palette[0]}"/><text x="80" y="42" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="${palette[1]}" text-anchor="middle">${label}</text><text x="80" y="60" font-family="Helvetica, Arial, sans-serif" font-size="9" fill="#6b7280" text-anchor="middle">160 × 90</text></svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+/** 轻量字符串哈希，仅用于 mock 图片差异的稳定伪随机统计。 */
+function mockHashInt(s: string): number {
+  let h = 0
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+  return h
+}
+
+/** 浏览器 mock 的图片 diff：同 blobHash → 0 变化；否则给稳定的模拟统计与 3 张 SVG 预览。 */
+function buildMockImageDiff(from: Version, to: Version, fromExt: string, toExt: string): ImageDiff {
+  const width = 160
+  const height = 90
+  const total = width * height
+  const unchanged = from.blobHash === to.blobHash
+  const seed = mockHashInt(`${from.blobHash}:${to.blobHash}`)
+  const changedPixels = unchanged ? 0 : 240 + (seed % 600)
+  const changedRatio = Math.round((changedPixels / total) * 10000) / 10000
+  const meanAbsDiff = unchanged ? 0 : Math.round((5 + (seed % 50) / 10) * 100) / 100
+  const bbox: [number, number, number, number] | null = unchanged ? null : [24, 18, 80, 42]
+  return {
+    fromMediaType: imageMediaType(fromExt),
+    toMediaType: imageMediaType(toExt),
+    fromWidth: width,
+    fromHeight: height,
+    toWidth: width,
+    toHeight: height,
+    fromPixels: total,
+    toPixels: total,
+    changedPixels,
+    changedRatio,
+    meanAbsDiff,
+    bbox,
+    fromDataUrl: mockImageDataUrl(`旧图 · ${from.label ?? `#${from.id}`}`, 'old'),
+    toDataUrl: mockImageDataUrl(`新图 · ${to.label ?? `#${to.id}`}`, 'new'),
+    diffDataUrl: unchanged ? null : mockImageDataUrl(`差异遮罩（${changedPixels}px）`, 'diff'),
+    degraded: false,
+    limitation: null,
+  }
+}
+
 /** 段落级 LCS 差异：相邻删除+新增配对为 modified，其余为 deleted/added。 */
 function diffParagraphs(from: string[], to: string[]): DiffBlock[] {
   const n = from.length
@@ -2555,8 +2635,41 @@ function buildVersionDiff(fromId: number, toId: number): { ok: true; data: Versi
   if (from.documentId !== to.documentId) return { error: 'VALIDATION', message: '仅支持同一逻辑文档内的版本对比' }
   const fromExt = versionExt(from)
   const toExt = versionExt(to)
-  const binary = BINARY_DIFF_EXTS.includes(fromExt) || BINARY_DIFF_EXTS.includes(toExt)
   const metadata = { from: versionMetaOf(from), to: versionMetaOf(to) }
+  const fromName = baseNameOfPath(from.sourcePath) || `#${from.id}`
+  const toName = baseNameOfPath(to.sourcePath) || `#${to.id}`
+  // 跨文件 guard（与后端 version_diff 一致）：同文档但文件不同 / 扩展名不同 → 仅元数据差异。
+  const crossFile =
+    (from.fileId != null && to.fileId != null && from.fileId !== to.fileId) || fromExt !== toExt
+  if (crossFile) {
+    return {
+      ok: true,
+      data: {
+        fromVersionId: from.id,
+        toVersionId: to.id,
+        kind: 'binary',
+        blocks: [],
+        metadata,
+        note: `两个版本来自不同文件（旧：${fromName} / 新：${toName}），无法做内容级对比；请在版本历史中选择同一文件的版本。`,
+      },
+    }
+  }
+  // v0.5.4：图片版本像素级对比（同文件 png/jpg/webp/gif/bmp）。
+  if (IMAGE_DIFF_EXTS.includes(fromExt) || IMAGE_DIFF_EXTS.includes(toExt)) {
+    return {
+      ok: true,
+      data: {
+        fromVersionId: from.id,
+        toVersionId: to.id,
+        kind: 'image',
+        blocks: [],
+        metadata,
+        imageDiff: buildMockImageDiff(from, to, fromExt, toExt),
+        note: `图片内容对比 ${from.label ?? `#${from.id}`} → ${to.label ?? `#${to.id}`}（浏览器演示为模拟像素统计）。`,
+      },
+    }
+  }
+  const binary = BINARY_DIFF_EXTS.includes(fromExt) || BINARY_DIFF_EXTS.includes(toExt)
   if (binary) {
     return {
       ok: true,
@@ -2566,7 +2679,7 @@ function buildVersionDiff(fromId: number, toId: number): { ok: true; data: Versi
         kind: 'binary',
         blocks: [],
         metadata,
-        note: '二进制文件不提供段落级文本对比；请查看元数据差异，并使用本地默认应用分别打开两版本查看具体内容。',
+        note: '未能提取可用于段落级对比的文本内容（浏览器演示仅展示元数据差异）；请查看元数据差异，并使用本地默认应用分别打开两版本查看具体内容。',
       },
     }
   }
@@ -3310,7 +3423,8 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const kind = args.kind as VersionKind | undefined
       let list = db.versions.filter((v) => v.documentId === documentId)
       if (kind) list = list.filter((v) => v.kind === kind)
-      list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      // 与后端 list_versions 一致：created_at DESC, id DESC（同秒产生的版本按 id 倒序，保证同文件配对稳定）。
+      list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id)
       const doc = db.documents.find((d) => d.id === documentId)
       return ok(list.map((v) => ({ ...v, isCurrent: doc != null && doc.currentVersionId === v.id })))
     }
@@ -3348,14 +3462,17 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       db.versions.forEach((x) => {
         if (x.documentId === documentId) x.isCurrent = false
       })
-      const prevCurrentId = doc.currentVersionId
+      // 自动摘要配对须与后端一致：取同一 file_id 的前一版本（不能跨文件）。
+      const priorSameFile = db.versions
+        .filter((x) => x.documentId === documentId && (x.fileId ?? null) === (v.fileId ?? null))
+        .sort((a, b) => b.id - a.id)[0]
       v.isCurrent = true
       doc.currentVersionId = v.id
       if (file) file.currentVersionLabel = label
       db.versions.push(v)
       if (doc.taskId != null) addSystemActivity(doc.taskId, '标记关键版本', `${label}${args.note ? ` ${String(args.note)}` : ''}`)
-      // S4b：新版本产生且存在前一有效版本 → 自动入队 AI 变更总结
-      if (prevCurrentId != null) autoEnqueueSummary(documentId, prevCurrentId, v.id)
+      // S4b：新版本产生且同文件存在前一有效版本 → 自动入队 AI 变更总结
+      if (priorSameFile) autoEnqueueSummary(documentId, priorSameFile.id, v.id)
       save()
       return ok(v)
     }
@@ -3401,12 +3518,15 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       })
       restored.isCurrent = true
       const doc = db.documents.find((d) => d.id === v.documentId)
-      const prevCurrentId = doc?.currentVersionId ?? null
+      // 自动摘要配对须同文件：恢复版本前，取同 file_id 的最近更早版本。
+      const priorSameFile = db.versions
+        .filter((x) => x.documentId === v.documentId && (x.fileId ?? null) === (restored.fileId ?? null))
+        .sort((a, b) => b.id - a.id)[0]
       if (doc) doc.currentVersionId = restored.id
       db.versions.push(restored)
       if (doc && doc.taskId != null) addSystemActivity(doc.taskId, '恢复版本', `恢复自 ${v.label ?? `#${v.id}`}`)
       // S4b：恢复产生新版本 → 自动入队 AI 变更总结（同哈希会跳过）
-      if (doc && prevCurrentId != null) autoEnqueueSummary(doc.id, prevCurrentId, restored.id)
+      if (doc && priorSameFile) autoEnqueueSummary(doc.id, priorSameFile.id, restored.id)
       save()
       const path = args.targetPath ? String(args.targetPath) : v.sourcePath ?? ''
       return ok({ newVersionId: restored.id, path, hash: v.blobHash })
