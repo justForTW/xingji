@@ -100,13 +100,20 @@ pub(crate) fn file_abs_path(conn: &Connection, file_id: i64) -> Result<PathBuf> 
     Ok(Path::new(&root).join(rel))
 }
 
+/// 绝对路径比较键：统一 `/` 分隔。
+/// Windows 下 canonicalize 返回 `\\?\C:\...`（反斜杠），而 SQL 用 `root_path || '/' || relative_path`
+/// 拼接；两边都转成 `/` 才能匹配（v0.5.2 Windows 回归）。
+pub(crate) fn abs_compare_key(path: &Path) -> String {
+    path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// 由绝对路径反查 physical_file id（供引用推导）。
 pub(crate) fn file_id_by_abs_path(conn: &Connection, abs: &Path) -> Result<Option<i64>> {
-    let s = abs.to_string_lossy().into_owned();
+    let s = abs_compare_key(abs);
     let r = conn
         .query_row(
             "SELECT pf.id FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
-             WHERE (w.root_path || '/' || pf.relative_path) = ?1",
+             WHERE (replace(w.root_path, '\\', '/') || '/' || pf.relative_path) = ?1",
             [s],
             |r| r.get::<_, i64>(0),
         )

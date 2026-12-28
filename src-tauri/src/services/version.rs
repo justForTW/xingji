@@ -575,11 +575,11 @@ fn physical_file_for_abs(conn: &Connection, abs: &Path) -> Result<Option<i64>> {
             return Ok(Some(id));
         }
     }
-    let s = abs.to_string_lossy().into_owned();
+    let s = file::abs_compare_key(abs);
     Ok(conn
         .query_row(
             "SELECT pf.id FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
-             WHERE (w.root_path || '/' || pf.relative_path) = ?1",
+             WHERE (replace(w.root_path, '\\', '/') || '/' || pf.relative_path) = ?1",
             [&s],
             |r| r.get::<_, i64>(0),
         )
@@ -676,11 +676,12 @@ fn file_id_by_abs(conn: &Connection, abs: &Path, fallback: Option<i64>) -> Resul
         Ok(c) => c,
         Err(_) => return Ok(fallback),
     };
-    let s = canon.to_string_lossy().into_owned();
+    // Windows 下 canonicalize 的 `\\?\C:\...` 与 SQL 的 `/` 拼接不一致 → 两边统一 `/` 比较。
+    let s = file::abs_compare_key(&canon);
     let r = conn
         .query_row(
             "SELECT pf.id FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
-             WHERE (w.root_path || '/' || pf.relative_path) = ?1",
+             WHERE (replace(w.root_path, '\\', '/') || '/' || pf.relative_path) = ?1",
             [s],
             |r| r.get::<_, i64>(0),
         )
