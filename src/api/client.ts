@@ -83,6 +83,7 @@ import type {
   Version,
   WatchStatus,
   Workspace,
+  PeriodEnqueueResult,
 } from './types'
 import {
   mockInvoke,
@@ -245,13 +246,13 @@ export const client = {
 
   // ===== S4d：周期工作总结 =====
   enqueue_period_summary: (input: EnqueuePeriodSummaryInput) =>
-    call<JobHandle>('enqueue_period_summary', cleanArgs(input)),
+    call<JobHandle | PeriodEnqueueResult>('enqueue_period_summary', cleanArgs(input)),
   list_period_summaries: (periodKind?: PeriodKind) =>
     call<PeriodSummary[]>('list_period_summaries', periodKind ? { periodKind } : {}),
   get_period_summary: (id: number) => call<PeriodSummary>('get_period_summary', { id }),
   update_period_summary: (input: UpdatePeriodSummaryInput) =>
     call<PeriodSummary>('update_period_summary', cleanArgs(input)),
-  retry_period_summary: (id: number) => call<JobHandle>('retry_period_summary', { id }),
+  retry_period_summary: (id: number) => call<JobHandle | PeriodEnqueueResult>('retry_period_summary', { id }),
 
   // ===== S4c：Harness AI 对话 =====
   list_sessions: () => call<ChatSession[]>('list_sessions'),

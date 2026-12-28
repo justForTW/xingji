@@ -8,6 +8,11 @@
 设计基线：《个人工作管理系统需求规格书 V1.1》《个人工作台_高保真交互原型.html》《开发计划 V1.0》（位于上级目录）。
 新增范围：周期 AI 工作总结（周/月/季度/半年/年，FR-34 扩展）。
 
+## 近期更新（v0.5.2 · 真机问题修复）
+- 修复周期总结「invalid args 'jobId' for command 'get_job'」：前端兼容 v0.4.1 `EnqueueResult`（数字 jobId + summaryId），按 `summaryId` 轮询 `get_period_summary` 状态；旧/mock `JobHandle` 仍兼容。
+- 修复 AI 侧栏第二轮/重启后续聊「session "3" already exists」：每轮新载体进程在 `session/query` 前先 `session/resume`；新增真实载体两轮 E2E 回归（`e2e_carrier --ignored` 通过）。
+- 测试：Rust 176 passed / 1 ignored；前端 65 文件 / 467 用例；build 零错；本地 `.app` 重建为 v0.5.2。详见 `docs/release/Release-v0.5.2.md`。
+
 ## 近期更新（v0.5.1）
 - **前端视觉减法与交互精简**（按《前端视觉减法与交互精简》方案）：删除页面副标题/口号/操作提示/开发术语；版本中心同一版本对驱动 历史/AI 总结/红绿 diff，去重「最新/当前/关键」标签（当前+星标），自定义对比/全屏对比收为次级入口，就地 AI 提问；文件多选后批量条、列序 名称→版本→修改时间、图标化刷新/更多/AI；总结一行生成条+渐进范围筛选+正文优先+导出收纳；看板优先级分段+视图/导出图标化；Chat 重新生成移到回答旁；轨迹时间/类型优先。
 - **AI 上下文与实际范围同步**：`src/lib/aiContext.ts` 桥接；看板筛选/文件多选(路径)/版本对/轨迹日期/总结/任务详情 → 侧栏显示「全局授权 + 本轮实际范围」并真实限制（空 scope fail-closed；Rust 文件级 scope 测试 2 例）。
@@ -76,4 +81,4 @@ cd src-tauri && cargo tauri dev   # 桌面调试（需 pnpm dev 或 beforeDevCom
 
 ## 迭代路线
 S0 验证+骨架 → S1 任务闭环(AC-01) → S2 文件与版本(AC-02~05,07) → S3 归档备份(AC-06,08) → S4 AI(AC-09~15，含周期总结) → S5 增强发布。
-当前：v0.5.1（深海青前端改版 + 视觉减法与交互精简 + AI 上下文/范围同步；仅推源码不发 Release）。
+当前：v0.5.2（深海青前端改版 + 视觉减法与交互精简 + AI 上下文/范围同步 + 真机问题修复；仅推源码不发 Release）。

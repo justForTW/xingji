@@ -173,7 +173,7 @@ pub struct CarrierConfig {
 }
 
 /// Rust 直连 npm-vendor 载体：子进程 newline-delimited JSON-RPC stdio。
-/// initialize → session/query → 读 session.event/session.status 至 idle；cancel=杀子进程；失败关闭。
+/// initialize → (session/resume) → session/query → 读 session.event/session.status 至 idle；cancel=杀子进程；失败关闭。
 pub struct ProcessCarrier {
     config: CarrierConfig,
     child: Option<Child>,
@@ -316,6 +316,14 @@ impl Carrier for ProcessCarrier {
     }
 
     fn prompt(&mut self, session_id: &str, input: &str) -> Result<()> {
+        // v0.5.2 修复：每轮对话都会启动新的载体进程。对**已持久化**的会话，
+        // `session/query` 在 DSH 内会走 `agents.create({sessionId})`，从而报
+        // `SessionAlreadyExistsError: session "<id>" already exists`（第二轮/重启后续聊必现）。
+        // 正确姿势：先 `session/resume` 恢复持久化会话，再 `session/query` 投递本轮输入。
+        // 新会话 resume 会返回“不存在”错误（DSH 明确不会创建替代会话），忽略即可，
+        // 随后的 `session/query` 会正常创建新会话；resume 失败不会阻断 query。
+        let rid = self.request("session/resume", json!({ "sessionId": session_id }))?;
+        let _ = self.read_response(rid); // 新会话：not found（忽略）；已存在：已恢复到内存
         let id = self.request(
             "session/query",
             json!({

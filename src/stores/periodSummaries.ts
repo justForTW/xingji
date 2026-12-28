@@ -4,6 +4,7 @@ import { client, errorMessage, subscribeJobProgress } from '@/api/client'
 import type {
   EnqueuePeriodSummaryInput,
   JobHandle,
+  PeriodEnqueueResult,
   JobInfo,
   JobProgress,
   PeriodContent,
@@ -55,22 +56,68 @@ export const usePeriodSummariesStore = defineStore('periodSummaries', () => {
     return await client.get_period_summary(id)
   }
 
-  /** 运行周期总结作业：订阅 job://progress 推送并轮询 get_job，完成后返回 JobInfo（result.summaryId）。 */
-  async function runJob(start: () => Promise<JobHandle>, onStarted?: () => Promise<void> | void): Promise<JobInfo> {
+  /**
+   * 运行周期总结作业。
+   * - v0.4.1+ 真实后端：`enqueue_period_summary` / `retry_period_summary` 返回
+   *   `EnqueueResult { jobId?: number|null, summaryId, status, triggered }`（ai_job + Worker，
+   *   不进 JobRegistry，不能再调 `get_job`）；按 `summaryId` 轮询 `get_period_summary` 到终态。
+   * - 旧后端 / dev mock：`JobHandle { jobId: string }`，继续 `get_job` + `job://progress`。
+   */
+  async function runJob(
+    start: () => Promise<JobHandle | PeriodEnqueueResult>,
+    onStarted?: () => Promise<void> | void,
+  ): Promise<JobInfo> {
     stopJob()
     running.value = true
     job.value = { jobId: '', done: 0, total: 1, phase: '', status: 'running', message: '准备中…' }
     try {
-      const { jobId } = await start()
-      job.value = { ...job.value, jobId }
+      const started = await start()
+      if ('summaryId' in started && typeof started.summaryId === 'number') {
+        // —— 新契约（真实后端）：按周期总结状态轮询，不调用 get_job ——
+        const summaryId = started.summaryId
+        const jobKey = started.jobId != null ? String(started.jobId) : ''
+        job.value = { ...job.value, jobId: jobKey || `period-summary-${summaryId}` }
+        unlisten = await subscribeJobProgress((p: JobProgress) => {
+          if (!job.value) return
+          if (jobKey && String(p.jobId) !== jobKey) return
+          job.value = { ...job.value, done: p.done, total: p.total, phase: p.phase, message: p.message }
+        })
+        if (onStarted) await onStarted()
+        const deadline = Date.now() + 10 * 60 * 1000
+        for (;;) {
+          await sleep(250)
+          if (Date.now() > deadline) throw new Error('周期总结生成超时，请稍后在列表中重试')
+          const s = await client.get_period_summary(summaryId)
+          if (s.status === '已完成' || s.status === '失败') {
+            const completed = s.status === '已完成'
+            const message = completed ? '完成' : s.error || '生成失败，请重试'
+            job.value = {
+              ...job.value,
+              status: completed ? 'completed' : 'failed',
+              result: { summaryId },
+              message,
+            }
+            return {
+              jobId: job.value.jobId,
+              kind: 'period_summary',
+              status: completed ? 'completed' : 'failed',
+              result: { summaryId },
+              message,
+            }
+          }
+        }
+      }
+      // —— 旧 / mock 契约：JobRegistry + get_job ——
+      const legacyJobId = String((started as JobHandle).jobId)
+      job.value = { ...job.value, jobId: legacyJobId }
       unlisten = await subscribeJobProgress((p: JobProgress) => {
-        if (p.jobId !== jobId || !job.value) return
+        if (p.jobId !== legacyJobId || !job.value) return
         job.value = { ...job.value, done: p.done, total: p.total, phase: p.phase, message: p.message }
       })
       if (onStarted) await onStarted()
       for (;;) {
         await sleep(200)
-        const info = await client.get_job(jobId)
+        const info = await client.get_job(legacyJobId)
         if (info.status !== 'running') {
           job.value = {
             ...job.value,

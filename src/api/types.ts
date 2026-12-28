@@ -303,6 +303,14 @@ export interface JobHandle {
   jobId: string
 }
 
+/** v0.4.1+ 周期总结入队返回（ai_job + Worker；jobId 为数字 ai_job id，可能为 null）。 */
+export interface PeriodEnqueueResult {
+  jobId: number | null
+  summaryId: number
+  status: PeriodSummaryStatus
+  triggered: boolean
+}
+
 // —— S2 命令入参 ——
 export interface ListFilesInput {
   taskId: number
