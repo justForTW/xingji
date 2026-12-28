@@ -20,6 +20,7 @@ import LiquidAddFab from '@/components/LiquidAddFab.vue'
 import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
 import AppSegmented, { type SegmentOption } from '@/components/AppSegmented.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import { joinFsPath } from '@/lib/fsPath'
 
 type FolderItem = { key: string; label: string }
 
@@ -122,9 +123,8 @@ const selectedFiles = computed(() => {
   return filesStore.files.filter((f) => ids.has(f.id))
 })
 function absFilePath(f: PhysicalFile): string {
-  const base = basePath.value.replace(/\/+$/, '')
-  const rel = f.relativePath.replace(/^\/+/, '')
-  return base ? `${base}/${rel}` : rel
+  // v0.5.3：Windows canonical `\\?\D:\...` 必须用 `\` 拼接（verbatim 不认 `/`）。
+  return joinFsPath(basePath.value, f.relativePath)
 }
 const aiContext = computed<AiPageContext>(() => {
   if (taskId.value == null) return { label: '文件中心 · 全部授权', scope: null }
@@ -276,11 +276,11 @@ async function onScan() {
 }
 
 async function openFile(f: PhysicalFile) {
-  await client.open_path(`${basePath.value}/${f.relativePath}`)
+  await client.open_path(joinFsPath(basePath.value, f.relativePath))
   if (!tauri) toast('已模拟打开文件', 'success')
 }
 async function locateFile(f: PhysicalFile) {
-  await client.open_path(`${basePath.value}/${f.folder}`)
+  await client.open_path(joinFsPath(basePath.value, f.folder))
   if (!tauri) toast('已模拟定位所在目录', 'success')
 }
 
@@ -349,7 +349,7 @@ function closePreview() {
 
 async function openInLocal(f: PhysicalFile) {
   try {
-    await client.open_path(`${basePath.value}/${f.relativePath}`)
+    await client.open_path(joinFsPath(basePath.value, f.relativePath))
     if (!tauri) toast('已模拟用本地默认应用打开', 'success')
   } catch (e) {
     toast(errorMessage(e), 'error')

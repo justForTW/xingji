@@ -383,6 +383,9 @@ pub fn restore_version(
     mode: &str,
     target_path: Option<&str>,
 ) -> Result<RestoreResult> {
+    // 前端/调用方可能传 Windows 混合分隔符路径；入口统一后再 canonicalize/存在性检查。
+    let normalized_target = target_path.map(super::normalize_path_input);
+    let target_path = normalized_target.as_deref();
     match mode {
         "overwrite" => restore_overwrite(conn, version_id, target_path),
         "save_as" => restore_save_as(conn, version_id, target_path),

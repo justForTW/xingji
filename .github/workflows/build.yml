@@ -71,7 +71,7 @@ jobs:
         if: matrix.artifact == 'windows'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":[]}}'
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --test ac_s4c --test ac_v03_chat --test ac_v03_backup --test ac_v03_incremental --test ac_v03_timeline --test ac_v03_tools_ext --test ac_v03_version
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --test ac_s4c --test ac_v03_chat --test ac_v03_backup --test ac_v03_incremental --test ac_v03_timeline --test ac_v03_tools_ext --test ac_v03_version --test ac_v05_win_paths
 
       - name: Fetch carrier assets if missing
         shell: bash

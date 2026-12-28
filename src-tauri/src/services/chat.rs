@@ -363,7 +363,7 @@ fn scope_paths(scope: &Option<ChatScope>) -> Vec<String> {
             .clone()
             .unwrap_or_default()
             .iter()
-            .filter_map(|p| std::fs::canonicalize(p).ok())
+            .filter_map(|p| std::fs::canonicalize(super::normalize_path_input(p)).ok())
             .map(|p| p.to_string_lossy().into_owned())
             .collect(),
         _ => Vec::new(),

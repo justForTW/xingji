@@ -12,6 +12,7 @@ import { useActivitiesStore } from '@/stores/activities'
 import { useArchiveStore } from '@/stores/archive'
 import { generateFileToast } from '@/lib/format'
 import { openAiSidebar, setAiContext, tasksScope } from '@/lib/aiContext'
+import { joinFsPath } from '@/lib/fsPath'
 import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
@@ -334,13 +335,13 @@ async function openWorkFile(f: PhysicalFile) {
     toast('该任务未绑定本地目录', 'info')
     return
   }
-  await client.open_path(`${ws.rootPath}/${f.relativePath}`)
+  await client.open_path(joinFsPath(ws.rootPath, f.relativePath))
   if (!isTauri()) toast('已模拟打开文件', 'success')
 }
 async function locateWorkFile(f: PhysicalFile) {
   const ws = detail.value?.workspace
   if (!ws) return
-  await client.open_path(`${ws.rootPath}/${f.folder}`)
+  await client.open_path(joinFsPath(ws.rootPath, f.folder))
   if (!isTauri()) toast('已模拟定位所在目录', 'success')
 }
 function onVersionDetail(v: Version) {

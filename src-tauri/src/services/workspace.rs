@@ -74,7 +74,7 @@ fn insert_workspace(conn: &Connection, task_id: i64, root_path: &str) -> Result<
 /// 严格绑定（bind_workspace 命令）：路径须存在；他任务占用主目录 → CONFLICT。
 pub fn bind_workspace(conn: &Connection, task_id: i64, path: &str) -> Result<Workspace> {
     task::task_by_id(conn, task_id)?;
-    let canon = std::fs::canonicalize(path)
+    let canon = std::fs::canonicalize(super::normalize_path_input(path))
         .map_err(|_| AppError::NotFound(format!("路径不存在：{path}")))?;
     let canon_str = canon.to_string_lossy().to_string();
     if path_occupied(conn, &canon_str, task_id)? {
@@ -117,7 +117,7 @@ pub fn apply_folder_strategy(
                     warning: Some("bind 策略未提供绑定的目录路径".into()),
                 });
             };
-            let canon = match std::fs::canonicalize(path) {
+            let canon = match std::fs::canonicalize(super::normalize_path_input(path)) {
                 Ok(c) => c,
                 Err(e) => {
                     return Ok(WorkspaceOutcome {
@@ -250,7 +250,9 @@ pub fn unique_child_dir(parent: &Path, base: &str) -> String {
 
 /// open_path 前置校验：路径必须在 root 或任一已绑定 workspace 内（canonicalize 防穿越）。
 pub fn is_path_allowed(conn: &Connection, path: &str) -> Result<bool> {
-    let canon = std::fs::canonicalize(path)
+    // Windows：`\\?\D:\...\dir/file` 这类混合分隔符路径先归一化，避免误报「路径不存在」。
+    let normalized = super::normalize_path_input(path);
+    let canon = std::fs::canonicalize(&normalized)
         .map_err(|_| AppError::NotFound(format!("路径不存在：{path}")))?;
     if let Some(root) = config::get(conn, config::KEY_ROOT_PATH)? {
         if let Ok(rc) = std::fs::canonicalize(&root) {

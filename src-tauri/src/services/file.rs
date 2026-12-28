@@ -97,7 +97,14 @@ pub(crate) fn file_abs_path(conn: &Connection, file_id: i64) -> Result<PathBuf> 
         [file_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    Ok(Path::new(&root).join(rel))
+    // 与 DB 的 `/` 相对路径拼好后按平台归一化（Windows 下 root 为 `\\?\D:\...`，
+    // verbatim 前缀不认 `/`；否则后续 canonicalize/读取会误报路径不存在）。
+    let joined = format!(
+        "{}/{}",
+        root.trim_end_matches(['/', '\\']),
+        rel.trim_start_matches(['/', '\\'])
+    );
+    Ok(PathBuf::from(super::normalize_path_input(&joined)))
 }
 
 /// 绝对路径比较键：统一 `/` 分隔。

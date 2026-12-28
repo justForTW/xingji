@@ -54,7 +54,8 @@ pub fn grant_root(
     if path.trim().is_empty() {
         return Err(AppError::InvalidArg("授权路径不能为空".into()));
     }
-    let canon = std::fs::canonicalize(path)
+    let normalized = super::normalize_path_input(path);
+    let canon = std::fs::canonicalize(&normalized)
         .map_err(|_| AppError::NotFound(format!("路径不存在：{path}")))?;
     if !canon.is_dir() {
         return Err(AppError::Validation("授权根必须是目录".into()));
@@ -82,7 +83,9 @@ pub fn revoke_root(conn: &Connection, id: i64) -> Result<String> {
 /// 每次工具调用/引用前的路径校验：规范化（解析符号链接与 ..），必须落在某个生效授权根内。
 /// 符号链接指向授权根之外、路径穿越、未授权路径一律拒绝（fail-closed）。
 pub fn check_path(conn: &Connection, path: &str) -> Result<PathBuf> {
-    let canon = std::fs::canonicalize(path)
+    // Windows verbatim 前缀 + `/` 混合路径先统一为 `\`，否则 canonicalize 会误报不存在。
+    let normalized = super::normalize_path_input(path);
+    let canon = std::fs::canonicalize(&normalized)
         .map_err(|_| AppError::Permission(format!("路径不存在或不可访问：{path}")))?;
     for g in active_grants(conn)? {
         let root = Path::new(&g.canonical_root);
@@ -191,7 +194,7 @@ impl ScopeFilter {
                     .clone()
                     .unwrap_or_default()
                     .iter()
-                    .filter_map(|p| std::fs::canonicalize(p).ok())
+                    .filter_map(|p| std::fs::canonicalize(super::normalize_path_input(p)).ok())
                     .collect();
                 Ok(Self { allowed_tasks: None, allowed_paths: Some(paths) })
             }

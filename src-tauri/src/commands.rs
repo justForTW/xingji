@@ -247,7 +247,7 @@ pub fn open_path(state: State<Db>, path: String) -> CmdResult<OpenPathResult> {
     match services::workspace::is_path_allowed(&guard, &path) {
         Err(e) => CmdResult::err(&e),
         Ok(false) => CmdResult::err(&AppError::Permission("路径超出可访问范围".into())),
-        Ok(true) => match tauri_plugin_opener::open_path(path, None::<String>) {
+        Ok(true) => match tauri_plugin_opener::open_path(services::path_for_shell_open(&path), None::<String>) {
             Ok(()) => CmdResult::ok(OpenPathResult {}),
             Err(e) => CmdResult::err(&AppError::Internal(format!("打开失败：{e}"))),
         },

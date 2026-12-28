@@ -8,6 +8,7 @@ import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
 import { openAiSidebar, pathsScope, setAiContext, tasksScope, type AiPageContext } from '@/lib/aiContext'
+import { joinFsPath } from '@/lib/fsPath'
 import { formatSize, generateFileToast, shortDate } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
@@ -374,7 +375,7 @@ const aiContext = computed<AiPageContext | null>(() => {
     : []
 
   let scope: ChatScope | null = null
-  const root = (tasksStore.detail?.workspace?.rootPath ?? '').replace(/\/+$/, '')
+  const root = (tasksStore.detail?.workspace?.rootPath ?? '').replace(/[\\/]+$/, '')
   const docFiles =
     documentId.value == null ? [] : filesStore.files.filter((f) => f.documentId === documentId.value)
   const paths = docFiles
@@ -382,7 +383,7 @@ const aiContext = computed<AiPageContext | null>(() => {
     .map((f) => {
       const rel = f.relativePath.trim()
       if (rel.startsWith('/') || rel.startsWith('~')) return rel
-      return root ? `${root}/${rel.replace(/^\/+/, '')}` : ''
+      return root ? joinFsPath(root, rel) : ''
     })
     .filter(Boolean)
   if (paths.length > 0) scope = pathsScope(paths)
@@ -790,7 +791,7 @@ async function openLocalVersion(side: 'from' | 'to') {
   const abs =
     v.sourcePath.startsWith('/') || v.sourcePath.startsWith('~')
       ? v.sourcePath
-      : `${root.replace(/\/$/, '')}/${v.sourcePath}`
+      : joinFsPath(root, v.sourcePath)
   try {
     await client.open_path(abs)
     if (!isTauri()) toast(`已模拟用本地工具打开：${abs}`, 'success')
