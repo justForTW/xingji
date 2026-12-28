@@ -59,8 +59,13 @@ fn mixed_separator_paths_are_accepted_by_open_precondition_and_scope() {
         ..Default::default()
     };
     let filter = permission::ScopeFilter::from_scope(&conn, Some(&scope)).unwrap();
-    let canon_a = std::fs::canonicalize(mixed_path(&ws.root_path, &a.relative_path)).unwrap();
-    let canon_b = std::fs::canonicalize(mixed_path(&ws.root_path, &b.relative_path)).unwrap();
+    // 测试自身构造 canonical 路径需用原生分隔符（Windows 的 std canonicalize 同样不认 verbatim 混合 `/`；
+    // 被测代码入口的归一化已在上面 is_path_allowed/check_path/ScopeFilter 验证）。
+    let native = |rel: &str| {
+        mixed_path(&ws.root_path, rel).replace('/', &std::path::MAIN_SEPARATOR.to_string())
+    };
+    let canon_a = std::fs::canonicalize(native(&a.relative_path)).unwrap();
+    let canon_b = std::fs::canonicalize(native(&b.relative_path)).unwrap();
     assert!(filter.allows_path(&conn, &canon_a), "选中的文件应在 scope 内");
     assert!(!filter.allows_path(&conn, &canon_b), "未选中的兄弟文件应被拒绝");
     assert!(filter.allows_task(&conn, t.id), "所属任务仍应可见（task_touches_paths）");
