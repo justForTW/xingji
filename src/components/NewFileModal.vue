@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { PhysicalFile } from '@/api/types'
+import type { FolderInfo, PhysicalFile } from '@/api/types'
 import { client, errorMessage } from '@/api/client'
 import AppModal from './AppModal.vue'
 import AppSelect, { type SelectOption } from './AppSelect.vue'
 
-const FOLDERS: Array<{ value: string; label: string; icon: string }> = [
-  { value: '01-任务要求', label: '01-任务要求', icon: 'folder' },
-  { value: '02-参考资料', label: '02-参考资料', icon: 'folder' },
-  { value: '03-过程材料', label: '03-过程材料', icon: 'folder' },
-  { value: '04-正式成果', label: '04-正式成果', icon: 'folder' },
-  { value: '', label: '根目录（工作目录根）', icon: 'home' },
+/** 模板目录缺省值：仅在后端 folders 尚未返回/不可用时作为兜底（保持旧默认行为）。 */
+const TEMPLATE_FOLDER_VALUES = ['01-任务要求', '02-参考资料', '03-过程材料', '04-正式成果']
+const ROOT_OPTION: { value: string; label: string; icon: string } = {
+  value: '',
+  label: '根目录（工作目录根）',
+  icon: 'home',
+}
+const FALLBACK_FOLDERS: Array<{ value: string; label: string; icon: string }> = [
+  ...TEMPLATE_FOLDER_VALUES.map((v) => ({ value: v, label: v, icon: 'folder' })),
+  ROOT_OPTION,
 ]
 const TYPES: Array<{ value: string; label: string; icon: string }> = [
   { value: '.docx', label: 'Word 文档（.docx）', icon: 'doc' },
@@ -20,11 +24,6 @@ const TYPES: Array<{ value: string; label: string; icon: string }> = [
   { value: '.csv', label: 'CSV 表格（.csv）', icon: 'sheet' },
   { value: '.pptx', label: '演示文稿（.pptx）', icon: 'slides' },
 ]
-const folderOptions: SelectOption[] = FOLDERS.map((f) => ({
-  value: f.value,
-  label: f.label,
-  icon: f.icon,
-}))
 const typeOptions: SelectOption[] = TYPES.map((t) => ({
   value: t.value,
   label: t.label,
@@ -37,6 +36,8 @@ const props = withDefaults(
     taskId: number | null
     basePath?: string
     defaultFolder?: string
+    /** v0.5.3：可选外部注入目录列表（文件中心 store 的 list_folders 结果）；不传则打开时自行拉取。 */
+    folders?: FolderInfo[] | null
   }>(),
   { basePath: '', defaultFolder: '01-任务要求' },
 )
@@ -51,16 +52,86 @@ const type = ref('.docx')
 const content = ref('')
 const busy = ref(false)
 const error = ref('')
+/** 后端动态目录（含自定义/嵌套）；loadedFromBackend=false 时展示兜底模板目录。 */
+const loadedFolders = ref<FolderInfo[]>([])
+const loadedFromBackend = ref(false)
+
+const folderOptions = computed<SelectOption[]>(() => {
+  if (!loadedFromBackend.value) {
+    return FALLBACK_FOLDERS.map((f) => ({ value: f.value, label: f.label, icon: f.icon }))
+  }
+  return [
+    ...loadedFolders.value.map((f) => ({
+      value: f.path,
+      label: f.path,
+      icon: 'folder',
+      keywords: [f.name, ...f.path.split('/')],
+    })),
+    { value: '', label: ROOT_OPTION.label, icon: ROOT_OPTION.icon },
+  ]
+})
+
+/** 默认目录：当前选中目录（若存在）→ 01-任务要求 → 第一个目录 → 根。 */
+function preferredFolder(): string {
+  const paths = loadedFromBackend.value ? loadedFolders.value.map((f) => f.path) : TEMPLATE_FOLDER_VALUES
+  const wanted = props.defaultFolder
+  if (wanted && paths.includes(wanted)) return wanted
+  if (paths.includes('01-任务要求')) return '01-任务要求'
+  return paths[0] ?? ''
+}
+
+async function loadFolders() {
+  if (Array.isArray(props.folders)) {
+    loadedFolders.value = props.folders
+    loadedFromBackend.value = true
+    return
+  }
+  const taskAtLoad = props.taskId
+  if (taskAtLoad == null) return
+  try {
+    const list = (await client.list_folders(taskAtLoad)) ?? []
+    // 防过期：加载期间弹窗关闭/任务切换则丢弃（重开时会再拉）
+    if (props.open && props.taskId === taskAtLoad) {
+      loadedFolders.value = list
+      loadedFromBackend.value = true
+    }
+  } catch {
+    // 拉取失败保留兜底模板目录，不阻塞新建
+  }
+}
 
 watch(
   () => props.open,
   (v) => {
     if (!v) return
-    folder.value = props.defaultFolder || '01-任务要求'
     name.value = ''
     type.value = '.docx'
     content.value = ''
     error.value = ''
+    if (Array.isArray(props.folders)) {
+      loadedFolders.value = props.folders
+      loadedFromBackend.value = true
+    } else {
+      loadedFolders.value = []
+      loadedFromBackend.value = false
+    }
+    folder.value = preferredFolder()
+    void loadFolders().then(() => {
+      // 动态目录返回后按同一规则重选默认目录（保留用户已选中的有效目录）
+      const paths = loadedFromBackend.value ? loadedFolders.value.map((f) => f.path) : TEMPLATE_FOLDER_VALUES
+      if (!paths.includes(folder.value)) folder.value = preferredFolder()
+    })
+  },
+)
+
+// 外层（文件中心）先 open 后拿到 folders 时同步；若当前选中值已失效则回落到默认规则
+watch(
+  () => props.folders,
+  (list) => {
+    if (!Array.isArray(list)) return
+    loadedFolders.value = list
+    loadedFromBackend.value = true
+    if (props.open && !list.some((f) => f.path === folder.value)) folder.value = preferredFolder()
   },
 )
 

@@ -340,6 +340,18 @@ pub struct PhysicalFile {
     pub created_at: String,
 }
 
+/// v0.5.3：工作目录实际目录（自定义 / 嵌套 / 空目录）。
+/// `path` 为相对工作目录根的 `/` 分隔路径；`depth` 为层级（根下第一层为 0）；
+/// `count` 为该目录下（含子孙目录）文件数，与文件表 includeMissing=true 一致。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderInfo {
+    pub path: String,
+    pub name: String,
+    pub depth: i64,
+    pub count: i64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {

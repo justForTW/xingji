@@ -22,15 +22,7 @@ import AppSegmented, { type SegmentOption } from '@/components/AppSegmented.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { joinFsPath } from '@/lib/fsPath'
 
-type FolderItem = { key: string; label: string }
-
-const FOLDERS: FolderItem[] = [
-  { key: '全部', label: '全部文件' },
-  { key: '01-任务要求', label: '01-任务要求' },
-  { key: '02-参考资料', label: '02-参考资料' },
-  { key: '03-过程材料', label: '03-过程材料' },
-  { key: '04-正式成果', label: '04-正式成果' },
-]
+type FolderItem = { key: string; label: string; depth?: number; count?: number }
 
 const tasksStore = useTasksStore()
 const filesStore = useFilesStore()
@@ -43,8 +35,21 @@ const folder = ref('全部')
 const query = ref('')
 const showBind = ref(false)
 const bindPath = ref('')
-/** 目录计数：仅在完整列表（全部 + 无搜索）加载成功后更新，切换目录/搜索时保留上次值。 */
-const folderCounts = ref<Record<string, number> | null>(null)
+/** 「全部文件」计数：仅在完整列表（全部 + 无搜索）加载成功后更新，切换目录/搜索时保留上次值。 */
+const totalFileCount = ref<number | null>(null)
+
+/** v0.5.3：目录树来自后端 list_folders（真实目录：自定义 / 嵌套 / 空目录）；保留「全部文件」。 */
+const folderItems = computed<FolderItem[]>(() => [
+  { key: '全部', label: '全部文件', depth: 0 },
+  ...filesStore.folders.map((f) => ({ key: f.path, label: f.name, depth: f.depth, count: f.count })),
+])
+/** 目录计数：各目录直接取 list_folders 的 count（含子孙 + missing）；「全部」取完整文件表长度。 */
+const folderCounts = computed<Record<string, number> | null>(() => {
+  const next: Record<string, number> = {}
+  for (const f of filesStore.folders) next[f.path] = f.count
+  if (totalFileCount.value != null) next['全部'] = totalFileCount.value
+  return Object.keys(next).length > 0 ? next : null
+})
 
 // 文件选择（归组治理）
 const selectedIds = ref<number[]>([])
@@ -93,6 +98,45 @@ const basePath = computed(() => tasksStore.detail?.workspace?.rootPath ?? '')
 
 // S6：拖动归类（文件行 → 左侧目录树 01~04）
 const draggingFile = ref<PhysicalFile | null>(null)
+
+/** v0.5.3：relativePath 的直接父目录（根文件为 ''）。拖放判同目录 / 定位 / 提示一律用它，不用顶层 folder。 */
+function parentFolderOf(relativePath: string): string {
+  const i = relativePath.lastIndexOf('/')
+  return i < 0 ? '' : relativePath.slice(0, i)
+}
+
+// v0.5.3：新建文件夹（名称 + 位置 AppSelect；位置默认当前目录或根）
+const showNewFolder = ref(false)
+const folderForm = reactive({ name: '', parent: '' })
+const folderBusy = ref(false)
+const folderError = ref('')
+const folderParentOptions = computed<SelectOption[]>(() => [
+  { value: '', label: '根目录（工作目录根）', icon: 'home' },
+  ...filesStore.folders.map((f) => ({
+    value: f.path,
+    label: f.path,
+    icon: 'folder',
+    keywords: [f.name, ...f.path.split('/')],
+  })),
+])
+
+// v0.5.3：移动文件到文件夹（AppSelect 选目标，排除当前所在目录）
+const moveOpen = ref(false)
+const moveTarget = ref<PhysicalFile | null>(null)
+const moveFolder = ref('')
+const moveBusy = ref(false)
+const moveError = ref('')
+const moveFolderOptions = computed<SelectOption[]>(() => {
+  const from = moveTarget.value ? parentFolderOf(moveTarget.value.relativePath) : ''
+  return filesStore.folders
+    .filter((f) => f.path !== from)
+    .map((f) => ({
+      value: f.path,
+      label: f.path,
+      icon: 'folder',
+      keywords: [f.name, ...f.path.split('/')],
+    }))
+})
 
 // S6：新建文件
 const newFileOpen = ref(false)
@@ -181,7 +225,9 @@ watch(
 
 watch(taskId, async (id) => {
   selectedIds.value = []
-  folderCounts.value = null
+  totalFileCount.value = null
+  // 任务切换后回到「全部」：旧任务的自定义目录在新任务中可能不存在
+  if (folder.value !== '全部') folder.value = '全部'
   if (previewOpen.value) closePreview()
   if (id == null) {
     filesStore.clear()
@@ -223,17 +269,13 @@ async function refresh() {
   }
   const forTask = taskId.value
   const fullView = folder.value === '全部' && !query.value
-  await filesStore.fetchFiles(forTask, folder.value === '全部' ? undefined : folder.value, query.value || undefined, true)
-  // 仅当这次请求就是「全部 + 无搜索」时刷新目录计数，避免把过滤结果误当全量。
+  // 文件列表与目录树（含计数）一起刷新；仅当这次请求就是「全部 + 无搜索」时更新「全部」计数。
+  await Promise.all([
+    filesStore.fetchFiles(forTask, folder.value === '全部' ? undefined : folder.value, query.value || undefined, true),
+    filesStore.fetchFolders(forTask),
+  ])
   if (fullView && taskId.value === forTask) {
-    const next: Record<string, number> = { 全部: filesStore.files.length }
-    for (const item of FOLDERS) {
-      if (item.key !== '全部') next[item.key] = 0
-    }
-    for (const f of filesStore.files) {
-      if (f.folder) next[f.folder] = (next[f.folder] ?? 0) + 1
-    }
-    folderCounts.value = next
+    totalFileCount.value = filesStore.files.length
   }
 }
 async function refreshDocs() {
@@ -269,6 +311,8 @@ async function onScan() {
   if (taskId.value == null) return
   try {
     await filesStore.scanWorkspace(taskId.value)
+    // 扫描完成后按当前目录/搜索条件重新拉文件表 + 目录树与计数（scanWorkspace 内部拉的是全量）
+    await refresh()
     toast('目录扫描完成', 'success')
   } catch (e) {
     toast(errorMessage(e), 'error')
@@ -280,7 +324,8 @@ async function openFile(f: PhysicalFile) {
   if (!tauri) toast('已模拟打开文件', 'success')
 }
 async function locateFile(f: PhysicalFile) {
-  await client.open_path(joinFsPath(basePath.value, f.folder))
+  // v0.5.3：嵌套/自定义目录的父目录来自 relativePath，不能只看顶层 folder
+  await client.open_path(joinFsPath(basePath.value, parentFolderOf(f.relativePath)))
   if (!tauri) toast('已模拟定位所在目录', 'success')
 }
 
@@ -368,13 +413,15 @@ async function onDropFile(targetFolder: string) {
   const f = draggingFile.value
   draggingFile.value = null
   if (!f || taskId.value == null) return
-  if (f.folder === targetFolder) {
+  // 同目录判断用 relativePath 的直接父目录（顶层 folder 对嵌套文件不可靠）
+  if (parentFolderOf(f.relativePath) === targetFolder) {
     toast(`文件已在「${targetFolder}」中`, 'info')
     return
   }
   try {
     const moved = await client.move_file(f.id, targetFolder)
-    toast(`已移动到「${moved.folder}」${moved.documentId != null ? '（保留文档归组）' : ''}`, 'success')
+    const dest = parentFolderOf(moved.relativePath)
+    toast(`已移动到「${dest || '根目录'}」${moved.documentId != null ? '（保留文档归组）' : ''}`, 'success')
     await Promise.all([
       refresh(),
       refreshDocs(),
@@ -382,6 +429,91 @@ async function onDropFile(targetFolder: string) {
     ])
   } catch (e) {
     toast(errorMessage(e), 'error')
+  }
+}
+
+// —— v0.5.3：新建文件夹 ——
+function openCreateFolder(parent?: string) {
+  if (taskId.value == null) {
+    toast('请先选择任务', 'info')
+    return
+  }
+  folderForm.name = ''
+  // 默认位置 = 当前选中的具体目录；在「全部文件」下则默认根目录
+  folderForm.parent = parent ?? (folder.value !== '全部' ? folder.value : '')
+  folderError.value = ''
+  showNewFolder.value = true
+}
+function closeCreateFolder() {
+  showNewFolder.value = false
+  folderError.value = ''
+}
+async function confirmCreateFolder() {
+  if (taskId.value == null || folderBusy.value) return
+  const name = folderForm.name.trim()
+  if (!name) {
+    folderError.value = '请填写文件夹名称'
+    return
+  }
+  folderBusy.value = true
+  folderError.value = ''
+  try {
+    const created = await filesStore.createFolder(taskId.value, folderForm.parent || undefined, name)
+    showNewFolder.value = false
+    folderForm.name = ''
+    toast(`已新建文件夹「${created.path}」`, 'success')
+    // 先刷新目录列表/计数，再选中新文件夹（触发按完整路径过滤文件）
+    await filesStore.fetchFolders(taskId.value)
+    folder.value = created.path
+    await refresh()
+  } catch (e) {
+    folderError.value = errorMessage(e)
+  } finally {
+    folderBusy.value = false
+  }
+}
+
+// —— v0.5.3：移动文件到文件夹（更多菜单入口） ——
+function openMoveFile(f: PhysicalFile) {
+  if (f.state !== 'active') return
+  moveTarget.value = f
+  moveFolder.value = ''
+  moveError.value = ''
+  moveOpen.value = true
+}
+function closeMoveFile() {
+  moveOpen.value = false
+  moveError.value = ''
+}
+async function confirmMoveFile() {
+  const f = moveTarget.value
+  if (!f || taskId.value == null || moveBusy.value) return
+  const target = moveFolder.value
+  if (!target) {
+    moveError.value = '请选择目标文件夹'
+    return
+  }
+  if (target === parentFolderOf(f.relativePath)) {
+    moveError.value = '目标与当前目录相同，请选择其他文件夹'
+    return
+  }
+  moveBusy.value = true
+  moveError.value = ''
+  try {
+    const moved = await client.move_file(f.id, target)
+    moveOpen.value = false
+    moveTarget.value = null
+    const dest = parentFolderOf(moved.relativePath)
+    toast(`已移动到「${dest || '根目录'}」${moved.documentId != null ? '（保留文档归组）' : ''}`, 'success')
+    await Promise.all([
+      refresh(),
+      refreshDocs(),
+      tasksStore.fetchTask(taskId.value).catch(() => undefined),
+    ])
+  } catch (e) {
+    moveError.value = errorMessage(e)
+  } finally {
+    moveBusy.value = false
   }
 }
 
@@ -511,7 +643,7 @@ const arrangeTriggerEl = ref<HTMLButtonElement | null>(null)
 const arrangeMenuEl = ref<HTMLElement | null>(null)
 const arrangePos = reactive({ top: 0, left: 0 })
 const ARRANGE_WIDTH = 172
-const ARRANGE_EST_HEIGHT = 48
+const ARRANGE_EST_HEIGHT = 88
 
 /** 右对齐浮层：与文件行「更多」菜单同宽同位（底部不足时向上翻转）。 */
 function placeArrange(trigger: HTMLElement) {
@@ -598,6 +730,11 @@ function onArrangeMenuKeydown(e: KeyboardEvent) {
 function onArrangeAction() {
   closeArrange(false)
   void openSuggest()
+}
+
+function onArrangeCreateFolder() {
+  closeArrange(false)
+  openCreateFolder()
 }
 
 function onArrangeOutside(e: Event) {
@@ -779,7 +916,7 @@ async function ungroupFile(f: PhysicalFile) {
             <span>{{ folder === '全部' ? '全部文件' : folder }}</span>
           </span>
           <span v-if="basePath && !draggingFile" class="path board-path" :title="basePath">{{ basePath }}/</span>
-          <span v-if="draggingFile" class="dragtip">拖动「{{ draggingFile.name }}」到左侧 01~04 文件夹</span>
+          <span v-if="draggingFile" class="dragtip">拖动「{{ draggingFile.name }}」到左侧文件夹</span>
         </div>
         <div class="board-actions">
           <label class="searchbox">
@@ -832,12 +969,14 @@ async function ungroupFile(f: PhysicalFile) {
 
       <div class="board-body">
         <FolderTree
-          :folders="FOLDERS"
+          :folders="folderItems"
           :active="folder"
           :dragging="!!draggingFile"
           :counts="folderCounts"
+          can-create
           @select="folder = $event"
           @drop-file="onDropFile"
+          @create-folder="openCreateFolder()"
         />
         <div class="table-pane minw">
           <FileTable
@@ -847,11 +986,15 @@ async function ungroupFile(f: PhysicalFile) {
             name-click="preview"
             :selected-ids="selectedIds"
             :dragging-id="draggingFile?.id ?? null"
+            movable
+            :empty-action-label="folder !== '全部' ? '查看全部文件' : ''"
             @open="openFile"
             @locate="locateFile"
             @preview="openPreview"
             @versions="openVersions"
             @delete="openDeleteFile"
+            @move="openMoveFile"
+            @empty-action="folder = '全部'"
             @drag-start="onDragStart"
             @drag-end="onDragEnd"
             @toggle="toggleSelect"
@@ -877,6 +1020,10 @@ async function ungroupFile(f: PhysicalFile) {
       <button type="button" class="arrange-item" role="menuitem" tabindex="-1" @click="onArrangeAction">
         <AppIcon name="sparkles" :size="15" />
         <span>归组建议</span>
+      </button>
+      <button type="button" class="arrange-item" role="menuitem" tabindex="-1" @click="onArrangeCreateFolder">
+        <AppIcon name="folder" :size="15" />
+        <span>新建文件夹</span>
       </button>
     </div>
   </Teleport>
@@ -953,6 +1100,70 @@ async function ungroupFile(f: PhysicalFile) {
     </template>
   </AppModal>
 
+  <!-- v0.5.3：新建文件夹（名称 + 位置：根目录 / 现有文件夹 → 支持嵌套） -->
+  <AppModal :open="showNewFolder" title="新建文件夹" @close="closeCreateFolder">
+    <div class="notice">
+      名称不能含 / \ &lt; &gt; : " | ? * 或 99-历史版本；选择父文件夹可创建嵌套目录。
+    </div>
+    <div class="formgrid" style="margin-top: 12px">
+      <label class="wide">
+        文件夹名称
+        <input
+          v-model="folderForm.name"
+          aria-label="文件夹名称"
+          placeholder="例如：05-补充资料"
+          @keyup.enter="confirmCreateFolder"
+        />
+      </label>
+      <label class="wide">
+        位置
+        <AppSelect
+          v-model="folderForm.parent"
+          :options="folderParentOptions"
+          searchable
+          aria-label="位置"
+          placeholder="选择父文件夹"
+          search-placeholder="搜索文件夹…"
+          empty-text="暂无父文件夹"
+        />
+      </label>
+    </div>
+    <div v-if="folderError" class="notice warn" style="margin-top: 10px" role="alert">{{ folderError }}</div>
+    <template #actions>
+      <button type="button" class="primary" :disabled="folderBusy" @click="confirmCreateFolder">
+        {{ folderBusy ? '创建中…' : '创建文件夹' }}
+      </button>
+    </template>
+  </AppModal>
+
+  <!-- v0.5.3：移动文件到文件夹（AppSelect 目标排除当前所在目录） -->
+  <AppModal :open="moveOpen" title="移动到文件夹" @close="closeMoveFile">
+    <div v-if="moveTarget" class="notice">
+      将「{{ moveTarget.name }}」从「{{ parentFolderOf(moveTarget.relativePath) || '根目录' }}」移动到所选文件夹；保留文档归组与版本链。
+    </div>
+    <div class="formgrid" style="margin-top: 12px">
+      <label class="wide">
+        目标文件夹
+        <AppSelect
+          v-model="moveFolder"
+          :options="moveFolderOptions"
+          searchable
+          aria-label="目标文件夹"
+          placeholder="选择目标文件夹"
+          search-placeholder="搜索文件夹…"
+          empty-text="暂无可选文件夹"
+          empty-hint="当前目录已排除；可先在左下角新建文件夹"
+        />
+      </label>
+    </div>
+    <div v-if="moveError" class="notice warn" style="margin-top: 10px" role="alert">{{ moveError }}</div>
+    <template #actions>
+      <button type="button" class="primary" :disabled="moveBusy || !moveFolder" @click="confirmMoveFile">
+        {{ moveBusy ? '移动中…' : '确认移动' }}
+      </button>
+    </template>
+  </AppModal>
+
   <AppModal :open="showSuggest" title="归组建议" @close="showSuggest = false">
     <div v-if="suggestLoading" class="muted">分析中…</div>
     <div v-else-if="suggestions.length === 0" class="notice">当前没有符合条件的同类文件。</div>
@@ -1025,7 +1236,8 @@ async function ungroupFile(f: PhysicalFile) {
     :open="newFileOpen"
     :task-id="taskId"
     :base-path="basePath"
-    :default-folder="folder !== '全部' ? folder : '01-任务要求'"
+    :default-folder="folder !== '全部' ? folder : ''"
+    :folders="filesStore.folders"
     @close="newFileOpen = false"
     @created="onFileCreated"
   />

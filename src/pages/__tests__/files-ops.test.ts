@@ -442,9 +442,10 @@ describe('v0.5 文件中心 —— 操作列精简与「更多」菜单', () => 
     expect(trigger.attributes('aria-expanded')).toBe('true')
     expect(menu.getAttribute('role')).toBe('menu')
     expect(menu.getAttribute('aria-label')).toContain('更多操作')
-    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(3)
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(4)
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => (b.textContent ?? '').trim())).toEqual([
       '定位所在目录',
+      '移动到文件夹…',
       '移出逻辑文档',
       '删除文件…',
     ])
@@ -475,6 +476,7 @@ describe('v0.5 文件中心 —— 操作列精简与「更多」菜单', () => 
     await openMoreMenu(ungrouped)
     expect([...document.querySelectorAll('.file-more-menu [role="menuitem"]')].map((b) => (b.textContent ?? '').trim())).toEqual([
       '定位所在目录',
+      '移动到文件夹…',
       '删除文件…',
     ])
     ;(document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))

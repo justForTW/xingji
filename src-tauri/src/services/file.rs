@@ -1,7 +1,8 @@
 use crate::cas;
 use crate::error::{AppError, Result};
 use crate::models::{
-    DeleteFileResult, Document, FileState, GroupChange, GroupMembership, GroupSuggestion, PhysicalFile, Progress, ScanResult,
+    DeleteFileResult, Document, FileState, FolderInfo, GroupChange, GroupMembership, GroupSuggestion, PhysicalFile, Progress,
+    ScanResult,
 };
 use crate::services::{config, version, workspace};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -89,6 +90,18 @@ pub(crate) fn physical_file_by_id(conn: &Connection, id: i64) -> Result<Physical
         .map_err(|e| super::map_query_error(e, "文件"))
 }
 
+/// 工作目录根 + `/` 分隔相对路径 → 平台绝对路径。
+/// 与 DB 的 `/` 相对路径拼好后按平台归一化（Windows 下 root 为 `\\?\D:\...`，
+/// verbatim 前缀不认 `/`；否则后续 canonicalize/读取会误报路径不存在）。
+fn abs_for_rel(root: &str, rel: &str) -> PathBuf {
+    let joined = format!(
+        "{}/{}",
+        root.trim_end_matches(['/', '\\']),
+        rel.trim_matches(['/', '\\'])
+    );
+    PathBuf::from(super::normalize_path_input(&joined))
+}
+
 /// 文件的磁盘绝对路径（workspace 根 + 相对路径）。
 pub(crate) fn file_abs_path(conn: &Connection, file_id: i64) -> Result<PathBuf> {
     let (root, rel): (String, String) = conn.query_row(
@@ -97,14 +110,7 @@ pub(crate) fn file_abs_path(conn: &Connection, file_id: i64) -> Result<PathBuf> 
         [file_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    // 与 DB 的 `/` 相对路径拼好后按平台归一化（Windows 下 root 为 `\\?\D:\...`，
-    // verbatim 前缀不认 `/`；否则后续 canonicalize/读取会误报路径不存在）。
-    let joined = format!(
-        "{}/{}",
-        root.trim_end_matches(['/', '\\']),
-        rel.trim_start_matches(['/', '\\'])
-    );
-    Ok(PathBuf::from(super::normalize_path_input(&joined)))
+    Ok(abs_for_rel(&root, &rel))
 }
 
 /// 绝对路径比较键：统一 `/` 分隔。
@@ -721,9 +727,14 @@ pub fn list_files_paged(
     }
     if let Some(f) = folder {
         let f = f.trim();
+        let f = f.trim_end_matches('/');
         if !f.is_empty() {
-            sql.push_str(" AND pf.relative_path LIKE ?");
-            refs.push(Box::new(format!("{f}%")));
+            // v0.5.3：按「完整目录路径 + /」前缀过滤，支持嵌套目录；
+            // 用 substr 而非 LIKE，避免 `2027` 误匹配 `2027年/…` 以及 `%`/`_` 通配符问题。
+            // folder 视图包含该目录子孙文件（如 `custom` 包含 `custom/sub/x`）。
+            sql.push_str(" AND substr(pf.relative_path, 1, length(?) + 1) = ? || '/'");
+            refs.push(Box::new(f.to_string()));
+            refs.push(Box::new(f.to_string()));
         }
     }
     if let Some(q) = query {
@@ -1023,48 +1034,308 @@ fn write_activity(conn: &Connection, task_id: i64, action: &str, summary: &str) 
     crate::services::activity::log_event(conn, task_id, action, summary)
 }
 
-/// S5：工作目录内物理移动文件到模板文件夹，更新 relative_path + 重索引。
-/// 校验 targetFolder 合法（防穿越）；目标同名 → 编号后缀。
-pub fn move_file(conn: &Connection, file_id: i64, target_folder: &str) -> Result<PhysicalFile> {
-    const FOLDERS: [&str; 4] = ["01-任务要求", "02-参考资料", "03-过程材料", "04-正式成果"];
-    let tf = target_folder.trim();
-    if !FOLDERS.contains(&tf) {
-        return Err(AppError::InvalidArg("targetFolder 须为模板文件夹之一（01-任务要求/02-参考资料/03-过程材料/04-正式成果）".into()));
+// ===== v0.5.3：自定义文件夹（目录树列举 / 新建 / 移动 / 新建文件到任意已存在目录） =====
+
+const TEMPLATE_FOLDERS: [&str; 4] = ["01-任务要求", "02-参考资料", "03-过程材料", "04-正式成果"];
+const HISTORY_DIR: &str = "99-历史版本";
+
+fn template_rank(name: &str) -> Option<usize> {
+    TEMPLATE_FOLDERS.iter().position(|t| *t == name)
+}
+
+/// 目录排序：逐级比较；01~04 模板目录自然在前，其余按名称字典序；父目录在子目录前。
+fn cmp_folder_path(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let ac: Vec<&str> = a.split('/').collect();
+    let bc: Vec<&str> = b.split('/').collect();
+    for (x, y) in ac.iter().zip(bc.iter()) {
+        let ord = match (template_rank(x), template_rank(y)) {
+            (Some(rx), Some(ry)) => rx.cmp(&ry),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => x.cmp(y),
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
     }
+    ac.len().cmp(&bc.len())
+}
+
+/// 单个文件夹名/路径段的字面校验（不含穿越判断，由调用方先拆分）。
+fn check_folder_segment(seg: &str) -> Result<()> {
+    if seg.trim() != seg {
+        return Err(AppError::InvalidArg("文件夹名称不能以空格开头或结尾".into()));
+    }
+    if seg.ends_with('.') {
+        return Err(AppError::InvalidArg("文件夹名称不能以点结尾".into()));
+    }
+    if seg
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+    {
+        return Err(AppError::InvalidArg(format!("文件夹名称含非法字符：{seg}")));
+    }
+    Ok(())
+}
+
+/// 校验用户输入的相对文件夹路径（`/` 分隔，相对 workspace root）。
+/// 空串 → Ok(None)。拒绝绝对路径、反斜杠、`.`/`..`、隐藏目录、`99-历史版本`、空段与非法字符。
+fn validate_rel_folder(input: &str) -> Result<Option<String>> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') || trimmed.starts_with('~') {
+        return Err(AppError::InvalidArg("文件夹路径不得为绝对路径".into()));
+    }
+    if trimmed.contains('\\') {
+        return Err(AppError::InvalidArg("文件夹路径须使用 / 分隔，不得含反斜杠".into()));
+    }
+    let trimmed = trimmed.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidArg("文件夹路径非法".into()));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() {
+            return Err(AppError::InvalidArg("文件夹路径含空目录名".into()));
+        }
+        if seg == "." || seg == ".." {
+            return Err(AppError::InvalidArg("文件夹路径不得含 . 或 ..".into()));
+        }
+        if seg.starts_with('.') {
+            return Err(AppError::InvalidArg("不能使用隐藏文件夹（以 . 开头）".into()));
+        }
+        if seg == HISTORY_DIR {
+            return Err(AppError::InvalidArg("不能在 99-历史版本 中操作文件夹".into()));
+        }
+        check_folder_segment(seg)?;
+        parts.push(seg.to_string());
+    }
+    Ok(Some(parts.join("/")))
+}
+
+/// 新建文件夹时的名称校验：trim、非空、不得 `.`/`..`/尾随点或空格、不得含路径分隔符与 OS 非法字符，
+/// 不得为隐藏目录或 `99-历史版本`。
+fn validate_folder_name(name: &str) -> Result<String> {
+    if name.trim_end() != name {
+        return Err(AppError::InvalidArg("文件夹名称不能以空格结尾".into()));
+    }
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidArg("文件夹名称不能为空".into()));
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err(AppError::InvalidArg("文件夹名称不能为 . 或 ..".into()));
+    }
+    if trimmed.starts_with('.') {
+        return Err(AppError::InvalidArg("文件夹名称不能以 . 开头（隐藏目录）".into()));
+    }
+    if trimmed == HISTORY_DIR {
+        return Err(AppError::InvalidArg("不能在 99-历史版本 中创建文件夹".into()));
+    }
+    check_folder_segment(trimmed)?;
+    Ok(trimmed.to_string())
+}
+
+/// 把 `rel` 解析为 root 内已存在的目录（canonical 路径）。
+/// `allow_template_create` 仅对 01~04 模板目录保留 S5 的自动创建兼容行为；
+/// 自定义目录必须已存在。拒绝穿越 / 越界（含符号链接逃逸）/ 99-历史版本。
+fn resolve_existing_folder(
+    root: &str,
+    root_canon: &Path,
+    rel: &str,
+    allow_template_create: bool,
+) -> Result<PathBuf> {
+    let abs = abs_for_rel(root, rel);
+    if !abs.exists() {
+        if allow_template_create && TEMPLATE_FOLDERS.contains(&rel) {
+            std::fs::create_dir_all(&abs)?;
+        } else {
+            return Err(AppError::InvalidArg(format!("目标文件夹不存在：{rel}")));
+        }
+    }
+    if !abs.is_dir() {
+        return Err(AppError::InvalidArg(format!("目标路径不是文件夹：{rel}")));
+    }
+    let canon = std::fs::canonicalize(&abs)
+        .map_err(|_| AppError::InvalidArg(format!("目标文件夹无法访问：{rel}")))?;
+    if !canon.starts_with(root_canon) {
+        return Err(AppError::InvalidArg("目标文件夹越出工作目录范围".into()));
+    }
+    Ok(canon)
+}
+
+fn collect_folders(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, i64)>,
+    skip_prefix: Option<&Path>,
+    depth: i64,
+) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(String, PathBuf)> = Vec::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // 跳过隐藏目录与 99-历史版本；快照目录同样不进入目录树
+        if name.starts_with('.') || name == HISTORY_DIR {
+            continue;
+        }
+        let path = entry.path();
+        if is_in_snapshot_dir(&path, skip_prefix) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        // file_type 不跟随符号链接：仅真实目录入树（与扫描 walk_dir 一致）
+        if ft.is_dir() {
+            entries.push((name, path));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, path) in entries {
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
+        let rel = rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        out.push((rel, depth));
+        collect_folders(root, &path, out, skip_prefix, depth + 1);
+    }
+}
+
+/// v0.5.3：列出任务工作目录的真实文件夹（递归；含空目录；跳过隐藏项 / 99-历史版本 / 快照目录）。
+/// - `path` 统一 `/`；`depth` 根下第一层为 0；
+/// - `count` 为该目录（含子孙）在文件表中的文件数（含 missing 记录，与 includeMissing=true 一致）；
+/// - 排序稳定：01~04 模板目录自然在前，其余按名；父目录先于子目录。
+pub fn list_folders(conn: &Connection, task_id: i64) -> Result<Vec<FolderInfo>> {
+    let Some(ws) = workspace::primary_for_task(conn, task_id)? else {
+        return Ok(Vec::new());
+    };
+    let root = PathBuf::from(&ws.root_path);
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let snapshot_dir = config::get(conn, config::KEY_SNAPSHOT_DIR)?.unwrap_or_default();
+    let skip_prefix = std::fs::canonicalize(&snapshot_dir).ok();
+    let mut found: Vec<(String, i64)> = Vec::new();
+    collect_folders(&root, &root, &mut found, skip_prefix.as_deref(), 0);
+
+    // 文件计数直接取 physical_file（includeMissing=true 语义）：含缺失记录，与文件表一致。
+    let mut rels: Vec<String> = Vec::new();
+    let mut stmt = conn.prepare("SELECT relative_path FROM physical_file WHERE workspace_id = ?1")?;
+    let rows = stmt.query_map([ws.id], |r| r.get::<_, String>(0))?;
+    for row in rows {
+        rels.push(row?.replace('\\', "/"));
+    }
+    let mut out: Vec<FolderInfo> = found
+        .into_iter()
+        .map(|(path, depth)| {
+            let prefix = format!("{path}/");
+            let count = rels.iter().filter(|r| r.starts_with(&prefix)).count() as i64;
+            let name = path.rsplit('/').next().unwrap_or(path.as_str()).to_string();
+            FolderInfo { path, name, depth, count }
+        })
+        .collect();
+    out.sort_by(|a, b| cmp_folder_path(&a.path, &b.path));
+    Ok(out)
+}
+
+/// v0.5.3：在工作目录内新建文件夹（parent=None → 根下；否则必须为 root 内已存在文件夹）。
+/// 校验 parent 安全（防穿越/绝对路径/99-历史版本/隐藏目录）；name 校验；已存在 → CONFLICT。
+pub fn create_folder(
+    conn: &Connection,
+    task_id: i64,
+    parent: Option<&str>,
+    name: &str,
+) -> Result<FolderInfo> {
+    let ws = workspace::primary_for_task(conn, task_id)?
+        .ok_or_else(|| AppError::NotFound("任务未绑定工作目录".into()))?;
+    let root = PathBuf::from(&ws.root_path);
+    if !root.is_dir() {
+        return Err(AppError::NotFound(format!("工作目录不存在：{}", ws.root_path)));
+    }
+    let clean_name = validate_folder_name(name)?;
+    let parent_rel = match parent {
+        Some(p) => validate_rel_folder(p)?,
+        None => None,
+    };
+    let root_canon = std::fs::canonicalize(&root)
+        .map_err(|_| AppError::NotFound(format!("工作目录不存在：{}", ws.root_path)))?;
+    let parent_canon = match &parent_rel {
+        None => root_canon.clone(),
+        Some(p) => resolve_existing_folder(&ws.root_path, &root_canon, p, false)
+            .map_err(|e| AppError::InvalidArg(format!("父文件夹不可用：{e}")))?,
+    };
+    let rel = match &parent_rel {
+        Some(p) => format!("{p}/{clean_name}"),
+        None => clean_name.clone(),
+    };
+    let dst = parent_canon.join(&clean_name);
+    if dst.exists() {
+        return Err(AppError::Conflict(format!("文件夹已存在：{rel}")));
+    }
+    match std::fs::create_dir(&dst) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(AppError::Conflict(format!("文件夹已存在：{rel}")));
+        }
+        Err(e) => return Err(AppError::Io(e)),
+    }
+    let depth = parent_rel.as_ref().map(|p| p.split('/').count() as i64).unwrap_or(0);
+    Ok(FolderInfo { path: rel, name: clean_name, depth, count: 0 })
+}
+
+/// S5：工作目录内物理移动文件到任意已存在目录（含自定义 / 嵌套；01~04 模板目录缺省自动创建兼容）。
+/// 校验 targetFolder 安全（防穿越/绝对路径/99-历史版本/越界）；目标同名 → 编号后缀；同目录幂等。
+pub fn move_file(conn: &Connection, file_id: i64, target_folder: &str) -> Result<PhysicalFile> {
     let pf = physical_file_by_id(conn, file_id)?;
     let (root, task_id): (String, i64) = conn.query_row(
         "SELECT root_path, task_id FROM workspace WHERE id=?1",
         [pf.workspace_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let root = PathBuf::from(root);
+    let tf = validate_rel_folder(target_folder)?
+        .ok_or_else(|| AppError::InvalidArg("targetFolder 不能为空".into()))?;
+    let cur_parent = pf.relative_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+    if cur_parent == tf {
+        // 已在该目录：幂等返回（不校验磁盘，避免无意义失败）
+        return Ok(pf);
+    }
     let filename = Path::new(&pf.relative_path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| pf.name.clone());
-    let new_rel = format!("{tf}/{filename}");
-    if new_rel == pf.relative_path {
-        return Ok(pf);
-    }
-    let src = root.join(&pf.relative_path);
+    let root_canon = std::fs::canonicalize(&root)
+        .map_err(|_| AppError::NotFound(format!("工作目录不存在：{root}")))?;
+    resolve_existing_folder(&root, &root_canon, &tf, true)?;
+    let src = file_abs_path(conn, file_id)?;
     if !src.exists() {
         return Err(AppError::NotFound("源文件已不存在，无法移动".into()));
     }
-    let mut dst_rel = new_rel;
-    let mut dst = root.join(&dst_rel);
-    if dst.exists() {
-        let stem = Path::new(&filename).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| filename.clone());
-        let ext = Path::new(&filename).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut dst_rel = format!("{tf}/{filename}");
+    let mut dst = abs_for_rel(&root, &dst_rel);
+    if dst.exists() || rel_taken(conn, pf.workspace_id, &dst_rel, file_id)? {
+        let stem = Path::new(&filename)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| filename.clone());
+        let ext = Path::new(&filename)
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
         let mut k = 2;
         loop {
             dst_rel = format!("{tf}/{stem}-{k}{ext}");
-            dst = root.join(&dst_rel);
-            if !dst.exists() { break; }
+            dst = abs_for_rel(&root, &dst_rel);
+            if !dst.exists() && !rel_taken(conn, pf.workspace_id, &dst_rel, file_id)? {
+                break;
+            }
             k += 1;
         }
-    }
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)?;
     }
     std::fs::rename(&src, &dst)?;
     let mtime = std::fs::metadata(&dst).ok().and_then(|m| mtime_str(&m));
@@ -1075,6 +1346,16 @@ pub fn move_file(conn: &Connection, file_id: i64, target_folder: &str) -> Result
     let _ = crate::services::search::index_file(conn, file_id);
     let _ = write_activity(conn, task_id, "移动文件", &dst_rel);
     physical_file_by_id(conn, file_id)
+}
+
+/// 目标相对路径是否已被其他文件记录占用（含 missing 记录，避免 rename 覆盖后 DB 冲突）。
+fn rel_taken(conn: &Connection, workspace_id: i64, rel: &str, exclude_file_id: i64) -> Result<bool> {
+    let taken: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM physical_file WHERE workspace_id=?1 AND relative_path=?2 AND id<>?3)",
+        params![workspace_id, rel, exclude_file_id],
+        |r| r.get(0),
+    )?;
+    Ok(taken)
 }
 
 /// S5：删除文件记录 + 其版本(file_id 匹配) + 孤儿 blob 清理；文档因此无 active 文件则移除文档。
@@ -1121,9 +1402,9 @@ fn trash_file(abs: &Path) -> bool {
     std::fs::remove_file(abs).is_ok()
 }
 
-/// S5：新建文件。在任务主工作目录的模板文件夹（缺省根）创建，文件名清洗，同名 CONFLICT。
-/// 按扩展名生成内容（.docx/.xlsx 最小合法 OOXML；.md/.txt 写 content；其它空）。
-/// 创建后复用扫描自动版本逻辑入库 + 生成初始版本，返回 PhysicalFile。
+/// S5：新建文件。可建在任务主工作目录的任意已存在目录（自定义/嵌套）或根（folder 缺省/空）。
+/// 模板目录（01~04）缺省不存在时保留自动创建兼容；自定义目录必须已存在且不得越界/穿越/落在 99-历史版本。
+/// 文件名清洗，同名 CONFLICT；按扩展名生成内容；创建后复用扫描自动版本逻辑入库 + 生成初始版本。
 pub fn create_file(
     conn: &Connection,
     task_id: i64,
@@ -1131,25 +1412,21 @@ pub fn create_file(
     name: &str,
     content: Option<&str>,
 ) -> Result<PhysicalFile> {
-    const FOLDERS: [&str; 4] = ["01-任务要求", "02-参考资料", "03-过程材料", "04-正式成果"];
     let ws = workspace::primary_for_task(conn, task_id)?
         .ok_or_else(|| AppError::NotFound("任务未绑定工作目录".into()))?;
     let root = PathBuf::from(&ws.root_path);
     if !root.exists() {
         return Err(AppError::NotFound(format!("工作目录不存在：{}", ws.root_path)));
     }
-    let folder_clean = match folder.map(|f| f.trim()).filter(|f| !f.is_empty()) {
-        None => "",
-        Some(f) => {
-            if !FOLDERS.contains(&f) {
-                return Err(AppError::InvalidArg("folder 须为模板文件夹之一（01-任务要求/02-参考资料/03-过程材料/04-正式成果）或缺省".into()));
-            }
-            f
-        }
-    };
+    let folder_clean = validate_rel_folder(folder.unwrap_or(""))?.unwrap_or_default();
+    let root_canon = std::fs::canonicalize(&root)
+        .map_err(|_| AppError::NotFound(format!("工作目录不存在：{}", ws.root_path)))?;
+    if !folder_clean.is_empty() {
+        resolve_existing_folder(&ws.root_path, &root_canon, &folder_clean, true)?;
+    }
     let clean_name = sanitize_filename(name)?;
     let rel = if folder_clean.is_empty() { clean_name.clone() } else { format!("{folder_clean}/{clean_name}") };
-    let abs = root.join(&rel);
+    let abs = abs_for_rel(&ws.root_path, &rel);
     if abs.exists() {
         return Err(AppError::Conflict(format!("同名文件已存在：{rel}")));
     }
@@ -1160,9 +1437,6 @@ pub fn create_file(
     )?;
     if dup {
         return Err(AppError::Conflict(format!("同名文件已存在：{rel}")));
-    }
-    if let Some(parent) = abs.parent() {
-        std::fs::create_dir_all(parent)?;
     }
     write_new_file_content(&abs, content)?;
 

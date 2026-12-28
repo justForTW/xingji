@@ -25,6 +25,7 @@ import type {
   ErrorCode,
   ExportFormat,
   FilesChangedEvent,
+  FolderInfo,
   FolderStrategy,
   Grant,
   GrantMode,
@@ -113,11 +114,18 @@ interface MockExport {
   filter: { topicId?: number | null; from?: string; to?: string; status?: TaskStatus }
 }
 
+/** v0.5.3：自定义（含嵌套）文件夹记录；01~04 模板目录按工作目录隐式存在，不在此存储。 */
+interface MockFolder {
+  workspaceId: number
+  path: string
+}
+
 interface MockDb {
   config: AppConfig
   topics: Topic[]
   tasks: Task[]
   workspaces: Workspace[]
+  folders: MockFolder[]
   physicalFiles: PhysicalFile[]
   documents: Document[]
   versions: Version[]
@@ -909,6 +917,7 @@ function seedDb(): MockDb {
     topics,
     tasks,
     workspaces,
+    folders: [],
     physicalFiles,
     documents,
     versions,
@@ -952,7 +961,12 @@ function seedDb(): MockDb {
 function load(): MockDb {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LS_KEY) : null
-    if (raw) return JSON.parse(raw) as MockDb
+    if (raw) {
+      const parsed = JSON.parse(raw) as MockDb
+      // 旧版本 localStorage 无 folders 字段：补齐为空数组，避免读取时报错
+      if (!Array.isArray(parsed.folders)) parsed.folders = []
+      return parsed
+    }
   } catch {
     /* ignore */
   }
@@ -1770,6 +1784,89 @@ function taskTreeIds(rootId: number): number[] {
 
 // —— S6：文件移动/删除/自动版本辅助 ——
 const TARGET_FOLDERS = ['01-任务要求', '02-参考资料', '03-过程材料', '04-正式成果'] as const
+const HISTORY_FOLDER = '99-历史版本'
+
+/** 工作目录内所有可选文件夹（01~04 模板 + 自定义/嵌套；按需去重不重复）。 */
+function folderPaths(wsId: number): string[] {
+  const custom = db.folders.filter((f) => f.workspaceId === wsId).map((f) => f.path)
+  return [...TARGET_FOLDERS, ...custom]
+}
+function folderExists(wsId: number, path: string): boolean {
+  return folderPaths(wsId).includes(path)
+}
+/** 相对路径的顶层目录（与后端 PhysicalFile.folder 一致；根文件为 ''）。 */
+function topFolderOf(rel: string): string {
+  const i = rel.indexOf('/')
+  return i < 0 ? '' : rel.slice(0, i)
+}
+/** 相对路径的直接父目录（根为 ''）。拖放判同目录 / 定位 / 版本副本应使用它，而非顶层 folder。 */
+function parentFolderOf(rel: string): string {
+  const i = rel.lastIndexOf('/')
+  return i < 0 ? '' : rel.slice(0, i)
+}
+function folderNameOf(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+/** 与后端同规则的文件夹名/路径校验；抛 Error（由调用方转 INVALID_ARG）。 */
+class FolderArgError extends Error {}
+const FOLDER_FORBIDDEN = /[/\\<>:"|?*\u0000-\u001f\u007f]/
+
+function validateFolderSegment(seg: string): void {
+  if (seg.trim() !== seg) throw new FolderArgError('文件夹名称不能以空格开头或结尾')
+  if (seg.endsWith('.')) throw new FolderArgError('文件夹名称不能以点结尾')
+  if (FOLDER_FORBIDDEN.test(seg)) throw new FolderArgError(`文件夹名称含非法字符：${seg}`)
+}
+
+/** 校验新建文件夹名称：拒绝 . / .. / 隐藏 / 99-历史版本 / 尾随点或空格 / 非法字符；返回 trim 后名称。 */
+function validateFolderName(name: string): string {
+  if (name.trimEnd() !== name) throw new FolderArgError('文件夹名称不能以空格结尾')
+  const trimmed = name.trim()
+  if (!trimmed) throw new FolderArgError('文件夹名称不能为空')
+  if (trimmed === '.' || trimmed === '..') throw new FolderArgError('文件夹名称不能为 . 或 ..')
+  if (trimmed.startsWith('.')) throw new FolderArgError('文件夹名称不能以 . 开头（隐藏目录）')
+  if (trimmed === HISTORY_FOLDER) throw new FolderArgError('不能在 99-历史版本 中创建文件夹')
+  validateFolderSegment(trimmed)
+  return trimmed
+}
+
+/** 校验 `folder` 入参（`/` 分隔相对路径；空串 = 根）；拒绝绝对路径/穿越/隐藏/99-历史版本/反斜杠。 */
+function normalizeFolderPath(input: string): string {
+  const trimmed = input.trim()
+  if (!trimmed) return ''
+  if (/^[/\\~]/.test(trimmed)) throw new FolderArgError('文件夹路径不得为绝对路径')
+  if (trimmed.includes('\\')) throw new FolderArgError('文件夹路径须使用 / 分隔，不得含反斜杠')
+  const noTrail = trimmed.replace(/\/+$/, '')
+  if (!noTrail) throw new FolderArgError('文件夹路径非法')
+  const parts: string[] = []
+  for (const seg of noTrail.split('/')) {
+    if (!seg) throw new FolderArgError('文件夹路径含空目录名')
+    if (seg === '.' || seg === '..') throw new FolderArgError('文件夹路径不得含 . 或 ..')
+    if (seg.startsWith('.')) throw new FolderArgError('不能使用隐藏文件夹（以 . 开头）')
+    if (seg === HISTORY_FOLDER) throw new FolderArgError('不能在 99-历史版本 中操作文件夹')
+    validateFolderSegment(seg)
+    parts.push(seg)
+  }
+  return parts.join('/')
+}
+
+/** 目录排序：01~04 自然在前，其余按名；父目录在子目录前（与后端 list_folders 一致）。 */
+function compareFolderPath(a: string, b: string): number {
+  const ac = a.split('/')
+  const bc = b.split('/')
+  for (let i = 0; i < Math.min(ac.length, bc.length); i++) {
+    const ra = (TARGET_FOLDERS as readonly string[]).indexOf(ac[i])
+    const rb = (TARGET_FOLDERS as readonly string[]).indexOf(bc[i])
+    if (ra !== -1 || rb !== -1) {
+      if (ra === -1) return 1
+      if (rb === -1) return -1
+      if (ra !== rb) return ra - rb
+    } else if (ac[i] !== bc[i]) {
+      return ac[i] < bc[i] ? -1 : 1
+    }
+  }
+  return ac.length - bc.length
+}
 
 /**
  * 手动「生成文件」副本判定（与后端 is_generated_copy 对齐，并覆盖手动标签）：
@@ -3025,14 +3122,64 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const taskId = Number(args.taskId)
       const ws = workspaceOfTask(taskId)
       if (!ws) return ok<PhysicalFile[]>([])
-      const folder = args.folder ? String(args.folder) : ''
+      const folder = args.folder ? String(args.folder).trim().replace(/\/+$/, '') : ''
       const q = args.query ? String(args.query).trim().toLowerCase() : ''
       const includeMissing = args.includeMissing === true
       let list = db.physicalFiles.filter((f) => f.workspaceId === ws.id)
-      if (folder && folder !== '全部' && folder !== '全部文件') list = list.filter((f) => f.folder === folder)
+      // v0.5.3：按「完整目录路径 + /」前缀过滤（支持嵌套，含子孙文件）；`2027` 不误匹配 `2027年/…`
+      if (folder && folder !== '全部' && folder !== '全部文件') {
+        list = list.filter((f) => f.relativePath.startsWith(`${folder}/`))
+      }
       if (q) list = list.filter((f) => f.name.toLowerCase().includes(q))
       list = [...list].sort((a, b) => b.mtime.localeCompare(a.mtime))
       return ok(includeMissing ? list : list.filter((f) => f.state === 'active'))
+    }
+
+    case 'list_folders': {
+      const taskId = Number(args.taskId)
+      const ws = workspaceOfTask(taskId)
+      if (!ws) return ok<FolderInfo[]>([])
+      const files = db.physicalFiles.filter((f) => f.workspaceId === ws.id)
+      const out: FolderInfo[] = folderPaths(ws.id).map((path) => ({
+        path,
+        name: folderNameOf(path),
+        depth: path.split('/').length - 1,
+        count: files.filter((f) => f.relativePath.startsWith(`${path}/`)).length,
+      }))
+      out.sort((a, b) => compareFolderPath(a.path, b.path))
+      return ok(out)
+    }
+
+    case 'create_folder': {
+      const taskId = Number(args.taskId)
+      const ws = workspaceOfTask(taskId)
+      if (!ws) return err('NOT_FOUND', '任务未绑定工作目录')
+      let name: string
+      let parent: string
+      try {
+        name = validateFolderName(String(args.name ?? ''))
+        parent = normalizeFolderPath(args.parent != null ? String(args.parent) : '')
+      } catch (e) {
+        return err('INVALID_ARG', e instanceof Error ? e.message : String(e))
+      }
+      if (parent && !folderExists(ws.id, parent)) {
+        return err('INVALID_ARG', `父文件夹不存在：${parent}`)
+      }
+      const path = parent ? `${parent}/${name}` : name
+      if (
+        folderExists(ws.id, path) ||
+        db.physicalFiles.some((f) => f.workspaceId === ws.id && f.relativePath === path)
+      ) {
+        return err('CONFLICT', `文件夹已存在：${path}`)
+      }
+      db.folders.push({ workspaceId: ws.id, path })
+      save()
+      return ok<FolderInfo>({
+        path,
+        name,
+        depth: parent ? parent.split('/').length : 0,
+        count: 0,
+      })
     }
 
     case 'get_watch_status': {
@@ -4157,6 +4304,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       // 清理任务及其子任务的数据库记录与绑定（磁盘文件仅在 deleteFiles=true 时随主工作目录移除；mock 不触达文件系统）
       db.tasks = db.tasks.filter((t) => !idSet.has(t.id))
       db.workspaces = db.workspaces.filter((w) => !idSet.has(w.taskId))
+      db.folders = db.folders.filter((f) => !wsIds.has(f.workspaceId))
       db.physicalFiles = db.physicalFiles.filter((f) => !wsIds.has(f.workspaceId))
       db.documents = db.documents.filter((d) => !docIds.has(d.id))
       db.versions = db.versions.filter((v) => !docIds.has(v.documentId))
@@ -4175,9 +4323,15 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const ws = workspaceOfTask(taskId)
       if (!ws) return err('NOT_FOUND', '任务未绑定工作目录')
       const rawFolder = args.folder != null ? String(args.folder).trim() : ''
-      const folder = rawFolder === '根目录' || rawFolder === '/' ? '' : rawFolder
-      if (folder !== '' && !(TARGET_FOLDERS as readonly string[]).includes(folder)) {
-        return err('INVALID_ARG', `目标文件夹不合法：${rawFolder}`)
+      // 空 / 缺省 = 根目录；否则必须为 root 内已存在目录（01~04 模板或自定义/嵌套，与后端一致）
+      let folder = ''
+      try {
+        folder = normalizeFolderPath(rawFolder === '根目录' ? '' : rawFolder)
+      } catch (e) {
+        return err('INVALID_ARG', e instanceof Error ? e.message : String(e))
+      }
+      if (folder && !folderExists(ws.id, folder)) {
+        return err('INVALID_ARG', `目标文件夹不存在：${folder}`)
       }
       let name = String(args.name ?? '').trim()
       if (!name) return err('INVALID_ARG', '文件名非法或为空')
@@ -4200,7 +4354,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         documentId: null,
         workspaceId: ws.id,
         relativePath,
-        folder,
+        folder: topFolderOf(relativePath),
         name,
         ext,
         size,
@@ -4252,13 +4406,21 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const f = fileById(Number(args.fileId))
       if (!f) return err('NOT_FOUND', '文件不存在')
       if (f.state === 'missing') return err('VALIDATION', '文件缺失，无法移动')
-      const targetFolder = String(args.targetFolder ?? '').trim()
-      if (!(TARGET_FOLDERS as readonly string[]).includes(targetFolder)) {
-        return err('INVALID_ARG', `目标文件夹不合法：${targetFolder}（仅支持 01-任务要求 / 02-参考资料 / 03-过程材料 / 04-正式成果）`)
+      const rawTarget = String(args.targetFolder ?? '').trim()
+      let targetFolder = ''
+      try {
+        targetFolder = normalizeFolderPath(rawTarget)
+      } catch (e) {
+        return err('INVALID_ARG', e instanceof Error ? e.message : String(e))
       }
+      if (!targetFolder) return err('INVALID_ARG', '目标文件夹不能为空')
       const ws = db.workspaces.find((w) => w.id === f.workspaceId)
       if (!ws) return err('NOT_FOUND', '工作目录不存在')
-      if (f.folder === targetFolder) return ok(f)
+      if (!folderExists(ws.id, targetFolder)) {
+        return err('INVALID_ARG', `目标文件夹不存在：${targetFolder}`)
+      }
+      // 同目录幂等：必须比较 relativePath 的直接父目录（嵌套文件的顶层 folder 不可靠）
+      if (parentFolderOf(f.relativePath) === targetFolder) return ok(f)
       const oldRel = f.relativePath
       let newRel = `${targetFolder}/${f.name}`
       // 与后端一致：目标目录存在同名文件时自动追加 -2/-3… 序号，不报 CONFLICT
@@ -4273,8 +4435,8 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
         newRel = `${targetFolder}/${stem}-${k}${ext}`
       }
       // 在工作目录内移动：更新 relativePath/folder，保留 document_id（归组关系不变）；同步该文件版本来源路径
-      f.folder = targetFolder
       f.relativePath = newRel
+      f.folder = topFolderOf(newRel)
       for (const v of db.versions) {
         const belongs = v.fileId === f.id || (f.documentId != null && v.documentId === f.documentId && v.sourcePath === oldRel)
         if (belongs && (v.sourcePath === oldRel || v.fileId === f.id)) v.sourcePath = newRel
@@ -4347,7 +4509,8 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       const ws = db.workspaces.find((w) => w.id === src!.workspaceId)
       if (!ws) return err('NOT_FOUND', '工作目录不存在')
       const now = nowStamp()
-      const dir = src.folder
+      // 版本副本生成在源文件「当前所在目录」（嵌套文件用 relativePath 父目录，不能只看顶层 folder）
+      const dir = parentFolderOf(src.relativePath)
       const ext = src.ext ? `.${src.ext}` : ''
       const stem = src.ext && src.name.toLowerCase().endsWith(`.${src.ext}`)
         ? src.name.slice(0, -(src.ext.length + 1))
@@ -4390,7 +4553,7 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
           documentId: null,
           workspaceId: ws.id,
           relativePath: rel,
-          folder: dir,
+          folder: topFolderOf(rel),
           name: genName,
           ext: src.ext,
           size: v.size,
@@ -4443,13 +4606,13 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
                 }
                 n += 1
               }
-              psrc.folder = dir
               psrc.relativePath = destRel
+              psrc.folder = topFolderOf(destRel)
               psrc.name = destName
             }
           } else {
-            psrc.folder = dir
             psrc.relativePath = destRel
+            psrc.folder = topFolderOf(destRel)
             psrc.name = destName
           }
           previousMoved = `${ws.rootPath}/${destRel}`

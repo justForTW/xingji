@@ -15,8 +15,19 @@ const props = withDefaults(
     draggingId?: number | null
     /** 单击文件名时的动作：preview（文件中心，逐文件预览）| open | none（默认，保持只读） */
     nameClick?: 'preview' | 'open' | 'none'
+    /** v0.5.3：是否提供「移动到文件夹…」（由页面注入目标目录后启用；默认关闭以保持旧调用方无副作用） */
+    movable?: boolean
+    /** v0.5.3：空目录空态的操作按钮文案（如「查看全部文件」）；不传则仅展示原空态 */
+    emptyActionLabel?: string
   }>(),
-  { selectable: false, selectedIds: () => [], draggingId: null, nameClick: 'none' },
+  {
+    selectable: false,
+    selectedIds: () => [],
+    draggingId: null,
+    nameClick: 'none',
+    movable: false,
+    emptyActionLabel: '',
+  },
 )
 const emit = defineEmits<{
   (e: 'open', file: PhysicalFile): void
@@ -25,6 +36,8 @@ const emit = defineEmits<{
   (e: 'versions', file: PhysicalFile): void
   (e: 'ungroup', file: PhysicalFile): void
   (e: 'delete', file: PhysicalFile): void
+  (e: 'move', file: PhysicalFile): void
+  (e: 'empty-action'): void
   (e: 'drag-start', file: PhysicalFile): void
   (e: 'drag-end'): void
   (e: 'toggle', fileId: number, checked: boolean, range?: boolean): void
@@ -108,7 +121,7 @@ const menuEl = ref<HTMLElement | null>(null)
 const menuPos = reactive({ top: 0, left: 0 })
 const menuFile = computed(() => props.files.find((f) => f.id === openId.value) ?? null)
 const MENU_WIDTH = 172
-const MENU_EST_HEIGHT = 152
+const MENU_EST_HEIGHT = 188
 let lastTrigger: HTMLButtonElement | null = null
 
 function placeMenu(trigger: HTMLElement) {
@@ -201,12 +214,13 @@ function onMenuKeydown(e: KeyboardEvent) {
   }
 }
 
-type MoreAction = 'locate' | 'ungroup' | 'delete'
+type MoreAction = 'locate' | 'move' | 'ungroup' | 'delete'
 function runMore(action: MoreAction) {
   const f = menuFile.value
   if (!f) return
   closeMore(false)
   if (action === 'locate') emit('locate', f)
+  else if (action === 'move') emit('move', f)
   else if (action === 'ungroup') emit('ungroup', f)
   else emit('delete', f)
 }
@@ -368,7 +382,16 @@ onBeforeUnmount(() => {
       v-if="files.length === 0"
       title="当前目录暂无文件"
       hint="可新建文件，或用「关联文件夹」绑定目录后刷新扫描"
-    />
+    >
+      <button
+        v-if="props.emptyActionLabel"
+        type="button"
+        class="ghost empty-action"
+        @click="emit('empty-action')"
+      >
+        {{ props.emptyActionLabel }}
+      </button>
+    </EmptyState>
 
     <Teleport to="body">
       <div
@@ -385,6 +408,17 @@ onBeforeUnmount(() => {
         <button type="button" class="more-item" role="menuitem" tabindex="-1" @click="runMore('locate')">
           <AppIcon name="folder-open" :size="15" />
           <span>定位所在目录</span>
+        </button>
+        <button
+          v-if="props.movable && menuFile.state === 'active'"
+          type="button"
+          class="more-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="runMore('move')"
+        >
+          <AppIcon name="folder" :size="15" />
+          <span>移动到文件夹…</span>
         </button>
         <button
           v-if="menuFile.documentId != null"
@@ -675,6 +709,9 @@ tr.missing .op {
   height: 1px;
   margin: 4px 6px;
   background: var(--border-faint);
+}
+.empty-action {
+  margin-top: 8px;
 }
 
 /* ≤760：收紧次要信息列，让文件表在窄屏只做横向滚动不挤压操作 */

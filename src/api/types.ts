@@ -180,6 +180,13 @@ export interface CreateFileInput {
   content?: string
 }
 
+/** create_folder 入参（v0.5.3）：parent 缺省 = 根下；否则为已存在父文件夹的完整相对路径（用于嵌套）。 */
+export interface CreateFolderInput {
+  taskId: number
+  parent?: string
+  name: string
+}
+
 /** files://changed 事件 payload（watcher 补扫后推送；前端据此刷新文件/文档/版本）。 */
 export interface FilesChangedEvent {
   workspaceId: number | null
@@ -230,6 +237,14 @@ export interface PhysicalFile {
   state: FileState
   currentVersionLabel: string | null
   createdAt: string
+}
+
+/** v0.5.3：工作目录真实文件夹（自定义 / 嵌套 / 空目录）。path 为 `/` 分隔相对路径；depth 根下第一层为 0；count 含子孙文件（与 includeMissing=true 一致）。 */
+export interface FolderInfo {
+  path: string
+  name: string
+  depth: number
+  count: number
 }
 
 export interface Document {

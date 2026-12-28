@@ -5,6 +5,10 @@ import AppIcon from './AppIcon.vue'
 export interface FolderItem {
   key: string
   label: string
+  /** v0.5.3：嵌套层级（根下第一层 0）；用于缩进显示 */
+  depth?: number
+  /** v0.5.3：该目录文件计数（含子孙；来自 list_folders） */
+  count?: number
 }
 
 const props = withDefaults(
@@ -14,13 +18,17 @@ const props = withDefaults(
     dragging?: boolean
     /** 各目录文件计数（未知时可省略，仅作辅助信息，不影响选择/拖放） */
     counts?: Record<string, number> | null
+    /** v0.5.3：是否显示头部「新建文件夹」按钮（默认 false，供 TaskDetail 等旧调用方保持无副作用） */
+    canCreate?: boolean
   }>(),
-  { dragging: false, counts: null },
+  { dragging: false, counts: null, canCreate: false },
 )
 const emit = defineEmits<{
   (e: 'select', key: string): void
-  /** S6：文件行拖放到模板文件夹（01~04）→ 移动归类 */
+  /** S6：文件行拖放到任意文件夹（模板 / 自定义 / 嵌套）→ 移动归类 */
   (e: 'drop-file', folder: string): void
+  /** v0.5.3：头部「新建文件夹」→ 由页面打开新建文件夹弹窗 */
+  (e: 'create-folder'): void
 }>()
 
 const dragOverKey = ref<string | null>(null)
@@ -29,7 +37,7 @@ function canDrop(f: FolderItem): boolean {
   return f.key !== '全部'
 }
 function countOf(f: FolderItem): number | null {
-  const n = props.counts?.[f.key]
+  const n = typeof f.count === 'number' ? f.count : props.counts?.[f.key]
   return typeof n === 'number' ? n : null
 }
 function onDragOver(f: FolderItem, e: DragEvent) {
@@ -53,7 +61,16 @@ function onDrop(f: FolderItem, e: DragEvent) {
   <nav class="tree" :class="{ dragging: props.dragging }" aria-label="工作目录">
     <div class="tree-head">
       <span class="tree-title">工作目录</span>
-      <span class="tree-hint">拖拽文件可归类</span>
+      <button
+        v-if="props.canCreate"
+        type="button"
+        class="tree-add"
+        aria-label="新建文件夹"
+        title="新建文件夹"
+        @click="emit('create-folder')"
+      >
+        <AppIcon name="plus" :size="14" />
+      </button>
     </div>
     <div v-if="props.dragging" class="drop-hint">拖到下方文件夹即可移动归类</div>
     <button
@@ -61,6 +78,9 @@ function onDrop(f: FolderItem, e: DragEvent) {
       :key="f.key"
       type="button"
       :data-folder="f.key"
+      :data-depth="f.depth ?? 0"
+      :title="f.key"
+      :style="{ paddingLeft: 11 + (f.depth ?? 0) * 15 + 'px' }"
       :class="{
         active: active === f.key,
         droppable: canDrop(f),
@@ -118,6 +138,8 @@ function onDrop(f: FolderItem, e: DragEvent) {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
+  white-space: nowrap;
+  flex: none;
 }
 .tree-hint {
   color: var(--text-dim);
@@ -125,6 +147,31 @@ function onDrop(f: FolderItem, e: DragEvent) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.tree .tree-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+  box-shadow: none;
+}
+.tree .tree-add:hover {
+  border-color: var(--holo-border-strong);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+.tree .tree-add:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .drop-hint {
   margin: 0 4px 6px;

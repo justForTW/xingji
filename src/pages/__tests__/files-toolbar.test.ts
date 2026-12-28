@@ -114,7 +114,7 @@ describe('v0.5.1 文件中心 —— 工具栏图标化与「整理与更多」�
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(trigger.getAttribute('aria-controls')).toBe('files-arrange-menu')
     const items = [...menu!.querySelectorAll('[role="menuitem"]')]
-    expect(items.map((b) => (b.textContent ?? '').trim())).toEqual(['归组建议'])
+    expect(items.map((b) => (b.textContent ?? '').trim())).toEqual(['归组建议', '新建文件夹'])
     expect(document.activeElement).toBe(items[0])
 
     // Esc 收起并把焦点还给触发按钮

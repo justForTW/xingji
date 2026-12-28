@@ -3,8 +3,8 @@ use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CalendarTask, ChatJob,
-    CreateTaskInput, DeleteFileResult, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
-        GroupChange, GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
+    CreateTaskInput, DeleteFileResult, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, FolderInfo,
+    Grant, GroupChange, GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
     GeneratedVersionFile, OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
     Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
     TaskDetail, TaskResult, TestResult, TimelineResult, TimelineTask, Topic, UpdateTaskInput,
@@ -339,6 +339,25 @@ pub fn list_files(
             limit,
             offset,
         )
+    })
+}
+
+/// v0.5.3：工作目录真实文件夹（自定义 / 嵌套 / 空目录）+ 计数。
+#[command(rename_all = "camelCase")]
+pub fn list_folders(state: State<Db>, task_id: i64) -> CmdResult<Vec<FolderInfo>> {
+    handle(&state, |c| services::file::list_folders(c, task_id))
+}
+
+/// v0.5.3：新建文件夹（parent=None → 根下；否则嵌套在已存在父目录下）。
+#[command(rename_all = "camelCase")]
+pub fn create_folder(
+    state: State<Db>,
+    task_id: i64,
+    parent: Option<String>,
+    name: String,
+) -> CmdResult<FolderInfo> {
+    handle(&state, |c| {
+        services::file::create_folder(c, task_id, parent.as_deref(), &name)
     })
 }
 

@@ -17,6 +17,7 @@ import type {
   CmdResult,
   CorrectActivityInput,
   CreateFileInput,
+  CreateFolderInput,
   CreateSessionInput,
   CreateTaskInput,
   CreateTopicInput,
@@ -29,6 +30,7 @@ import type {
   ExportTasksInput,
   ExportTasksResult,
   FilesChangedEvent,
+  FolderInfo,
   GenerateVersionFileResult,
   Grant,
   GrantRootInput,
@@ -173,6 +175,8 @@ export const client = {
   // ===== S2：文件与版本 =====
   scan_workspace: (taskId: number) => call<JobHandle>('scan_workspace', { taskId }),
   list_files: (input: ListFilesInput) => call<PhysicalFile[]>('list_files', cleanArgs(input)),
+  list_folders: (taskId: number) => call<FolderInfo[]>('list_folders', { taskId }),
+  create_folder: (input: CreateFolderInput) => call<FolderInfo>('create_folder', cleanArgs(input)),
   create_file: (input: CreateFileInput) => call<PhysicalFile>('create_file', cleanArgs(input)),
   move_file: (fileId: number, targetFolder: string) =>
     call<PhysicalFile>('move_file', { fileId, targetFolder }),

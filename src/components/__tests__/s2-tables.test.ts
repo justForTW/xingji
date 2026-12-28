@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import FileTable from '@/components/FileTable.vue'
+import FolderTree from '@/components/FolderTree.vue'
 import VersionTable from '@/components/VersionTable.vue'
 import type { PhysicalFile, Version } from '@/api/types'
 
@@ -130,6 +131,135 @@ describe('FileTable 文件表', () => {
     expect(wrapper.emitted('locate')).toBeTruthy()
     expect(wrapper.emitted('locate')![0]).toEqual([file()])
     wrapper.unmount()
+  })
+
+  it('v0.5.3：「更多」菜单 movable 时新增「移动到文件夹…」并 emit move；缺失文件/未启用 movable 不出现', async () => {
+    const active = file()
+    const missing = file({ id: 2, name: '缺失文件.docx', ext: 'docx', state: 'missing', hash: null })
+    const wrapper = mount(FileTable, {
+      props: { files: [active, missing], basePath: '/root', movable: true },
+      attachTo: document.body,
+    })
+    const rows = wrapper.findAll('tbody tr')
+    await rows[0].find('button[aria-haspopup="menu"]').trigger('click')
+    await flushPromises()
+    const items = [...document.querySelectorAll('.file-more-menu [role="menuitem"]')]
+    expect(items.map((b) => (b.textContent ?? '').trim())).toEqual([
+      '定位所在目录',
+      '移动到文件夹…',
+      '删除文件…',
+    ])
+    const move = items.find((b) => (b.textContent ?? '').includes('移动到文件夹')) as HTMLButtonElement
+    move.click()
+    await flushPromises()
+    expect(wrapper.emitted('move')).toBeTruthy()
+    expect(wrapper.emitted('move')![0]).toEqual([active])
+    expect(document.querySelector('.file-more-menu')).toBeNull()
+
+    // 缺失文件（不可拖放/不能作为移动源）：仅有「定位所在目录」，无「移动到文件夹…」
+    await rows[1].find('button[aria-haspopup="menu"]').trigger('click')
+    await flushPromises()
+    expect(
+      [...document.querySelectorAll('.file-more-menu [role="menuitem"]')].map((b) => (b.textContent ?? '').trim()),
+    ).toEqual(['定位所在目录'])
+    wrapper.unmount()
+
+    // 旧调用方未传 movable：菜单项保持原样（无「移动到文件夹…」）
+    const plain = mount(FileTable, {
+      props: { files: [active], basePath: '/root' },
+      attachTo: document.body,
+    })
+    await plain.find('button[aria-haspopup="menu"]').trigger('click')
+    await flushPromises()
+    expect(
+      [...document.querySelectorAll('.file-more-menu [role="menuitem"]')].map((b) => (b.textContent ?? '').trim()),
+    ).toEqual(['定位所在目录', '删除文件…'])
+    plain.unmount()
+  })
+
+  it('v0.5.3：空目录空态可带「查看全部文件」操作（emit empty-action）；不传则沿用原空态', async () => {
+    const empty = mount(FileTable, {
+      props: { files: [], basePath: '/root', emptyActionLabel: '查看全部文件' },
+    })
+    expect(empty.find('.emptystate').exists()).toBe(true)
+    expect(empty.find('.emptystate').text()).toContain('当前目录暂无文件')
+    const btn = empty.find('.emptystate button')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toBe('查看全部文件')
+    await btn.trigger('click')
+    expect(empty.emitted('empty-action')).toHaveLength(1)
+    empty.unmount()
+
+    const plain = mount(FileTable, { props: { files: [], basePath: '/root' } })
+    expect(plain.find('.emptystate').exists()).toBe(true)
+    expect(plain.find('.emptystate button').exists()).toBe(false)
+    plain.unmount()
+  })
+})
+
+describe('FolderTree 目录树（v0.5.3 自定义 / 嵌套 / 空目录 / 新建）', () => {
+  const folders = [
+    { key: '全部', label: '全部文件' },
+    { key: '01-任务要求', label: '01-任务要求', depth: 0, count: 2 },
+    { key: '自定义目录', label: '自定义目录', depth: 0, count: 1 },
+    { key: '自定义目录/子目录', label: '子目录', depth: 1, count: 1 },
+    { key: '自定义目录/空目录', label: '空目录', depth: 1, count: 0 },
+  ]
+
+  it('按 depth 缩进并显示 count；空目录也渲染、可选、可拖放；「全部」不可拖放', async () => {
+    const wrapper = mount(FolderTree, {
+      props: { folders, active: '全部', canCreate: true, counts: { 全部: 3 } },
+    })
+    // 动态目录（非硬编码 01~04）：自定义/嵌套/空目录都渲染
+    expect(wrapper.findAll('.tree button[data-folder]').map((b) => b.attributes('data-folder'))).toEqual([
+      '全部',
+      '01-任务要求',
+      '自定义目录',
+      '自定义目录/子目录',
+      '自定义目录/空目录',
+    ])
+    // 计数：优先条目 count；「全部」可用 counts
+    expect(wrapper.find('[data-folder="01-任务要求"] .count').text()).toBe('2')
+    expect(wrapper.find('[data-folder="自定义目录/空目录"] .count').text()).toBe('0')
+    expect(wrapper.find('[data-folder="全部"] .count').text()).toBe('3')
+
+    const top = wrapper.find('[data-folder="自定义目录"]').element as HTMLElement
+    const child = wrapper.find('[data-folder="自定义目录/子目录"]').element as HTMLElement
+    const empty = wrapper.find('[data-folder="自定义目录/空目录"]')
+    expect(wrapper.find('[data-folder="自定义目录/子目录"]').attributes('data-depth')).toBe('1')
+    expect(parseInt(child.style.paddingLeft, 10)).toBeGreaterThan(parseInt(top.style.paddingLeft, 10))
+    expect(empty.find('.count').text()).toBe('0')
+
+    await empty.trigger('click')
+    expect(wrapper.emitted('select')![0]).toEqual(['自定义目录/空目录'])
+    await empty.trigger('dragover')
+    expect(empty.classes()).toContain('dragover')
+    await empty.trigger('drop')
+    expect(wrapper.emitted('drop-file')![0]).toEqual(['自定义目录/空目录'])
+
+    // 全部文件不可作为拖放目标
+    const all = wrapper.find('[data-folder="全部"]')
+    await all.trigger('dragover')
+    expect(all.classes()).not.toContain('dragover')
+    await all.trigger('drop')
+    expect(wrapper.emitted('drop-file')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('头部「新建文件夹」图标按钮：aria-label/title，点击 emit create-folder；未启用 canCreate 不渲染', async () => {
+    const wrapper = mount(FolderTree, { props: { folders, active: '全部', canCreate: true } })
+    const add = wrapper.find('button[aria-label="新建文件夹"]')
+    expect(add.exists()).toBe(true)
+    expect(add.attributes('title')).toBe('新建文件夹')
+    expect(add.text().trim()).toBe('')
+    expect(add.find('.app-icon').exists()).toBe(true)
+    await add.trigger('click')
+    expect(wrapper.emitted('create-folder')).toHaveLength(1)
+    wrapper.unmount()
+
+    const plain = mount(FolderTree, { props: { folders, active: '全部' } })
+    expect(plain.find('button[aria-label="新建文件夹"]').exists()).toBe(false)
+    plain.unmount()
   })
 })
 

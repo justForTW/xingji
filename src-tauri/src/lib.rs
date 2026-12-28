@@ -104,6 +104,8 @@ pub fn run() {
             commands::open_path,
             commands::scan_workspace,
             commands::list_files,
+            commands::list_folders,
+            commands::create_folder,
             commands::move_file,
             commands::delete_file,
             commands::create_file,

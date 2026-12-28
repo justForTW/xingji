@@ -1,7 +1,15 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { client, errorMessage, subscribeJobProgress } from '@/api/client'
-import type { Document, GroupFilesInput, GroupSuggestion, JobStatus, PhysicalFile, WatchStatus } from '@/api/types'
+import type {
+  Document,
+  FolderInfo,
+  GroupFilesInput,
+  GroupSuggestion,
+  JobStatus,
+  PhysicalFile,
+  WatchStatus,
+} from '@/api/types'
 
 export interface ScanState {
   jobId: string
@@ -17,6 +25,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export const useFilesStore = defineStore('files', () => {
   const files = ref<PhysicalFile[]>([])
   const documents = ref<Document[]>([])
+  /** v0.5.3：目录树（后端 list_folders：真实目录 + 自定义/嵌套/空目录 + 计数） */
+  const folders = ref<FolderInfo[]>([])
   const watchStatus = ref<WatchStatus | null>(null)
   const loading = ref(false)
   const scanning = ref(false)
@@ -52,6 +62,22 @@ export const useFilesStore = defineStore('files', () => {
       error.value = errorMessage(e)
       throw e
     }
+  }
+
+  /** v0.5.3：拉取工作目录真实文件夹（含计数）；任务无工作目录时后端返回 []。 */
+  async function fetchFolders(taskId: number) {
+    error.value = null
+    try {
+      folders.value = await client.list_folders(taskId)
+    } catch (e) {
+      error.value = errorMessage(e)
+      throw e
+    }
+  }
+
+  /** v0.5.3：新建文件夹（parent 为空/缺省 → 根下；否则嵌套在已存在父目录下）。 */
+  async function createFolder(taskId: number, parent: string | undefined, name: string): Promise<FolderInfo> {
+    return await client.create_folder({ taskId, parent: parent || undefined, name })
   }
 
   async function getWatchStatus() {
@@ -111,6 +137,7 @@ export const useFilesStore = defineStore('files', () => {
   function clear() {
     files.value = []
     documents.value = []
+    folders.value = []
     error.value = null
     loading.value = false
   }
@@ -130,6 +157,7 @@ export const useFilesStore = defineStore('files', () => {
   return {
     files,
     documents,
+    folders,
     clear,
     watchStatus,
     loading,
@@ -138,6 +166,8 @@ export const useFilesStore = defineStore('files', () => {
     error,
     fetchFiles,
     fetchDocuments,
+    fetchFolders,
+    createFolder,
     getWatchStatus,
     scanWorkspace,
     groupFiles,

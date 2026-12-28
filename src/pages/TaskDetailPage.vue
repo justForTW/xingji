@@ -87,19 +87,16 @@ const RESULT_TYPE_OPTIONS: SelectOption[] = [
   { value: '技术文档', label: '技术文档', icon: 'tech' },
   { value: '其他', label: '其他', icon: 'other' },
 ]
-const FILE_FOLDERS = [
-  { key: '全部', label: '全部文件' },
-  { key: '01-任务要求', label: '01-任务要求' },
-  { key: '02-参考资料', label: '02-参考资料' },
-  { key: '03-过程材料', label: '03-过程材料' },
-  { key: '04-正式成果', label: '04-正式成果' },
-]
-
 const route = useRoute()
 const router = useRouter()
 const tasks = useTasksStore()
 const topics = useTopicsStore()
 const files = useFilesStore()
+/** v0.5.3：任务详情工作文件目录树与文件中心一致（含自定义/嵌套目录与计数）。 */
+const fileFolders = computed(() => [
+  { key: '全部', label: '全部文件' },
+  ...files.folders.map((f) => ({ key: f.path, label: f.name, depth: f.depth, count: f.count })),
+])
 const versions = useVersionsStore()
 const activities = useActivitiesStore()
 const archive = useArchiveStore()
@@ -290,6 +287,7 @@ function queryDocumentId(): number | null {
 async function loadS2() {
   const id = taskId.value
   await files.fetchFiles(id, undefined, undefined, true)
+  await files.fetchFolders(id).catch(() => undefined)
   await files.fetchDocuments(id)
   const wanted = queryDocumentId()
   const preferred = wanted != null ? files.documents.find((d) => d.id === wanted) : undefined
@@ -306,6 +304,7 @@ async function loadS3() {
 async function refreshFilesAuto() {
   const id = taskId.value
   await files.fetchFiles(id, fileFolder.value === '全部' ? undefined : fileFolder.value, undefined, true)
+  await files.fetchFolders(id).catch(() => undefined)
   await files.fetchDocuments(id)
   const wanted = docId.value
   if (wanted == null || !files.documents.some((d) => d.id === wanted)) {
@@ -1041,7 +1040,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
       <div v-else-if="activeTab === '工作文件'" class="filetab">
         <div v-if="detail.workspace" class="subgrid">
           <FolderTree
-            :folders="FILE_FOLDERS"
+            :folders="fileFolders"
             :active="fileFolder"
             :dragging="!!draggingFile"
             @select="fileFolder = $event"
