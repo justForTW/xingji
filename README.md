@@ -11,7 +11,8 @@
 ## 近期更新（v0.5.2 · 真机问题修复）
 - 修复周期总结「invalid args 'jobId' for command 'get_job'」：前端兼容 v0.4.1 `EnqueueResult`（数字 jobId + summaryId），按 `summaryId` 轮询 `get_period_summary` 状态；旧/mock `JobHandle` 仍兼容。
 - 修复 AI 侧栏第二轮/重启后续聊「session "3" already exists」：每轮新载体进程在 `session/query` 前先 `session/resume`；新增真实载体两轮 E2E 回归（`e2e_carrier --ignored` 通过）。
-- 测试：Rust 176 passed / 1 ignored；前端 65 文件 / 467 用例；build 零错；本地 `.app` 重建为 v0.5.2。详见 `docs/release/Release-v0.5.2.md`。
+- 修复 Windows CI 路径分隔符问题（相对路径统一 `/`、绝对路径反查 SQL 统一分隔符）：Windows 回归测试全过，CI 产出 `行迹_0.5.2_x64-setup.exe`（`~/Downloads/`）。
+- 测试：Rust 177 passed / 1 ignored；前端 65 文件 / 467 用例；build 零错；本地 `.app` 重建为 v0.5.2；CI run 52227028470 全绿。详见 `docs/release/Release-v0.5.2.md`。
 
 ## 近期更新（v0.5.1）
 - **前端视觉减法与交互精简**（按《前端视觉减法与交互精简》方案）：删除页面副标题/口号/操作提示/开发术语；版本中心同一版本对驱动 历史/AI 总结/红绿 diff，去重「最新/当前/关键」标签（当前+星标），自定义对比/全屏对比收为次级入口，就地 AI 提问；文件多选后批量条、列序 名称→版本→修改时间、图标化刷新/更多/AI；总结一行生成条+渐进范围筛选+正文优先+导出收纳；看板优先级分段+视图/导出图标化；Chat 重新生成移到回答旁；轨迹时间/类型优先。

@@ -21,6 +21,18 @@
   - 新增真实载体 E2E 回归（`src-tauri/tests/e2e_carrier.rs`，`#[ignore]`）：第一轮后**丢弃载体并新起第二进程**，同一 session id 续聊第二轮；`cargo test --test e2e_carrier -- --ignored` → **1 passed（5.72s）**（修复前该场景即 `already exists`）。
   - 现有测试：Rust 176 passed / 1 ignored；前端 65 文件 / 467 用例；`pnpm build` 零错。
 
+## 修复 3：Windows 构建一直没有 exe（GitHub Actions Windows job 自 v0.4.0 起失败）
+- **现象**：`gh release list` / Actions artifacts 没有 Windows 安装包；`build` workflow 的 Windows job 在「Backend regression tests (Windows)」失败，故 `nsis/*.exe`/`msi/*.msi` 从未产出。
+- **根因（两条，均为 Windows 路径分隔符）**：
+  1. 扫描/监听/生成副本写入 `physical_file.relative_path` 时保留了 Windows 的 `\`，而 `create_file`/`move_file`/SQL 拼接按 `/` 约定 → `create_file` 查不到扫描记录，`ac_v03_chat` 5 例报 `NotFound("新建文件 不存在")`。
+  2. Windows `std::fs::canonicalize` 返回 `\\?\C:\...`（反斜杠），而 SQL 用 `w.root_path || '/' || pf.relative_path` 拼 `/` → 绝对路径反查 `physical_file`（`file_id_by_abs` 等）匹配失败；`restore_overwrite` 因此没同步 `hash`，`ac_v03_version` 报 hash 断言失败。
+- **修复**：
+  - `file.rs`：`walk_dir` / `normalize_rel` 相对路径统一 `.replace(MAIN_SEPARATOR, "/")`；`version.rs` 生成副本/恢复映射同样规范化；新增 `rel_separator_tests` 单测。
+  - `file.rs` `file_id_by_abs_path`、`version.rs` `file_id_by_abs` / `physical_file_for_abs`：新增 `abs_compare_key`（统一 `/`），SQL 用 `replace(w.root_path, '\\', '/') || '/' || pf.relative_path` 比较。
+- **验证**：GitHub Actions run `52227028470` **全部成功**（Windows 回归测试 36 lib + 8 + 6 + 11 + 7 + 12 + 9 + 7；macOS job 成功）；Windows artifacts 产出 `nsis/行迹_0.5.2_x64-setup.exe`（132MB，已下载）。
+- **exe 位置**：`~/Downloads/行迹_0.5.2_x64-setup.exe`（另存 `Desktop/P/行迹安装包/v0.5.2/nsis/`）。CI 产物，未签名；SmartScreen 可能提示，属正常。
+- **本地测试**：Rust 全量 **177 passed / 1 ignored**（新增 rel_separator 1 例）；前端 65 文件 / 467 用例；`pnpm build` 零错。
+
 ## 回归范围
 - 周期总结：生成/重试/失败提示/历史刷新/取消与既有列表状态；真实后端与 mock 双路径。
 - AI 对话：全局侧栏与 ChatPage 均使用同一 `ProcessCarrier`，同会话多轮/重启后续聊恢复；新会话创建、取消、失败关闭不受影响。
