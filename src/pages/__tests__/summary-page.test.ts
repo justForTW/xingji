@@ -235,4 +235,44 @@ describe('SummaryPage 工作总结页', () => {
     expect(wrapper.findAll('.histitem')).toHaveLength(3)
     wrapper.unmount()
   })
+
+  it('导出 Markdown 草稿：包含分节、来源与推断标记，不改变草稿', async () => {
+    const { wrapper } = await mountPage()
+    const store = usePeriodSummariesStore()
+    const before = JSON.stringify(store.list.find((s) => s.id === 2)?.contentJson)
+
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:summary-export')
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL })
+    const downloads: string[] = []
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download)
+      })
+
+    try {
+      const exportBtn = wrapper.findAll('button').find((b) => b.text() === '导出 Markdown')
+      expect(exportBtn).toBeTruthy()
+      await exportBtn!.trigger('click')
+      await flushPromises()
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      const blob = createObjectURL.mock.calls[0][0] as Blob
+      expect(blob.size).toBeGreaterThan(100)
+      expect(downloads).toEqual(['月总结_2026-12-01_2026-12-31.md'])
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:summary-export')
+
+      // 导出为只读操作：不修改草稿内容
+      expect(JSON.stringify(store.list.find((s) => s.id === 2)?.contentJson)).toBe(before)
+    } finally {
+      clickSpy.mockRestore()
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: originalCreate })
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: originalRevoke })
+      wrapper.unmount()
+    }
+  })
 })

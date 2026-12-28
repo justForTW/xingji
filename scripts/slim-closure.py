@@ -61,7 +61,7 @@ def main() -> int:
     if not closure.is_dir():
         print(f"闭包不存在：{closure}", file=sys.stderr)
         return 1
-    target = args.platform
+    target = {"win-x64": "win32-x64"}.get(args.platform, args.platform)
     nm = closure / "node_modules"
     before = dir_size(closure)
     removed = []  # (path, size, reason)

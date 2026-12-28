@@ -60,8 +60,19 @@ function versionRow(wrapper: ReturnType<typeof mount>, label: string) {
 }
 
 async function clickGenerate(wrapper: ReturnType<typeof mount>, label: string) {
-  const row = versionRow(wrapper, label)
-  await row.findAll('button').find((b) => b.text() === '生成文件')!.trigger('click')
+  // 版本中心（左右分栏）：先点选版本历史行 → 右栏对目标版本「生成文件」
+  const pair = wrapper.find(`.vpair[data-to-label="${label}"]`)
+  if (pair.exists()) {
+    await pair.trigger('click')
+    for (let i = 0; i < 4; i++) await flushPromises()
+    const gen = wrapper.findAll('.vops button').find((b) => b.text() === '生成文件')
+    if (!gen) throw new Error(`右栏「生成文件」按钮未找到：${label}`)
+    await gen.trigger('click')
+  } else {
+    // 任务详情「文档版本」页签仍沿用 VersionTable 版本表
+    const row = versionRow(wrapper, label)
+    await row.findAll('button').find((b) => b.text() === '生成文件')!.trigger('click')
+  }
   for (let i = 0; i < 8; i++) await flushPromises()
 }
 
@@ -81,7 +92,7 @@ describe('S7 版本中心 —— 生成文件', () => {
     const files = useFilesStore()
     const versions = useVersionsStore()
     const spy = vi.spyOn(client, 'generate_version_file')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+    expect(wrapper.findAll('.vpair')).toHaveLength(4)
 
     // 1) 生成 V0.3：位于源文件所在目录 03-过程材料；无上一版副本可移
     await clickGenerate(wrapper, 'V0.3')
@@ -143,7 +154,7 @@ describe('S7 版本中心 —— 生成文件', () => {
       expect(docs.data[0].versionCount).toBe(4)
     }
     expect(versions.versions).toHaveLength(4)
-    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+    expect(wrapper.findAll('.vpair')).toHaveLength(4)
     // 文件刷新后历史副本也进入 store（位于 03-过程材料/报告名/ 下）
     expect(
       files.files.some(
@@ -205,8 +216,11 @@ describe('S7 版本中心 —— 生成文件', () => {
 
   it('最早版本（无上一版本）：「生成文件」置灰；mock 拒绝生成', async () => {
     const { wrapper } = await mountWith(VersionsRoot, '/versions')
-    const row = versionRow(wrapper, 'V0.1')
-    const gen = row.findAll('td.ops button').find((b) => b.text() === '生成文件')!
+    // 点选最早版本 V0.1（无前一版本）→ 右栏「生成文件」置灰
+    await wrapper.find('.vpair[data-to-label="V0.1"]').trigger('click')
+    for (let i = 0; i < 4; i++) await flushPromises()
+    const gen = wrapper.find('.vops .vop-gen')
+    expect(gen.text()).toBe('生成文件')
     expect(gen.attributes('disabled')).toBeDefined()
     expect(gen.attributes('title')).toContain('没有上一版本')
     // 置灰的按钮不触发请求（toast 可能有上一条用例残留，故用 spy 校验未调用）

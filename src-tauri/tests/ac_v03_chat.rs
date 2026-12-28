@@ -751,7 +751,7 @@ fn v03_read_file_pdf_note_binary_and_truncation_limit() {
     std::fs::create_dir_all(&root).unwrap();
     permission::grant_root(&conn, &root.to_string_lossy(), None, None, None).unwrap();
 
-    // PDF：明确说明暂不支持正文提取，而不是含糊 binary
+    // 损坏的 PDF：说明解析失败的可能原因。
     let pdf = root.join("spec.pdf");
     std::fs::write(&pdf, b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n").unwrap();
     let r = tools::dispatch(&conn, "read_file", &json!({ "path": pdf.to_string_lossy() })).unwrap();
@@ -759,7 +759,7 @@ fn v03_read_file_pdf_note_binary_and_truncation_limit() {
     assert_eq!(r["binary"], false, "PDF 不应被当二进制含糊返回");
     assert_eq!(r["format"], "pdf");
     assert_eq!(r["size"], std::fs::metadata(&pdf).unwrap().len() as u64);
-    assert_eq!(r["note"], "PDF 正文提取暂不支持");
+    assert!(r["note"].as_str().unwrap().contains("未能从 PDF 提取正文"), "{r}");
 
     // 图片等非文本 → binary:true + content:null
     let png = root.join("pic.png");

@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmHost from './components/ConfirmHost.vue'
 import ToastHost from './components/ToastHost.vue'
 import GlobalSearch from './components/GlobalSearch.vue'
+import GlobalAiSidebar from './components/GlobalAiSidebar.vue'
 import ReminderBell from './components/ReminderBell.vue'
 import StatusIsland from './components/StatusIsland.vue'
+import AppIcon, { type AppIconName } from './components/AppIcon.vue'
 import { todayStr, weekdayCn } from './lib/dates'
 
 interface NavItem {
   key: string
   to: string
-  icon: string
+  icon: AppIconName
   label: string
 }
 interface NavGroup {
@@ -19,31 +21,32 @@ interface NavGroup {
   items: NavItem[]
 }
 
+// 深海青 · 极简科技外壳。低频入口（工作专题 / 成果归档 / 模型管理）仍保留在侧栏，不藏进设置。
 const NAV: NavGroup[] = [
   {
-    group: '工作',
+    group: '工作空间',
     items: [
-      { key: 'board', to: '/board', icon: '▤', label: '任务工作台' },
-      { key: 'projects', to: '/projects', icon: '▱', label: '工作专题' },
-      { key: 'files', to: '/files', icon: '▰', label: '文件中心' },
-      { key: 'versions', to: '/versions', icon: '◷', label: '版本中心' },
-      { key: 'archive', to: '/archive', icon: '□', label: '成果归档' },
-      { key: 'timeline', to: '/timeline', icon: '◈', label: '工作轨迹' },
+      { key: 'board', to: '/board', icon: 'board', label: '任务工作台' },
+      { key: 'files', to: '/files', icon: 'files', label: '文件中心' },
+      { key: 'versions', to: '/versions', icon: 'versions', label: '版本中心' },
+      { key: 'timeline', to: '/timeline', icon: 'timeline', label: '工作轨迹' },
+      { key: 'projects', to: '/projects', icon: 'projects', label: '工作专题' },
+      { key: 'archive', to: '/archive', icon: 'archive', label: '成果归档' },
     ],
   },
   {
-    group: '智能能力',
+    group: '智能助手',
     items: [
-      { key: 'chat', to: '/chat', icon: '✦', label: 'AI 对话' },
-      { key: 'models', to: '/models', icon: '◇', label: '模型管理' },
-      { key: 'summary', to: '/summary', icon: '✎', label: '工作总结' },
+      { key: 'chat', to: '/chat', icon: 'sparkles', label: 'AI 对话' },
+      { key: 'summary', to: '/summary', icon: 'summary', label: '工作总结' },
+      { key: 'models', to: '/models', icon: 'models', label: '模型管理' },
     ],
   },
   {
     group: '辅助',
     items: [
-      { key: 'stats', to: '/stats', icon: '▥', label: '工作统计' },
-      { key: 'settings', to: '/settings', icon: '⚙', label: '系统设置' },
+      { key: 'stats', to: '/stats', icon: 'stats', label: '工作统计' },
+      { key: 'settings', to: '/settings', icon: 'settings', label: '系统设置' },
     ],
   },
 ]
@@ -56,23 +59,36 @@ const stardate = computed(() => {
   return `${d}　${weekdayCn(d)}`
 })
 
-// 顶栏系统状态：监听运行指示（状态读取/轮询迁移到 StatusIsland，组件通过 update:running 回传；
+// 顶栏系统状态：监听运行指示（状态读取/轮询在 StatusIsland，组件通过 update:running 回传；
 // 侧栏底部「本地链路」灯沿用同一状态，读取失败保持在线兜底）
 const watchRunning = ref(true)
+
+// 全局 AI 侧边栏：由顶栏「行迹 AI」按钮切换；关闭后把焦点还给入口按钮。
+const aiOpen = ref(false)
+const aiBtn = ref<HTMLButtonElement | null>(null)
+watch(aiOpen, (open, was) => {
+  if (!open && was) void nextTick(() => aiBtn.value?.focus())
+})
+
+// 侧栏底部装饰波纹：极细、低对比的轨迹线（纯装饰，不参与布局/交互）
+const waves = Array.from({ length: 16 }, (_, i) => ({
+  d: `M-20 ${78 + i * 5} C60 ${222 - i * 6} 130 ${-45 + i * 9} 234 ${62 + i * 6}`,
+  o: i === 4 ? 0.5 : 0.12,
+}))
 </script>
 
 <template>
   <div class="app">
-    <!-- 一次载入扫描线（仅应用载入时一次；reduced-motion 关闭） -->
-    <div class="scanline" aria-hidden="true"></div>
-
     <aside class="side">
       <div class="brand">
-        <img class="mark" alt="" aria-hidden="true" src="/app-icon.png" />
-        <div class="brandtext">
-          <b>行迹</b>
-          <span class="sub">个人工作空间 · 控制台</span>
-        </div>
+        <!-- 行迹 logo：轨迹 + 完成勾（原型 SVG；青绿轨迹 / 亮勾 / 圆点） -->
+        <svg class="mark" viewBox="0 0 42 42" fill="none" aria-hidden="true" focusable="false">
+          <path d="M3 27 16 6l12 1-13 21 9 8z" fill="#40cbb7" />
+          <path d="M8 23 19 34 39 5" stroke="#dcfff8" stroke-width="5" stroke-linejoin="round" />
+          <circle cx="36" cy="8" r="5" fill="#61ead1" stroke="#112a38" />
+        </svg>
+        <span class="brandname">行迹</span>
+        <i class="branden" lang="en">XINGJI</i>
       </div>
 
       <nav class="navwrap" aria-label="主导航">
@@ -88,15 +104,36 @@ const watchRunning = ref(true)
             :aria-label="item.label"
             :aria-current="activeNav === item.key ? 'page' : undefined"
           >
-            <span class="ico" aria-hidden="true">{{ item.icon }}</span>
+            <span class="ico" aria-hidden="true"><AppIcon :name="item.icon" :size="18" /></span>
             <span class="navlabel">{{ item.label }}</span>
           </RouterLink>
         </template>
       </nav>
 
-      <div class="local">
-        <em><i class="lamp" :class="watchRunning ? 'on' : 'off'" aria-hidden="true"></i>本地链路 · 在线</em>
-        <small>数据驻留本机 · 只读受控访问</small>
+      <div class="side-art" aria-hidden="true">
+        <svg viewBox="0 0 214 160" fill="none" focusable="false">
+          <path
+            v-for="(w, i) in waves"
+            :key="i"
+            :d="w.d"
+            stroke="#59e8d5"
+            :stroke-opacity="w.o"
+            stroke-width=".8"
+          />
+          <circle cx="148" cy="62" r="4" fill="#78e4d7" />
+        </svg>
+      </div>
+
+      <div class="side-foot">
+        <div class="avatar" aria-hidden="true">我</div>
+        <div class="foottext">
+          <b>个人工作空间</b>
+          <small class="local">
+            <i class="lamp" :class="watchRunning ? 'on' : 'off'" aria-hidden="true"></i>本地链路 ·
+            {{ watchRunning ? '在线' : '离线' }}
+          </small>
+          <small class="footsub">数据驻留本机 · 只读受控访问</small>
+        </div>
       </div>
     </aside>
 
@@ -110,7 +147,21 @@ const watchRunning = ref(true)
           <GlobalSearch />
           <ReminderBell />
           <span class="stardate" aria-label="日期">{{ stardate }}</span>
-          <div class="avatar" title="本地工作空间">我</div>
+          <button
+            ref="aiBtn"
+            type="button"
+            class="aibtn"
+            :class="{ on: aiOpen }"
+            aria-label="行迹 AI"
+            aria-controls="global-ai-sidebar"
+            :aria-expanded="aiOpen"
+            :title="aiOpen ? '收起源迹 AI' : '打开行迹 AI'"
+            @click="aiOpen = !aiOpen"
+          >
+            <AppIcon name="sparkles" :size="15" />
+            <span class="ailabel">行迹 AI</span>
+          </button>
+          <div class="avatar topavatar" title="本地工作空间">我</div>
         </div>
       </header>
       <div class="content">
@@ -119,392 +170,519 @@ const watchRunning = ref(true)
     </main>
   </div>
 
+  <GlobalAiSidebar :open="aiOpen" @update:open="aiOpen = $event" />
   <ToastHost />
   <ConfirmHost />
 </template>
 
 <style scoped>
+/* ============================================================================
+   深海青 × 极简科技：深色侧栏 #112A38（214 / 折叠 74）+ 白色顶栏 66 + 白底工作区。
+   无背景网格、无扫描线、无渐变、无彩色光晕；仅 1px 细边框 + 极轻扁平阴影。
+   ============================================================================ */
 .app {
-  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--bg);
   isolation: isolate;
 }
-/* 环境背景：极淡网格 + 顶部青/靛/紫柔光（保持明亮，绝不深色） */
-.app::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgba(99, 102, 241, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(99, 102, 241, 0.055) 1px, transparent 1px),
-    radial-gradient(58% 44% at 50% -12%, rgba(6, 182, 212, 0.16), transparent 70%),
-    radial-gradient(42% 38% at 94% -6%, rgba(124, 58, 237, 0.13), transparent 70%),
-    radial-gradient(36% 30% at 6% 4%, rgba(99, 102, 241, 0.1), transparent 72%);
-  background-size: 42px 42px, 42px 42px, 100% 100%, 100% 100%, 100% 100%;
-  background-color: var(--bg);
-}
-/* 一次载入扫描线 */
-.scanline {
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 2px;
-  z-index: 90;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, rgba(6, 182, 212, 0.85), rgba(99, 102, 241, 0.95), rgba(124, 58, 237, 0.85), transparent);
-  box-shadow: 0 0 18px rgba(99, 102, 241, 0.6), 0 0 36px rgba(6, 182, 212, 0.35);
-  animation: scan-sweep 1.5s cubic-bezier(0.3, 0.6, 0.4, 1) 1 both;
-}
-@keyframes scan-sweep {
-  0% {
-    transform: translateY(-2vh);
-    opacity: 0.95;
-  }
-  80% {
-    opacity: 0.7;
-  }
-  100% {
-    transform: translateY(102vh);
-    opacity: 0;
-  }
-}
 
-/* —— 侧栏（浅底玻璃 + 全息渐变激活胶囊） —— */
+/* —— 侧栏：纯色深海青，sticky 全高 —— */
 .side {
   position: sticky;
   top: 0;
+  z-index: 20;
   height: 100vh;
-  overflow-y: auto;
-  background: rgba(246, 248, 250, 0.82);
-  -webkit-backdrop-filter: blur(14px) saturate(1.1);
-  backdrop-filter: blur(14px) saturate(1.1);
-  border-right: 1px solid var(--border);
-  padding: 18px 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  z-index: 20;
+  padding: 23px var(--sidebar-pad-x) 15px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--sidebar-bg);
+  color: var(--sidebar-text);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
-.side::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: -1px;
-  bottom: 0;
-  width: 1px;
-  background: linear-gradient(180deg, rgba(6, 182, 212, 0.65), rgba(99, 102, 241, 0.45) 45%, rgba(124, 58, 237, 0.55), transparent);
-  opacity: 0.65;
-  pointer-events: none;
+.side::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
+.side::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* 品牌：轨迹 + 完成勾 logo，行迹 / XINGJI */
 .brand {
   display: flex;
-  gap: 10px;
   align-items: center;
-  margin-bottom: 16px;
-  padding: 2px 8px 13px;
-  border-bottom: 1px solid var(--border-faint);
+  gap: 10px;
+  padding: 0 8px 14px;
+  flex: none;
 }
 .mark {
-  position: relative;
-  display: grid;
-  place-items: center;
   width: 36px;
-  height: 36px;
+  height: 39px;
   flex: none;
-  border-radius: 10px;
-  object-fit: cover;
-  box-shadow: 0 6px 18px rgba(15, 20, 26, 0.32);
-}
-.brandtext b {
-  font-size: 18px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
   display: block;
-  line-height: 1.25;
-  background: var(--holo-grad);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
 }
-.brand .sub {
-  font-size: 11px;
-  color: var(--text-muted);
+.brandname {
+  color: var(--sidebar-text-bright);
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.1;
   letter-spacing: 0.01em;
+  white-space: nowrap;
 }
+.branden {
+  margin: 8px 0 0 1px;
+  color: #8eb3bf;
+  font: 600 10px/1 Inter, Arial, sans-serif;
+  font-style: normal;
+  letter-spacing: 1.5px;
+}
+
+/* 导航：分组标签 + 线性 SVG 图标 + 激活左 3px 亮青条 */
 .navwrap {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  flex: none;
 }
 .navgroup {
-  color: var(--text-muted);
-  margin: 14px 10px 4px;
+  display: block;
+  margin: 22px 14px 8px;
+  color: var(--sidebar-text-muted);
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 1.5px;
+  white-space: nowrap;
+}
+.navgroup:first-child {
+  margin-top: 6px;
 }
 .nav {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 11px;
+  gap: 13px;
+  min-height: 42px;
+  padding: 0 14px;
   border-radius: 8px;
-  color: var(--text-strong);
+  color: var(--sidebar-text);
   font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
   text-decoration: none;
-  transition: background-color var(--dur-base) ease, color var(--dur-base) ease,
-    box-shadow var(--dur-base) ease, transform var(--dur-base) ease;
+  transition: background-color var(--dur-base) ease, color var(--dur-base) ease;
 }
 .nav:hover {
-  background: var(--holo-tint);
-  color: var(--holo-emphasis);
+  background: var(--sidebar-hover-bg);
+  color: var(--sidebar-active-text);
   text-decoration: none;
 }
-.nav.active {
-  background: var(--holo-grad);
-  color: #ffffff;
-  font-weight: 700;
-  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
+.nav.active,
 .nav.active:hover {
-  color: #ffffff;
-}
-.nav:focus-visible {
-  box-shadow: 0 0 0 4px var(--holo-ring), 0 6px 18px rgba(79, 70, 229, 0.32);
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active-text);
+  font-weight: 600;
 }
 .nav.active::before {
   content: '';
   position: absolute;
-  left: 7px;
+  left: 0;
   top: 50%;
   width: 3px;
-  height: 14px;
-  margin-top: -7px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 3px;
+  background: var(--sidebar-accent);
 }
-.nav.active .ico {
-  opacity: 1;
-}
-.nav.active .navlabel {
-  padding-left: 6px;
+.nav:focus-visible {
+  outline: 2px solid var(--sidebar-accent);
+  outline-offset: -2px;
+  border-radius: 8px;
 }
 .ico {
-  width: 18px;
-  text-align: center;
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
   flex: none;
-  opacity: 0.82;
 }
-.local {
-  margin-top: auto;
-  border-top: 1px solid var(--border-faint);
-  padding: 14px 10px 0;
+.ico :deep(.app-icon) {
+  display: block;
 }
-.local em {
-  font-style: normal;
-  color: var(--success-emphasis);
+.navlabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 底部装饰波纹 + 本地链路 / 头像 */
+.side-art {
+  flex: 0 1 160px;
+  min-height: 12px;
+  margin: auto -15px 0;
+  padding-top: 24px;
+  overflow: hidden;
+}
+.side-art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.side-foot {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 700;
-  margin-bottom: 4px;
+  gap: 10px;
+  flex: none;
+  margin-top: 8px;
+  padding: 16px 6px 4px;
+  border-top: 1px solid var(--sidebar-border);
 }
-.local small {
+.side-foot .avatar {
+  width: 35px;
+  height: 35px;
+  font-size: 14px;
+}
+.foottext {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.foottext b {
+  color: var(--sidebar-text-bright);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.foottext small {
   margin: 0;
-  color: var(--text-muted);
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 1.5;
+  color: var(--sidebar-text-muted);
+  white-space: nowrap;
+}
+.foottext .local {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #a8d9d2;
+  font-size: 11px;
 }
 .lamp {
   display: inline-block;
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--text-dim);
-  flex: none;
+  background: var(--sidebar-text-muted);
 }
 .lamp.on {
-  background: #10b981;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
+  background: var(--sidebar-accent);
+  box-shadow: 0 0 0 2px rgba(99, 223, 203, 0.16);
 }
 .lamp.off {
-  background: var(--warning);
-  box-shadow: 0 0 0 2px rgba(154, 103, 0, 0.14);
-}
-.lamp.pulse {
-  animation: lamp-pulse 2.6s ease-in-out infinite;
-}
-@keyframes lamp-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16), 0 0 0 rgba(16, 185, 129, 0);
-  }
-  50% {
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2), 0 0 10px rgba(16, 185, 129, 0.55);
-  }
+  background: var(--status-review);
+  box-shadow: 0 0 0 2px rgba(212, 152, 49, 0.16);
 }
 
-/* —— 顶栏：玻璃白底 + 全息渐变下边线 + 状态灯 —— */
+/* —— 主区 / 顶栏：白底 66px，细边框，无渐变无扫描线 —— */
 .main {
   position: relative;
   z-index: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: transparent;
+  background: var(--surface);
 }
 .topbar {
   position: sticky;
   top: 0;
   z-index: 40;
-  height: var(--topbar-height);
-  background: rgba(255, 255, 255, 0.8);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
-  border-bottom: 1px solid var(--border);
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
   gap: 14px;
-  padding: 0 32px;
-}
-.topbar::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.7), rgba(99, 102, 241, 0.6) 45%, rgba(124, 58, 237, 0.55) 70%, transparent);
-  opacity: 0.7;
-  pointer-events: none;
+  height: var(--topbar-height);
+  padding: 0 var(--page-pad-x);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex: none;
 }
 .crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--text-muted);
-  font-size: 13.5px;
+  font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 0 1 auto;
 }
 .crumb .sep {
-  margin: 0 8px;
   color: var(--text-dim);
 }
 .crumbnow {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-head);
-  font-weight: 700;
+  font-weight: 600;
 }
 .topright {
   display: flex;
-  gap: 10px;
   align-items: center;
-  min-width: 0;
-  flex: 1 1 auto;
   justify-content: flex-end;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .stardate {
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   white-space: nowrap;
+}
+/* 顶栏「行迹 AI」入口：细边浅青胶囊按钮；展开时深青填充（与侧边栏同源） */
+.aibtn {
+  flex: none;
+  height: 36px;
+  padding: 0 11px;
+  gap: 6px;
+  border: 1px solid #cbe7e2;
+  border-radius: 8px;
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease,
+    color var(--dur-base) ease;
+}
+.aibtn:hover {
+  background: var(--primary-soft);
+  border-color: #9ed4cb;
+  color: var(--primary-hover);
+  box-shadow: none;
+}
+.aibtn:active {
+  transform: none;
+}
+.aibtn.on,
+.aibtn.on:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+.aibtn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.aibtn :deep(.app-icon) {
+  color: currentColor;
 }
 .avatar {
   display: grid;
   place-items: center;
+  flex: none;
   width: 32px;
   height: 32px;
-  flex: none;
   border-radius: 50%;
-  background: var(--holo-grad);
-  color: #ffffff;
-  font-weight: 700;
+  background: #b3eadb;
+  color: #155a53;
   font-size: 13px;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
-}
-.content {
-  padding: 30px 34px 48px;
-  max-width: var(--content-max);
-  width: 100%;
-  margin: 0 auto;
-  animation: content-in 0.22s ease both;
-}
-@keyframes content-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  font-weight: 700;
+  line-height: 1;
 }
 
-/* —— 响应式：窄屏收为图标导航轨，顶栏精简（状态岛 ≤1180 的隐藏在 StatusIsland 内） —— */
-@media (max-width: 960px) {
+/* 内容区：白底；左右 32（≤1024 20，≤790 15）；不加 transform，避免影响 fixed 弹窗/FAB */
+.content {
+  width: 100%;
+  max-width: var(--content-max);
+  min-width: 0;
+  margin: 0 auto;
+  padding: var(--page-pad-y) var(--page-pad-x) 48px;
+}
+
+/* —— ≤1190：侧栏折叠 74px，仅图标；隐藏所有文字/分组/装饰/底部文案 —— */
+@media (max-width: 1190px) {
   .app {
-    grid-template-columns: 68px minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width-collapsed) minmax(0, 1fr);
   }
   .side {
-    padding: 14px 9px 12px;
     align-items: center;
+    padding: 18px 10px 14px;
   }
   .brand {
-    padding: 0 0 10px;
-    margin-bottom: 12px;
     justify-content: center;
     width: 100%;
+    padding: 0 0 12px;
   }
-  .brandtext,
+  .mark {
+    width: 33px;
+    height: 36px;
+  }
+  .brandname,
+  .branden,
   .navgroup,
   .navlabel,
-  .local {
+  .side-art,
+  .foottext {
     display: none;
+  }
+  .navwrap {
+    width: 100%;
+    gap: 4px;
   }
   .nav {
     justify-content: center;
-    padding: 9px;
+    gap: 0;
     width: 100%;
-  }
-  .nav.active .navlabel {
-    display: none;
+    padding: 0;
+    margin: 0;
   }
   .nav.active::before {
-    display: none;
+    left: 0;
   }
-  .ico {
-    width: auto;
-    font-size: 15px;
+  .side-foot {
+    justify-content: center;
+    width: 100%;
+    margin-top: auto;
+    padding: 14px 0 4px;
   }
+}
+
+/* —— ≤1024：页面左右边距 20 —— */
+@media (max-width: 1024px) {
+  .topbar {
+    padding-left: var(--page-pad-x-sm);
+    padding-right: var(--page-pad-x-sm);
+  }
+  .content {
+    padding-left: var(--page-pad-x-sm);
+    padding-right: var(--page-pad-x-sm);
+  }
+}
+
+/* 顶栏空间不足时先收起日期（状态岛自身在 ≤1180 隐藏） */
+@media (max-width: 960px) {
   .stardate {
     display: none;
   }
-  .content {
-    padding: 18px 18px 32px;
+}
+
+/* —— ≤790：侧栏 → 底部横向导航条（可横向滚动）；顶栏只留搜索/提醒/头像 —— */
+@media (max-width: 790px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side {
+    position: fixed;
+    inset: auto 0 0 0;
+    top: auto;
+    z-index: 60;
+    width: 100%;
+    height: auto;
+    min-height: 60px;
+    flex-direction: row;
+    align-items: stretch;
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+    overflow: visible;
+    border-top: 1px solid var(--sidebar-border);
+  }
+  .brand,
+  .side-art,
+  .side-foot {
+    display: none;
+  }
+  .navwrap {
+    flex-direction: row;
+    align-items: stretch;
+    flex: 1 1 auto;
+    width: 100%;
+    gap: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .navwrap::-webkit-scrollbar {
+    display: none;
+  }
+  .nav {
+    flex: 0 0 auto;
+    width: auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-width: 62px;
+    min-height: 50px;
+    padding: 5px 8px;
+    margin: 0;
+  }
+  .navlabel {
+    display: block;
+    max-width: 64px;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+  .nav.active::before {
+    left: 12px;
+    right: 12px;
+    top: 0;
+    width: auto;
+    height: 3px;
+    margin: 0;
+    border-radius: 0 0 3px 3px;
+  }
+  .ico {
+    width: 18px;
+    height: 18px;
+  }
+  .main {
+    padding-bottom: 60px;
   }
   .topbar {
-    padding: 0 16px;
+    padding: 0 15px;
+    gap: 10px;
   }
-}
-@media (max-width: 640px) {
-  .crumb {
+  .crumb,
+  .stardate {
     display: none;
   }
   .topright {
-    justify-content: space-between;
+    gap: 8px;
+  }
+  .aibtn {
+    height: 36px;
+    padding: 0 9px;
   }
   .content {
-    padding: 14px 12px 26px;
+    padding: 18px 15px 32px;
+  }
+}
+
+/* 手机窄屏：顶栏只留 sparkles 图标，给搜索框让出空间；仍保留 aria-label="行迹 AI" 与开关能力 */
+@media (max-width: 560px) {
+  .aibtn {
+    width: 36px;
+    padding: 0;
+  }
+  .ailabel {
+    display: none;
   }
 }
 </style>

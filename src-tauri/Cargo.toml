@@ -1,6 +1,6 @@
 [package]
 name = "xingji"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.94"
 default-run = "xingji"
@@ -36,6 +36,7 @@ trash = "5"
 ureq = { version = "2", features = ["json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
+pdf-extract = "0.10"
 
 # 凭据存储：keyring 3 必须按平台启用原生后端；否则会静默回落到 mock（store 返回 Ok 但 get 永远 None）
 [target.'cfg(target_os = "macos")'.dependencies]

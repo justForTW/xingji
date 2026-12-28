@@ -26,12 +26,25 @@ pub fn run() {
                 .app_local_data_dir()
                 .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
             let xingji_dir = local.join("xingji");
-            let db_path = xingji_dir.join("xingji.db");
+            let selected_workspace = std::fs::read_to_string(xingji_dir.join(commands::WORKSPACE_SELECTION))
+                .ok()
+                .filter(|value| !value.is_empty());
+            let db_path = selected_workspace
+                .as_deref()
+                .and_then(|value| services::backup::restored_database(std::path::Path::new(value)).ok())
+                .unwrap_or_else(|| xingji_dir.join("xingji.db"));
             let conn = db::open(&db_path)
                 .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
             let data_dir = xingji_dir.to_string_lossy().to_string();
             let snapshot_dir = xingji_dir.join("snapshots").to_string_lossy().to_string();
             services::config::ensure_defaults(&conn, &data_dir, &snapshot_dir)?;
+
+            conn.execute(
+                "UPDATE ai_job SET status = 'failed', error = '应用退出导致对话中断',
+                    completed_at = datetime('now')
+                 WHERE kind = 'chat_turn' AND status IN ('pending', 'running')",
+                [],
+            )?;
 
             // 已绑定主目录（重启补扫/监听的范围）
             let roots: Vec<String> = {
@@ -98,6 +111,8 @@ pub fn run() {
             commands::get_watch_status,
             commands::suggest_groups,
             commands::group_files,
+            commands::apply_group_suggestion,
+            commands::undo_group_suggestion,
             commands::ungroup_file,
             commands::list_documents,
             commands::merge_documents,
@@ -121,6 +136,7 @@ pub fn run() {
             commands::export_backup,
             commands::verify_backup,
             commands::restore_backup,
+            commands::select_startup_workspace,
             commands::get_diagnostics,
             commands::export_logs,
             commands::list_models,

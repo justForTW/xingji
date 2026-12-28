@@ -83,6 +83,35 @@ async function setSelect(aria: string, value: string) {
 function rowBy(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('tbody tr').find((r) => r.text().includes(text))!
 }
+type FileRow = ReturnType<typeof rowBy>
+
+/**
+ * 操作列精简后：定位 / 移出 / 删除收纳在行内「更多」菜单（Teleport 到 body）。
+ * 打开菜单 → 点击对应 menuitem；返回菜单元素，供断言菜单内容。
+ */
+async function openMoreMenu(row: FileRow): Promise<HTMLElement> {
+  const trigger = row.find('button[aria-haspopup="menu"]')
+  expect(trigger.exists()).toBe(true)
+  expect(trigger.attributes('aria-expanded')).toBe('false')
+  await trigger.trigger('click')
+  await flushPromises()
+  const menu = document.querySelector('.file-more-menu') as HTMLElement | null
+  expect(menu).not.toBeNull()
+  expect(trigger.attributes('aria-expanded')).toBe('true')
+  return menu!
+}
+function menuItem(label: string): HTMLButtonElement {
+  const item = [...document.querySelectorAll('.file-more-menu [role="menuitem"]')].find((b) =>
+    (b.textContent ?? '').includes(label),
+  ) as HTMLButtonElement | undefined
+  expect(item).toBeTruthy()
+  return item!
+}
+async function clickMoreAction(row: FileRow, label: string): Promise<void> {
+  await openMoreMenu(row)
+  menuItem(label).click()
+  await flushPromises()
+}
 
 /**
  * FilesPage 的「新建文件」入口已收进右下角液态加号（LiquidAddFab）：
@@ -171,7 +200,7 @@ describe('S6 FilesPage —— 单文件删除（保留 / 同时删除本地文�
     const files = useFilesStore()
     const spy = vi.spyOn(client, 'delete_file')
     const row = rowBy(wrapper, '任务要求说明.txt')
-    await row.findAll('button').find((b) => b.text() === '删除')!.trigger('click')
+    await clickMoreAction(row, '删除文件')
     await flushPromises()
     const text = dialogText()
     expect(text).toContain('删除文件')
@@ -196,7 +225,7 @@ describe('S6 FilesPage —— 单文件删除（保留 / 同时删除本地文�
     const files = useFilesStore()
     const spy = vi.spyOn(client, 'delete_file')
     const row = rowBy(wrapper, '制度框架示意图.png')
-    await row.findAll('button').find((b) => b.text() === '删除')!.trigger('click')
+    await clickMoreAction(row, '删除文件')
     await flushPromises()
     ;(document.querySelector('.dialog input[value="remove"]') as HTMLInputElement).click()
     await flushPromises()
@@ -214,7 +243,7 @@ describe('S6 FilesPage —— 单文件删除（保留 / 同时删除本地文�
     const files2 = useFilesStore()
     expect(files2.documents).toHaveLength(1)
     const row5 = rowBy(second.wrapper, '关于AICoding技术侧推广方案的报告.docx')
-    await row5.findAll('button').find((b) => b.text() === '删除')!.trigger('click')
+    await clickMoreAction(row5, '删除文件')
     await flushPromises()
     expect(dialogText()).toContain('已归组到逻辑文档')
     ;(document.querySelector('.dialog input[value="remove"]') as HTMLInputElement).click()
@@ -390,5 +419,151 @@ describe('S6 自动版本刷新（事件 + 轮询兜底）', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('v0.5 文件中心 —— 操作列精简与「更多」菜单', () => {
+  it('行内仅保留打开/预览/版本 + 更多；定位/移出/删除收进菜单，aria/键盘与定位能力仍可用', async () => {
+    const { wrapper } = await mountFiles('/files?taskId=1')
+    const row = rowBy(wrapper, '关于AICoding技术侧推广方案的报告.docx')
+    // 常用操作保持在行内；低频操作不再占行内按钮
+    expect(row.findAll('td.ops > button').map((b) => b.text().trim())).toEqual(['打开', '预览', '版本', '更多'])
+    const inlineText = row.find('td.ops').text()
+    expect(inlineText).not.toContain('定位')
+    expect(inlineText).not.toContain('移出')
+    expect(inlineText).not.toContain('删除')
+    expect(document.querySelector('.file-more-menu')).toBeNull()
+
+    const trigger = row.find('button[aria-haspopup="menu"]')
+    expect(trigger.attributes('aria-label')).toBe('更多操作：关于AICoding技术侧推广方案的报告.docx')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+
+    const menu = await openMoreMenu(row)
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    expect(menu.getAttribute('role')).toBe('menu')
+    expect(menu.getAttribute('aria-label')).toContain('更多操作')
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(3)
+    expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => (b.textContent ?? '').trim())).toEqual([
+      '定位所在目录',
+      '移出逻辑文档',
+      '删除文件…',
+    ])
+    // 打开后焦点落在首个菜单项
+    expect(document.activeElement).toBe(menu.querySelector('[role="menuitem"]'))
+
+    // Esc 收起并把焦点还给触发按钮
+    ;(document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector('.file-more-menu')).toBeNull()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger.element)
+
+    // 键盘 ArrowDown 重新打开 → 点击「定位所在目录」→ open_path 定位到文件所在文件夹
+    const spy = vi.spyOn(client, 'open_path')
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(document.querySelector('.file-more-menu')).not.toBeNull()
+    expect(document.activeElement?.getAttribute('role')).toBe('menuitem')
+    menuItem('定位所在目录').click()
+    await flushPromises()
+    expect(spy).toHaveBeenCalledWith('~/Work/AI赋能研发/AICoding技术侧推广方案/03-过程材料')
+    expect(document.querySelector('.file-more-menu')).toBeNull()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+
+    // 未归组文件：菜单无「移出」；缺失文件：仅有「定位」（无删除）
+    const ungrouped = rowBy(wrapper, '任务安排及修改意见.docx')
+    await openMoreMenu(ungrouped)
+    expect([...document.querySelectorAll('.file-more-menu [role="menuitem"]')].map((b) => (b.textContent ?? '').trim())).toEqual([
+      '定位所在目录',
+      '删除文件…',
+    ])
+    ;(document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector('.file-more-menu')).toBeNull()
+
+    const missing = rowBy(wrapper, '旧版方案草稿.docx')
+    await openMoreMenu(missing)
+    expect([...document.querySelectorAll('.file-more-menu [role="menuitem"]')].map((b) => (b.textContent ?? '').trim())).toEqual([
+      '定位所在目录',
+    ])
+    wrapper.unmount()
+  })
+})
+
+describe('v0.5 文件中心 —— 文件类型标记', () => {
+  it('DOCX=W 蓝 / XLSX=X 青绿 / PPTX=P 橙 / PDF=PDF 红，文本与图片也有独立标记；缺失行保留标记与缺失徽标', async () => {
+    const { wrapper } = await mountFiles('/files?taskId=1')
+    const badge = (name: string) => rowBy(wrapper, name).find('.ft-badge')
+    expect(badge('任务安排及修改意见.docx').text()).toBe('W')
+    expect(badge('任务安排及修改意见.docx').classes()).toContain('ft-doc')
+    expect(badge('同业AI编程工具调研.xlsx').text()).toBe('X')
+    expect(badge('同业AI编程工具调研.xlsx').classes()).toContain('ft-xls')
+    expect(badge('智能研发工作台方案.pptx').text()).toBe('P')
+    expect(badge('智能研发工作台方案.pptx').classes()).toContain('ft-ppt')
+    expect(badge('技术架构参考.pdf').text()).toBe('PDF')
+    expect(badge('技术架构参考.pdf').classes()).toContain('ft-pdf')
+    expect(badge('技术架构参考.pdf').attributes('aria-label')).toBe('PDF 文档')
+
+    const missingRow = rowBy(wrapper, '旧版方案草稿.docx')
+    expect(missingRow.classes()).toContain('missing')
+    expect(missingRow.find('.ft-badge').classes()).toContain('ft-doc')
+    expect(missingRow.find('.tag.cancel').text()).toBe('缺失')
+    expect(missingRow.find('button.fname-btn').exists()).toBe(false)
+
+    await pickAppOption(wrapper.element, '任务', 'W-029')
+    for (let i = 0; i < 8; i++) await flushPromises()
+    expect(badge('任务要求说明.txt').text()).toBe('T')
+    expect(badge('任务要求说明.txt').classes()).toContain('ft-text')
+    expect(badge('制度框架示意图.png').text()).toBe('I')
+    expect(badge('制度框架示意图.png').classes()).toContain('ft-img')
+    wrapper.unmount()
+  })
+})
+
+describe('v0.5 文件中心 —— 批量选择仍可用', () => {
+  it('勾选 / Shift 范围选择 / 表头全选与取消全选均工作；选中后归组按钮可用并打开归组弹窗', async () => {
+    const { wrapper } = await mountFiles('/files?taskId=4')
+    const rowList = () => wrapper.findAll('tbody tr')
+    const check = (i: number) => rowList()[i].find('input[type="checkbox"]')
+    expect(rowList()).toHaveLength(3)
+
+    // 普通勾选第一行
+    await check(0).trigger('click')
+    await flushPromises()
+    expect((check(0).element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.text()).toContain('已选 1 个文件')
+
+    // Shift 点第三行 → 连续选中 1..3
+    await check(2).trigger('click', { shiftKey: true })
+    await flushPromises()
+    expect([0, 1, 2].every((i) => (check(i).element as HTMLInputElement).checked)).toBe(true)
+    expect(wrapper.text()).toContain('已选 3 个文件')
+
+    // 表头全选（全选态点一下 → 取消全选）
+    const selectAllBox = wrapper.find('thead input[type="checkbox"]')
+    expect((selectAllBox.element as HTMLInputElement).checked).toBe(true)
+    await selectAllBox.trigger('click')
+    await flushPromises()
+    expect(rowList().every((r) => !(r.find('input[type="checkbox"]').element as HTMLInputElement).checked)).toBe(true)
+    expect(wrapper.text()).not.toContain('已选 1 个文件')
+    expect(wrapper.text()).not.toContain('已选 3 个文件')
+
+    // 再次全选 → 3 个 active
+    await selectAllBox.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('已选 3 个文件')
+
+    // 归组按钮由禁用转为可用（primary），点击打开归组弹窗
+    const groupBtn = wrapper.findAll('button').find((b) => b.text().includes('归组到文档'))!
+    expect(groupBtn.attributes('disabled')).toBeUndefined()
+    expect(groupBtn.classes()).toContain('primary')
+    await groupBtn.trigger('click')
+    await flushPromises()
+    expect(dialogText()).toContain('归组到文档')
+    expect(dialogText()).toContain('将已勾选的 3 个文件归入逻辑文档')
+    dialogButton('取消')!.click()
+    await flushPromises()
+    expect(document.querySelector('.dialog')).toBeNull()
+    wrapper.unmount()
   })
 })

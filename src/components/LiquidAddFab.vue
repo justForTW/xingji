@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
+import AppIcon from './AppIcon.vue'
 
 /**
- * 01 液态融合 Liquid Morph —— 文件中心右下角悬浮加号。
+ * 01 液态融合 Liquid Morph —— 文件中心右下角悬浮加号（深海青扁平配色）。
  *
  * 点 `.fab-core`：左「新建文件」/ 右「关联文件夹」各移出 104px；加号旋转 45° 变 ×；
  * 两圆钮与中心之间先拉出渐变水滴桥（约 540ms，拉细 → 断开成液滴），圆钮用
@@ -229,9 +230,6 @@ onUnmounted(() => {
       :class="{ 'is-open': open, 'is-reduced': reduced }"
       @keydown.esc="onEscape"
     >
-      <!-- 全息光晕（纯装饰，不参与点击） -->
-      <span class="fab-halo" aria-hidden="true"></span>
-
       <!-- 水滴桥 + 液滴：由 WAAPI 驱动拉细 → 断开；reduced-motion 不渲染可见桥 -->
       <span ref="bridgeLeftEl" class="liquid-bridge left" data-side="left" aria-hidden="true"></span>
       <span ref="bridgeRightEl" class="liquid-bridge right" data-side="right" aria-hidden="true"></span>
@@ -268,22 +266,7 @@ onUnmounted(() => {
           :aria-hidden="open ? undefined : 'true'"
           @click="choose('new-file')"
         >
-          <svg
-            viewBox="0 0 24 24"
-            width="18"
-            height="18"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-            <path d="M14 3v5h5" />
-            <path d="M12 12v5M9.5 14.5h5" />
-          </svg>
+          <AppIcon name="file-text" :size="18" />
           <span class="sat-cap">新建文件</span>
         </button>
 
@@ -297,21 +280,7 @@ onUnmounted(() => {
           :aria-hidden="open ? undefined : 'true'"
           @click="choose('bind-folder')"
         >
-          <svg
-            viewBox="0 0 24 24"
-            width="18"
-            height="18"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            <path d="M12 11v5M9.5 13.5h5" />
-          </svg>
+          <AppIcon name="folder" :size="18" />
           <span class="sat-cap">关联文件夹</span>
         </button>
       </div>
@@ -340,29 +309,7 @@ onUnmounted(() => {
   user-select: none;
 }
 
-/* —— 全息光晕 —— */
-.fab-halo {
-  position: absolute;
-  inset: -18px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 50% 55%,
-    rgba(99, 102, 241, 0.34),
-    rgba(6, 182, 212, 0.18) 46%,
-    transparent 72%
-  );
-  filter: blur(10px);
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0.9;
-  transition: opacity 240ms ease, transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.liquid-fab.is-open .fab-halo {
-  opacity: 1;
-  transform: scale(1.18);
-}
-
-/* —— 加号主体：48px 全息渐变圆钮 —— */
+/* —— 加号主体：48px 纯 teal 圆钮（扁平、无彩色光晕） —— */
 .fab-core {
   position: absolute;
   inset: 0;
@@ -370,16 +317,12 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 50%;
-  background: var(--holo-grad);
+  background: var(--primary);
   color: #ffffff;
   cursor: pointer;
-  box-shadow:
-    0 0 0 4px rgba(99, 102, 241, 0.1),
-    0 10px 26px rgba(79, 70, 229, 0.42),
-    0 0 22px rgba(6, 182, 212, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  box-shadow: 0 1px 2px rgba(17, 42, 56, 0.12), 0 8px 18px rgba(17, 42, 56, 0.18);
   transition:
     transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1),
     box-shadow 240ms ease,
@@ -387,12 +330,8 @@ onUnmounted(() => {
 }
 .fab-core:hover {
   transform: translateY(-1px) scale(1.03);
-  background: var(--holo-grad-hover);
-  box-shadow:
-    0 0 0 5px rgba(99, 102, 241, 0.12),
-    0 14px 32px rgba(79, 70, 229, 0.48),
-    0 0 28px rgba(6, 182, 212, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  background: var(--primary-hover);
+  box-shadow: 0 2px 4px rgba(17, 42, 56, 0.12), 0 10px 22px rgba(17, 42, 56, 0.2);
 }
 .fab-core:active {
   transform: scale(0.94);
@@ -400,10 +339,7 @@ onUnmounted(() => {
 .fab-core:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
-  box-shadow:
-    0 0 0 5px var(--holo-ring),
-    0 10px 26px rgba(79, 70, 229, 0.42),
-    0 0 22px rgba(6, 182, 212, 0.32);
+  box-shadow: 0 0 0 5px var(--focus-ring-soft), 0 8px 18px rgba(17, 42, 56, 0.18);
 }
 
 /* 加号：展开旋转 45° 变 ×，弹性曲线与圆钮归位一致 */
@@ -421,7 +357,7 @@ onUnmounted(() => {
   top: 50%;
   border-radius: 2px;
   background: #ffffff;
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.55);
+  box-shadow: none;
 }
 .fab-plus::before {
   width: 18px;
@@ -453,15 +389,15 @@ onUnmounted(() => {
   width: var(--fab-sat);
   height: var(--fab-sat);
   padding: 0;
-  border: 1px solid var(--holo-border-strong);
+  border: 1px solid var(--border);
   border-radius: 50%;
-  background: linear-gradient(180deg, #ffffff, #f4f6ff);
-  color: var(--holo-emphasis);
+  background: var(--surface);
+  color: var(--primary-strong);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(0.32);
-  box-shadow: 0 8px 20px rgba(79, 70, 229, 0.18), inset 0 1px 0 #ffffff;
+  box-shadow: 0 1px 2px rgba(17, 42, 56, 0.06), 0 6px 14px rgba(17, 42, 56, 0.1);
   transition:
     transform 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 40ms,
     opacity 180ms ease 40ms,
@@ -480,21 +416,13 @@ onUnmounted(() => {
   transform: translate(calc(-50% + var(--fab-offset)), -50%) scale(1);
 }
 .fab-sat:hover {
-  background: linear-gradient(180deg, #ffffff, #eef2ff);
-  border-color: var(--holo-indigo);
-  box-shadow:
-    0 12px 26px rgba(79, 70, 229, 0.26),
-    0 0 16px rgba(6, 182, 212, 0.24),
-    inset 0 1px 0 #ffffff;
+  background: var(--primary-softer);
+  border-color: var(--holo-border-strong);
+  box-shadow: 0 2px 4px rgba(17, 42, 56, 0.08), 0 8px 18px rgba(17, 42, 56, 0.13);
 }
 .fab-sat:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
-}
-.fab-sat svg {
-  display: block;
-  width: 18px;
-  height: 18px;
 }
 
 /* 文字提示（置于圆钮上方，避免贴底出画） */
@@ -512,7 +440,7 @@ onUnmounted(() => {
   line-height: 1.5;
   letter-spacing: 0.01em;
   white-space: nowrap;
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 2px 6px rgba(17, 42, 56, 0.08);
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, 3px);
@@ -531,17 +459,11 @@ onUnmounted(() => {
   height: 18px;
   margin-top: -9px;
   border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    rgba(6, 182, 212, 0.95),
-    rgba(79, 70, 229, 0.92) 55%,
-    rgba(124, 58, 237, 0.9)
-  );
+  background: rgba(8, 121, 111, 0.82);
   opacity: 0;
   pointer-events: none;
   z-index: 1;
   transform: scaleX(0);
-  filter: blur(0.3px);
 }
 .liquid-bridge.left {
   right: 50%;
@@ -559,15 +481,14 @@ onUnmounted(() => {
   height: 8px;
   margin: -4px 0 0 -4px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #22d3ee, #6366f1);
-  box-shadow: 0 0 8px rgba(99, 102, 241, 0.55);
+  background: var(--primary);
+  box-shadow: none;
   opacity: 0;
   pointer-events: none;
   z-index: 1;
 }
 
 /* —— reduced-motion：即时显隐、无桥、无回弹（JS 同步不播 WAAPI；类名与媒体查询双保险） —— */
-.liquid-fab.is-reduced .fab-halo,
 .liquid-fab.is-reduced .fab-core,
 .liquid-fab.is-reduced .fab-plus,
 .liquid-fab.is-reduced .fab-sat,
@@ -579,7 +500,6 @@ onUnmounted(() => {
   display: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .liquid-fab .fab-halo,
   .liquid-fab .fab-core,
   .liquid-fab .fab-plus,
   .liquid-fab .fab-sat,

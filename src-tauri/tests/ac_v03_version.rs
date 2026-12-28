@@ -519,3 +519,32 @@ fn overwrite_restore_still_atomically_replaces_and_keeps_current_snapshot() {
         .collect();
     assert!(leftovers.is_empty(), "失败后不应残留临时文件: {leftovers:?}");
 }
+
+#[test]
+fn legacy_hash_without_a_version_is_backfilled_once() {
+    let conn = Connection::open_in_memory().unwrap();
+    for sql in db::MIGRATIONS.iter().take(11) {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch("PRAGMA user_version = 11").unwrap();
+    let root = tempdir().unwrap();
+    let snapshots = tempdir().unwrap();
+    let source = root.path().join("用户稿_V1.1.txt");
+    std::fs::write(&source, "遗留文件").unwrap();
+    config::ensure_defaults(&conn, &root.path().to_string_lossy(), &snapshots.path().to_string_lossy()).unwrap();
+    conn.execute("INSERT INTO task(code, title) VALUES ('LEGACY-1', '升级回填')", []).unwrap();
+    conn.execute(
+        "INSERT INTO workspace(task_id, root_path, mode, status) VALUES (1, ?1, 'primary', 'active')",
+        [root.path().to_string_lossy()],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO physical_file(workspace_id, relative_path, hash, state) VALUES (1, ?1, ?2, 'active')",
+        ("用户稿_V1.1.txt", cas::hash_file(&source).unwrap()),
+    ).unwrap();
+
+    db::migrate(&conn).unwrap();
+    let first = file::scan_workspace_sync(&conn, 1, &mut |_| {}, &|| false).unwrap();
+    assert_eq!((first.updated, first.snapshotted), (0, 1));
+    let second = file::scan_workspace_sync(&conn, 1, &mut |_| {}, &|| false).unwrap();
+    assert_eq!(second.snapshotted, 0);
+}

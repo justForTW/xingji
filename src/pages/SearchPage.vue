@@ -286,22 +286,29 @@ onMounted(async () => {
   padding: 4px 10px;
   font-size: 12px;
   border-radius: var(--radius-chip);
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   color: var(--text);
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
+.chip:hover {
+  border-color: var(--border-strong);
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+}
 .chip.active {
-  background: var(--holo-grad);
-  color: #ffffff;
-  border-color: transparent;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.26);
+  background: var(--primary);
+  color: var(--primary-ink);
+  border-color: var(--primary);
+  box-shadow: none;
 }
 .chip.active small {
-  background: #ffffff;
-  color: var(--holo-emphasis);
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 0 5px;
 }
 .resmeta {
   display: flex;
@@ -313,6 +320,10 @@ onMounted(async () => {
   border-bottom: 1px solid var(--border-faint);
   font-size: 12px;
   color: var(--text);
+}
+.resmeta b {
+  color: var(--text-head);
+  font-weight: 600;
 }
 .hitlist {
   display: grid;
@@ -339,27 +350,25 @@ onMounted(async () => {
 }
 .hit {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: flex-start;
   width: 100%;
   text-align: left;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9)) padding-box,
-    linear-gradient(135deg, rgba(6, 182, 212, 0.38), rgba(99, 102, 241, 0.22) 40%, rgba(208, 215, 222, 0.7) 68%, rgba(124, 58, 237, 0.32))
-      border-box;
-  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  padding: 11px 14px;
   color: var(--text);
-  box-shadow: 0 3px 12px rgba(99, 102, 241, 0.06);
-  transition: transform var(--dur-base) ease, box-shadow var(--dur-base) ease,
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
     background-color var(--dur-base) ease;
 }
 .hit:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px rgba(79, 70, 229, 0.15);
-  background: linear-gradient(rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.98)) padding-box,
-    linear-gradient(135deg, rgba(6, 182, 212, 0.8), rgba(99, 102, 241, 0.5) 40%, rgba(165, 180, 252, 0.8) 68%, rgba(124, 58, 237, 0.7))
-      border-box;
+  transform: none;
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+  box-shadow: var(--shadow-card-hover);
 }
 .hit.inaccessible {
   background: var(--surface-2);
@@ -370,39 +379,45 @@ onMounted(async () => {
   background: var(--surface-2);
   transform: none;
   border: 1px dashed var(--border-strong);
+  color: var(--text);
 }
 .hitkind {
   flex: none;
-  font-size: 10px;
-  font-weight: 700;
-  background: var(--holo-grad);
-  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
   border-radius: 5px;
-  padding: 2px 6px;
+  padding: 0 7px;
   margin-top: 2px;
-  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.22);
 }
 .hitkind.topic {
-  background: var(--synth-tint);
-  color: var(--synth-bright);
-}
-.hitkind.version {
-  background: var(--info-tint);
+  background: var(--info-subtle);
   color: var(--info);
 }
+.hitkind.file {
+  background: var(--surface-3);
+  color: var(--text-muted);
+}
+.hitkind.version {
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
+}
 .hitkind.fulltext {
-  background: var(--signal-tint);
-  color: var(--signal-bright);
+  background: var(--success-subtle);
+  color: var(--success-emphasis);
 }
 .hitbody {
   display: grid;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
 .hittitle {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
   color: var(--text-head);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -411,13 +426,24 @@ onMounted(async () => {
 .hitsnip {
   font-size: 12.5px;
   color: var(--text-muted);
-  line-height: 1.55;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .hitloc {
   display: flex;
+  align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.hitloc .locator {
+  font-family: var(--font-code);
+}
+.hitloc .path {
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: 11px;
   color: var(--text-muted);
 }
@@ -435,8 +461,8 @@ mark {
   border-radius: 2px;
 }
 .notice.warn {
-  background: var(--signal-tint-strong);
-  color: var(--signal-bright);
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
   margin-top: 10px;
 }
 </style>

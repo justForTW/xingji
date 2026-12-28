@@ -6,6 +6,7 @@ import { SEARCH_KINDS } from '@/api/types'
 import { client, errorMessage } from '@/api/client'
 import { highlightParts, searchKindLabel, searchTarget } from '@/lib/search'
 import { toast } from '@/components/toast'
+import AppIcon from '@/components/AppIcon.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -115,7 +116,7 @@ watch(
 
 <template>
   <div ref="rootEl" class="topsearch" @keydown.esc="open = false">
-    <span class="sicon" aria-hidden="true">⌕</span>
+    <AppIcon name="search" :size="16" class="sicon" />
     <input
       ref="inputEl"
       v-model="query"
@@ -130,7 +131,9 @@ watch(
       @keydown.esc="open = false"
       @keydown.down.prevent="open = true"
     />
-    <button v-if="query" type="button" class="sclear" aria-label="清空搜索" @click="clear">×</button>
+    <button v-if="query" type="button" class="sclear" aria-label="清空搜索" @click="clear">
+      <AppIcon name="x" :size="14" />
+    </button>
     <button type="button" class="sgo" @click="onSubmit">搜索</button>
 
     <div v-if="open" class="sdrop" role="listbox" aria-label="搜索结果">
@@ -172,68 +175,96 @@ watch(
 </template>
 
 <style scoped>
+/* 顶栏全局搜索：浅灰轨道 + 线性搜索图标；下拉为白色卡片 + 轻阴影（无渐变/发光） */
 .topsearch {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
-  width: 340px;
-  max-width: 42vw;
-  background: var(--surface-2);
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
-  padding: 2px 4px 2px 8px;
+  gap: 6px;
+  width: clamp(220px, 24vw, 360px);
+  max-width: 44vw;
+  height: 36px;
+  padding: 0 5px 0 10px;
+  background: #f5f7f9;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease,
+    box-shadow var(--dur-base) ease;
 }
 .topsearch:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
   background: var(--surface);
-  border-color: var(--border-strong);
-  box-shadow: 0 0 0 3px var(--holo-ring);
+  border-color: var(--primary);
 }
 .sicon {
   color: var(--text-muted);
-  font-size: 16px;
-  line-height: 1;
+  flex: none;
 }
 .sinput {
   flex: 1;
   min-width: 0;
+  height: auto;
   border: none;
   background: transparent;
   padding: 6px 2px;
   font-size: 13px;
-  outline: none;
   color: var(--text-head);
+  outline: none;
+  box-shadow: none;
 }
-.sclear {
+.sinput:hover,
+.sinput:focus,
+.sinput:focus-visible {
   border: none;
   background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.sclear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-muted);
-  font-size: 15px;
-  padding: 2px 5px;
-  border-radius: 5px;
+  box-shadow: none;
 }
 .sclear:hover {
   background: var(--surface-3);
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: none;
 }
 .sgo {
-  border: none;
-  background: var(--holo-tint);
-  color: var(--holo-bright);
-  font-size: 12px;
-  padding: 5px 9px;
-  border-radius: 7px;
   flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
 }
 .sgo:hover {
-  background: var(--holo-tint-strong);
-  color: var(--holo-emphasis);
+  background: var(--accent-subtle-strong);
+  border-color: transparent;
+  color: var(--primary-strong);
+  box-shadow: none;
 }
 .sdrop {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 8px);
   right: 0;
   width: 460px;
-  max-width: 92vw;
+  max-width: min(92vw, 460px);
   max-height: 440px;
   overflow-y: auto;
   background: var(--surface);
@@ -249,44 +280,50 @@ watch(
   text-align: center;
 }
 .sstate.err {
-  color: var(--danger-bright);
+  color: var(--danger-emphasis);
 }
 .shit {
   display: flex;
-  gap: 8px;
+  gap: 9px;
   align-items: flex-start;
   width: 100%;
   text-align: left;
+  justify-content: flex-start;
   border: none;
   background: transparent;
-  padding: 8px 8px;
+  padding: 9px;
   border-radius: 8px;
   color: var(--text);
+  box-shadow: none;
 }
 .shit:hover {
-  background: var(--surface-2);
+  background: var(--primary-softer);
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: none;
 }
 .skind {
   flex: none;
   font-size: 10px;
-  font-weight: 700;
-  background: var(--holo-tint);
-  color: var(--holo);
+  font-weight: 600;
+  line-height: 1.5;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
   border-radius: 4px;
   padding: 2px 5px;
   margin-top: 1px;
 }
 .skind.topic {
-  background: var(--synth-tint);
-  color: var(--synth-bright);
+  background: #e9f0ff;
+  color: #345da5;
 }
 .skind.version {
-  background: var(--info-tint);
-  color: var(--info);
+  background: var(--status-review-bg);
+  color: #965d13;
 }
 .skind.fulltext {
-  background: var(--signal-tint);
-  color: var(--signal-bright);
+  background: #f0ebfb;
+  color: #7b54a3;
 }
 .sbody {
   display: grid;
@@ -319,7 +356,7 @@ watch(
   white-space: nowrap;
 }
 mark {
-  background: #ffec99;
+  background: #d7f2ed;
   color: var(--text-head);
   padding: 0 1px;
   border-radius: 2px;
@@ -332,11 +369,27 @@ mark {
   margin-top: 4px;
   padding: 9px;
   font-size: 12px;
-  color: var(--holo);
+  color: var(--primary);
   font-weight: 600;
   border-radius: 0 0 8px 8px;
+  box-shadow: none;
 }
 .sall:hover {
-  background: var(--surface-2);
+  background: var(--primary-softer);
+  border-color: transparent;
+  color: var(--primary-strong);
+  box-shadow: none;
+}
+
+@media (max-width: 790px) {
+  .topsearch {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+  }
+  .sgo {
+    display: none;
+  }
 }
 </style>

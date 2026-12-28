@@ -1037,3 +1037,67 @@ fn ext_search_similar_documents_scoped_and_validated() {
         assert_eq!(e.error_code(), "INVALID_ARG", "args={bad}: {e}");
     }
 }
+
+#[test]
+fn content_search_respects_subdirectory_scope_and_live_index() {
+    let f = fixture();
+    let workspace = workspace::primary_for_task(&f.conn, f.task_a).unwrap().unwrap();
+    let file_a = PathBuf::from(workspace.root_path).join("01-任务要求/a.txt");
+    let scope = ChatScope {
+        kind: "paths".into(),
+        paths: Some(vec![file_a.parent().unwrap().to_string_lossy().into_owned()]),
+        ..Default::default()
+    };
+    let query = |needle: &str| tools::dispatch_scoped(
+        &f.conn, "search_document_content", &json!({ "query": needle }), Some(&scope),
+    ).unwrap();
+    assert!(query("检索关键字")["hits"].as_array().unwrap().is_empty());
+    let first = query("预算报告");
+    assert_eq!(first["hits"][0]["versionId"], f.biz_a);
+    assert!(first["hits"][0]["locator"].as_str().unwrap().contains("正文第"));
+    write_and_scan(&f.conn, f.task_a, &file_a, "跨平台索引更新校验");
+    assert!(query("预算报告")["hits"].as_array().unwrap().is_empty());
+    assert_eq!(query("索引更新")["hits"].as_array().unwrap().len(), 1);
+    std::fs::remove_file(&file_a).unwrap();
+    let mut progress = |_: Progress| {};
+    file::scan_workspace_sync(&f.conn, f.task_a, &mut progress, &|| false).unwrap();
+    assert!(query("索引更新")["hits"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn text_pdf_is_searchable_with_a_version_reference() {
+    // Minimal one-page PDF with an embedded text operation and a standard font.
+    let stream = "BT /F1 14 Tf 50 100 Td (Xingji PDF evidence) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".into(),
+        format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+    ];
+    let mut pdf = "%PDF-1.4\n".to_string();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let xref = pdf.len();
+    pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"));
+
+    let f = fixture();
+    let workspace = workspace::primary_for_task(&f.conn, f.task_a).unwrap().unwrap();
+    let abs = PathBuf::from(workspace.root_path).join("PDF 证据.pdf");
+    std::fs::write(abs, pdf).unwrap();
+    let mut progress = |_: Progress| {};
+    file::scan_workspace_sync(&f.conn, f.task_a, &mut progress, &|| false).unwrap();
+    let result = tools::dispatch(
+        &f.conn, "search_document_content", &json!({ "query": "PDF evidence", "taskId": f.task_a }),
+    ).unwrap();
+    assert_eq!(result["hits"].as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(result["hits"][0]["name"], "PDF 证据.pdf");
+    assert!(result["hits"][0]["versionId"].is_number());
+}

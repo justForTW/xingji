@@ -58,19 +58,34 @@ function toggle() {
   height: 24px;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid var(--border, #d0d7de);
-  background: linear-gradient(180deg, #eef1f5, #e4e8ee);
-  box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.10);
+  border: 1px solid var(--border-strong);
+  background: #dfe6eb;
+  box-shadow: none;
   cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 .appswitch-track:hover {
-  border-color: #b8c7ff;
+  background: #d5dee4;
+  border-color: var(--border-strong);
+  box-shadow: none;
+  transform: none;
 }
 .appswitch-track.on {
-  background: var(--holo-grad, linear-gradient(120deg, #0e7490, #4f46e5 55%, #7c3aed));
-  border-color: transparent;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background: var(--primary);
+  border-color: var(--primary);
+  box-shadow: none;
+}
+.appswitch-track.on:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  box-shadow: none;
+}
+.appswitch-track:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.appswitch-track:active {
+  transform: none;
 }
 .appswitch-knob {
   position: absolute;
@@ -81,7 +96,7 @@ function toggle() {
   margin-top: -9px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 1px 3px rgba(31, 35, 40, 0.28);
+  box-shadow: 0 1px 2px rgba(17, 42, 56, 0.28);
   transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 .appswitch-track.on .appswitch-knob {
@@ -101,7 +116,7 @@ function toggle() {
 }
 .appswitch-label {
   font-size: 13.5px;
-  color: var(--text, #1f2328);
+  color: var(--text);
 }
 .appswitch-disabled {
   opacity: 0.55;

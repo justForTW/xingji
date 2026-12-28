@@ -4,7 +4,7 @@ use crate::jobs::{self, JobRegistry};
 use crate::models::{
     Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CalendarTask, ChatJob,
     CreateTaskInput, DeleteFileResult, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, Grant,
-        GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
+        GroupChange, GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
     GeneratedVersionFile, OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
     Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
     TaskDetail, TaskResult, TestResult, TimelineResult, TimelineTask, Topic, UpdateTaskInput,
@@ -391,6 +391,19 @@ pub fn group_files(
 }
 
 #[command(rename_all = "camelCase")]
+pub fn apply_group_suggestion(state: State<Db>, file_ids: Vec<i64>, title: String) -> CmdResult<GroupChange> {
+    handle(&state, |c| services::file::apply_group_suggestion(c, &file_ids, &title))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn undo_group_suggestion(state: State<Db>, change: GroupChange) -> CmdResult<OpenPathResult> {
+    handle(&state, |c| {
+        services::file::undo_group_suggestion(c, &change)?;
+        Ok(OpenPathResult {})
+    })
+}
+
+#[command(rename_all = "camelCase")]
 pub fn ungroup_file(state: State<Db>, file_id: i64) -> CmdResult<PhysicalFile> {
     handle(&state, |c| services::file::ungroup_file(c, file_id))
 }
@@ -735,6 +748,34 @@ pub fn restore_backup(
     CmdResult::ok(JobId { job_id })
 }
 
+pub const WORKSPACE_SELECTION: &str = "startup-workspace";
+
+#[command(rename_all = "camelCase")]
+pub fn select_startup_workspace(
+    app: AppHandle,
+    state: State<Db>,
+    restore_path: Option<String>,
+) -> CmdResult<OpenPathResult> {
+    use tauri::Manager;
+    handle(&state, |_| {
+        let app_dir = app.path().app_local_data_dir()
+            .map_err(|e| AppError::Internal(e.to_string()))?
+            .join("xingji");
+        let selection = match restore_path {
+            Some(path) => {
+                let db = services::backup::restored_database(std::path::Path::new(&path))?;
+                db.parent().ok_or_else(|| AppError::Validation("恢复目录无效".into()))?
+                    .to_string_lossy().into_owned()
+            }
+            None => String::new(),
+        };
+        let temp = app_dir.join("startup-workspace.tmp");
+        std::fs::write(&temp, selection)?;
+        std::fs::rename(temp, app_dir.join(WORKSPACE_SELECTION))?;
+        Ok(OpenPathResult {})
+    })
+}
+
 #[command(rename_all = "camelCase")]
 pub fn get_diagnostics(
     state: State<Db>,
@@ -1064,6 +1105,14 @@ pub fn send_message(
 ) -> CmdResult<ChatJob> {
     let regenerate = regenerate.unwrap_or(false);
     let guard = lock(&state);
+    if services::chat::turn_is_running(session_id) {
+        return CmdResult::err(&AppError::Conflict("此会话已有正在执行的对话".into()));
+    }
+    let session = match services::chat::session_by_id(&guard, session_id) {
+        Ok(session) => session,
+        Err(e) => return CmdResult::err(&e),
+    };
+    let session_scope_env = services::chat::scope_env(session.scope.as_ref());
     let input = if regenerate {
         match services::chat::regenerate_input(&guard, session_id) {
             Ok(s) => s,
@@ -1073,8 +1122,21 @@ pub fn send_message(
         content
     };
     let prepared = services::chat::prepare_turn(&guard, session_id, model_id, scope);
-    let wrapper = services::config::get(&guard, "dshWrapperPath").ok().flatten().unwrap_or_default();
-    let mcp_bin = services::config::get(&guard, "xingjiMcpBin").ok().flatten().unwrap_or_default();
+    use tauri::Manager;
+    let carrier_dir = app.path().resource_dir().ok().map(|dir| dir.join("carrier"));
+    let bundled_path = |key, macos_name, windows_name| {
+        let configured = services::config::get(&guard, key).ok().flatten().filter(|path| !path.is_empty());
+        if let Some(path) = configured.as_ref().filter(|path| std::path::Path::new(path).is_file()) {
+            return path.clone();
+        }
+        let name = if cfg!(windows) { windows_name } else { macos_name };
+        carrier_dir.as_ref().map(|dir| dir.join(name)).filter(|path| path.is_file())
+            .map(|path| path.to_string_lossy().into_owned())
+            .or(configured)
+            .unwrap_or_default()
+    };
+    let wrapper = bundled_path("dshWrapperPath", "dsh-node-wrapper", "dsh-node-wrapper.cmd");
+    let mcp_bin = bundled_path("xingjiMcpBin", "xingji-mcp", "xingji-mcp.exe");
     let data_dir = services::config::get(&guard, services::config::KEY_DATA_DIR).ok().flatten().unwrap_or_default();
     let dbp = db_path.0.clone();
     drop(guard);
@@ -1085,57 +1147,67 @@ pub fn send_message(
             let job_id = job.job_id;
             let effective_scope = job.scope.clone();
             let scope_env = services::chat::scope_env(effective_scope.as_ref());
-            let home = format!("{data_dir}/dsh-home");
+            let home = std::path::Path::new(&data_dir)
+                .join("dsh-home")
+                .to_string_lossy()
+                .into_owned();
             let app2 = app.clone();
             std::thread::spawn(move || {
-                let conn = match crate::db::open(std::path::Path::new(&dbp)) {
-                    Ok(c) => c,
-                    Err(_) => return,
-                };
-                let patches = match services::harness::build_controlled_patches(
-                    &home, &mcp_bin, &dbp, &creds.provider, &creds.base_url, &creds.model_key,
-                    "XINGJI_LLM_API_KEY",
-                ) {
-                    Ok(p) => p,
-                    Err(_) => {
-                        services::chat::finish_turn(&conn, job_id, session_id);
-                        return;
-                    }
-                };
-                let mut env = vec![("XINGJI_LLM_API_KEY".to_string(), creds.api_key.clone())];
-                if let Some(s) = scope_env {
-                    env.push((services::chat::CHAT_SCOPE_ENV.to_string(), s));
-                }
-                let config = services::harness::CarrierConfig {
-                    wrapper_path: wrapper,
-                    profile: "sdk-minimal".into(),
-                    home: home.clone(),
-                    cwd: data_dir.clone(),
-                    provider: creds.provider.clone(),
-                    model: creds.model_key.clone(),
-                    max_tokens: 2048,
-                    patches,
-                    env,
-                };
-                let mut carrier = services::harness::ProcessCarrier::new(config, flag.clone());
-                let emit = move |ty: &str, payload: serde_json::Value| {
-                    use tauri::Emitter;
+                use services::chat::{self, TurnOutcome};
+                use tauri::{Emitter, Manager};
+                let emit = |ty: &str, payload: serde_json::Value| {
                     let _ = app2.emit(
                         "chat://event",
                         serde_json::json!({ "sessionId": session_id, "type": ty, "payload": payload }),
                     );
                 };
-                let _ = services::chat::run_turn_scoped(
-                    &conn,
-                    session_id,
-                    &input,
-                    &mut carrier,
-                    &emit,
-                    &flag,
-                    regenerate,
-                    effective_scope.as_ref(),
-                );
-                services::chat::finish_turn(&conn, job_id, session_id);
+                let conn = match crate::db::open(std::path::Path::new(&dbp)) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let outcome = TurnOutcome::Failed(e.to_string());
+                        let state = app2.state::<Db>();
+                        let _ = chat::finish_turn(&lock(&state), job_id, session_id, &outcome);
+                        outcome.emit(&emit);
+                        return;
+                    }
+                };
+                let patch_dir = std::path::Path::new(&home)
+                    .join("turn-patches")
+                    .join(job_id.to_string());
+                let result = (|| -> AppResult<TurnOutcome> {
+                    services::ai_job::set_status(&conn, job_id, "running", None)?;
+                    let patches = services::harness::build_controlled_patches(
+                        &patch_dir.to_string_lossy(), &mcp_bin, &dbp, &creds.provider, &creds.base_url, &creds.model_key,
+                        "XINGJI_LLM_API_KEY",
+                    )?;
+                    let env = vec![
+                        ("XINGJI_LLM_API_KEY".to_string(), creds.api_key.clone()),
+                        (chat::CHAT_SCOPE_ENV.to_string(), scope_env.unwrap_or_default()),
+                        (chat::SESSION_SCOPE_ENV.to_string(), session_scope_env.unwrap_or_default()),
+                    ];
+                    let config = services::harness::CarrierConfig {
+                        wrapper_path: wrapper,
+                        profile: "sdk-minimal".into(),
+                        home,
+                        cwd: data_dir,
+                        provider: creds.provider,
+                        model: creds.model_key,
+                        max_tokens: 2048,
+                        patches,
+                        env,
+                    };
+                    let mut carrier = services::harness::ProcessCarrier::new(config, flag.clone());
+                    chat::execute_turn(
+                        &conn, session_id, &input, &mut carrier, &emit, &flag, regenerate,
+                        effective_scope.as_ref(),
+                    )
+                })();
+                let _ = std::fs::remove_dir_all(&patch_dir);
+                let mut outcome = result.unwrap_or_else(|e| TurnOutcome::Failed(e.to_string()));
+                if let Err(e) = chat::finish_turn(&conn, job_id, session_id, &outcome) {
+                    outcome = TurnOutcome::Failed(e.to_string());
+                }
+                outcome.emit(&emit);
             });
             CmdResult::ok(job)
         }
@@ -1218,7 +1290,7 @@ pub fn get_work_timeline(
     kinds: Option<Vec<String>>,
 ) -> CmdResult<TimelineResult> {
     handle(&state, |c| {
-        services::timeline::get_work_timeline(
+        services::timeline::get_local_work_timeline(
             c,
             from.as_deref(),
             to.as_deref(),

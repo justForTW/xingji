@@ -21,7 +21,8 @@ PKG="$ROOT/spikes/harness-packaging"
 NODE_VERSION="v24.22.3"
 
 echo "[1/3] 构建 xingji-mcp (release, $PLATFORM)…"
-( cd "$ROOT/src-tauri" && cargo build --bin xingji-mcp --release )
+# 载体资源在本步骤生成，先独立编译 MCP，打包时再加载完整资源配置。
+( cd "$ROOT/src-tauri" && TAURI_CONFIG='{"bundle":{"resources":[]}}' cargo build --locked --bin xingji-mcp --release )
 mkdir -p "$ROOT/src-tauri/binaries"
 if [ "$PLATFORM" = "win-x64" ]; then
   cp "$ROOT/src-tauri/target/release/xingji-mcp.exe" "$ROOT/src-tauri/binaries/xingji-mcp.exe"

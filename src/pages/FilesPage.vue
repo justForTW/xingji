@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import type { GroupSuggestion, PhysicalFile, Preview } from '@/api/types'
+import type { GroupChange, GroupSuggestion, PhysicalFile, Preview } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
@@ -18,6 +18,7 @@ import NewFileModal from '@/components/NewFileModal.vue'
 import LiquidAddFab from '@/components/LiquidAddFab.vue'
 import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
 import AppSegmented, { type SegmentOption } from '@/components/AppSegmented.vue'
+import AppIcon from '@/components/AppIcon.vue'
 
 type FolderItem = { key: string; label: string }
 
@@ -40,13 +41,19 @@ const folder = ref('全部')
 const query = ref('')
 const showBind = ref(false)
 const bindPath = ref('')
+/** 目录计数：仅在完整列表（全部 + 无搜索）加载成功后更新，切换目录/搜索时保留上次值。 */
+const folderCounts = ref<Record<string, number> | null>(null)
 
 // 文件选择（归组治理）
 const selectedIds = ref<number[]>([])
+/** Shift 范围选择锚点（普通点击/取消选择时更新）。 */
+let selectAnchor: number | null = null
 
 // 归组建议
 const showSuggest = ref(false)
 const suggestions = ref<GroupSuggestion[]>([])
+const lastGroup = ref<{ taskId: number; change: GroupChange } | null>(null)
+const groupBusy = ref(false)
 const suggestLoading = ref(false)
 
 // 归组到文档
@@ -136,6 +143,7 @@ watch(
 
 watch(taskId, async (id) => {
   selectedIds.value = []
+  folderCounts.value = null
   if (id == null) {
     filesStore.clear()
     return
@@ -174,7 +182,20 @@ async function refresh() {
     filesStore.clear()
     return
   }
-  await filesStore.fetchFiles(taskId.value, folder.value === '全部' ? undefined : folder.value, query.value || undefined, true)
+  const forTask = taskId.value
+  const fullView = folder.value === '全部' && !query.value
+  await filesStore.fetchFiles(forTask, folder.value === '全部' ? undefined : folder.value, query.value || undefined, true)
+  // 仅当这次请求就是「全部 + 无搜索」时刷新目录计数，避免把过滤结果误当全量。
+  if (fullView && taskId.value === forTask) {
+    const next: Record<string, number> = { 全部: filesStore.files.length }
+    for (const item of FOLDERS) {
+      if (item.key !== '全部') next[item.key] = 0
+    }
+    for (const f of filesStore.files) {
+      if (f.folder) next[f.folder] = (next[f.folder] ?? 0) + 1
+    }
+    folderCounts.value = next
+  }
 }
 async function refreshDocs() {
   if (taskId.value != null) await filesStore.fetchDocuments(taskId.value)
@@ -271,6 +292,21 @@ async function openPreview(f: PhysicalFile) {
   }
 }
 
+// 来源链接用 ID 定位，避免同名文件打开错误的预览。
+watch(
+  () => {
+    const id = Number(route?.query.fileId)
+    const sourceTask = Number(route?.query.taskId)
+    if (!Number.isSafeInteger(id) || id <= 0 || taskId.value !== sourceTask) return undefined
+    return filesStore.files.find((file) => file.id === id)?.id
+  },
+  (id) => {
+    const file = filesStore.files.find((item) => item.id === id)
+    if (file) void openPreview(file)
+  },
+  { immediate: true },
+)
+
 function closePreview() {
   previewOpen.value = false
   previewLoading.value = false
@@ -332,6 +368,7 @@ async function onFileCreated(file: PhysicalFile) {
   folder.value = '全部'
   query.value = ''
   selectedIds.value = [file.id]
+  selectAnchor = file.id
   await Promise.all([
     refresh(),
     refreshDocs(),
@@ -403,14 +440,33 @@ async function confirmBind() {
 }
 
 // —— 选择 ——
-function toggleSelect(id: number, checked: boolean) {
-  selectedIds.value = checked
-    ? [...new Set([...selectedIds.value, id])]
-    : selectedIds.value.filter((x) => x !== id)
+function toggleSelect(id: number, checked: boolean, range = false) {
+  if (range && selectAnchor != null && selectAnchor !== id) {
+    const activeIds = filesStore.files.filter((f) => f.state === 'active').map((f) => f.id)
+    const from = activeIds.indexOf(selectAnchor)
+    const to = activeIds.indexOf(id)
+    if (from >= 0 && to >= 0) {
+      const [lo, hi] = from < to ? [from, to] : [to, from]
+      selectedIds.value = [...new Set([...selectedIds.value, ...activeIds.slice(lo, hi + 1)])]
+      selectAnchor = id
+      return
+    }
+  }
+  if (checked) {
+    selectedIds.value = [...new Set([...selectedIds.value, id])]
+    selectAnchor = id
+  } else {
+    selectedIds.value = selectedIds.value.filter((x) => x !== id)
+    if (selectAnchor === id) selectAnchor = null
+  }
 }
 function selectAll(checked: boolean) {
   selectedIds.value = checked ? filesStore.files.filter((f) => f.state === 'active').map((f) => f.id) : []
+  selectAnchor = checked ? (selectedIds.value[selectedIds.value.length - 1] ?? null) : null
 }
+watch(selectedIds, (ids) => {
+  if (ids.length === 0) selectAnchor = null
+})
 
 // —— 归组建议 ——
 async function openSuggest() {
@@ -426,20 +482,44 @@ async function openSuggest() {
   }
 }
 async function applySuggestion(s: GroupSuggestion) {
+  const activeTask = taskId.value
+  if (activeTask == null || groupBusy.value) return
   const yes = await confirm({
     title: '采用归组建议',
-    message: `将 ${s.fileIds.length} 个文件归入新逻辑文档「${s.title}」？\n依据：${s.reason}`,
+    message: '将所列文件归入新逻辑文档「' + s.title + '」？历史版本仍可从原文档查看。',
     confirmText: '确认归组',
   })
-  if (!yes) return
+  if (!yes || taskId.value !== activeTask) return
+  groupBusy.value = true
   try {
-    await filesStore.groupFiles({ fileIds: s.fileIds, title: s.title })
+    const change = await client.apply_group_suggestion(s.fileIds, s.title)
+    lastGroup.value = { taskId: activeTask, change }
     showSuggest.value = false
     selectedIds.value = []
     await Promise.all([refresh(), refreshDocs()])
     toast('已归组为逻辑文档', 'success')
   } catch (e) {
     toast(errorMessage(e), 'error')
+  } finally {
+    groupBusy.value = false
+  }
+}
+
+async function undoSuggestion() {
+  const previous = lastGroup.value
+  if (!previous || groupBusy.value) return
+  groupBusy.value = true
+  try {
+    await client.undo_group_suggestion(previous.change)
+    lastGroup.value = null
+    await Promise.all([refresh(), refreshDocs(), filesStore.suggestGroups(previous.taskId).then((groups) => {
+      suggestions.value = groups
+    })])
+    toast('已恢复文件原归属', 'success')
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    groupBusy.value = false
   }
 }
 
@@ -503,83 +583,113 @@ async function ungroupFile(f: PhysicalFile) {
 </script>
 
 <template>
-  <div class="heading">
-    <div>
-      <h1>文件中心</h1>
-      <p>按任务浏览本地工作材料、文档及归档位置</p>
-    </div>
-    <div class="heading-actions">
-      <button type="button" @click="askAi">AI 对话</button>
-    </div>
-  </div>
-
-  <div class="toolbar panel" style="margin-bottom:12px">
-    <label class="muted" for="files-task-select">任务</label>
-    <AppSelect
-      id="files-task-select"
-      v-model="taskId"
-      class="files-task-select"
-      :options="taskOptions"
-      searchable
-      aria-label="任务"
-      search-placeholder="搜索任务编号或名称…"
-      placeholder="选择任务"
-      empty-text="暂无可选任务"
-      empty-hint="请先在工作台创建任务，再回到文件中心。"
-      :panel-width="340"
-      :max-height="320"
-    />
-    <div class="spacer"></div>
-    <button :disabled="selectedIds.length === 0" @click="openGroup">归组到文档…</button>
-    <button @click="openSuggest">归组建议…</button>
-    <button :disabled="filesStore.scanning" @click="onScan">
-      {{ filesStore.scanning ? '扫描中…' : '刷新扫描' }}
-    </button>
-  </div>
-
-  <div v-if="filesStore.scan" class="notice scanbar">
-    <span>{{ filesStore.scan.message }}</span>
-    <div class="progress"><div :style="{ width:(filesStore.scan.total > 0 ? (filesStore.scan.done / filesStore.scan.total) * 100 : 0) + '%' }"></div></div>
-  </div>
-
-  <div class="panel subgrid">
-    <FolderTree
-      :folders="FOLDERS"
-      :active="folder"
-      :dragging="!!draggingFile"
-      @select="folder = $event"
-      @drop-file="onDropFile"
-    />
-    <div class="minw">
-      <div class="toolbar">
-        <span class="pathblock">
-          <b>{{ folder === '全部' ? '全部文件' : folder }}</b>
-          <span v-if="basePath && !draggingFile" class="path" style="margin-left:8px">{{ basePath }}/</span>
-        </span>
-        <span class="muted" v-if="selectedIds.length">已选 {{ selectedIds.length }} 个文件</span>
-        <span v-if="draggingFile" class="dragtip">拖动「{{ draggingFile.name }}」到左侧 01~04 文件夹</span>
-        <div class="spacer"></div>
-        <input class="search" v-model="query" placeholder="搜索文件名称" />
+  <div class="files-page">
+    <header class="heading files-heading">
+      <div class="heading-copy">
+        <h1>文件中心</h1>
+        <p>按任务浏览本地工作材料、文档及归档位置，单击文件名即可预览；拖拽文件到左侧目录可移动归类。</p>
       </div>
-      <FileTable
-        :files="filesStore.files"
-        :base-path="basePath"
-        selectable
-        :selected-ids="selectedIds"
-        :dragging-id="draggingFile?.id ?? null"
-        @open="openFile"
-        @locate="locateFile"
-        @preview="openPreview"
-        @versions="openVersions"
-        @delete="openDeleteFile"
-        @drag-start="onDragStart"
-        @drag-end="onDragEnd"
-        @toggle="toggleSelect"
-        @select-all="selectAll"
-        @ungroup="ungroupFile"
-      />
+      <div class="heading-actions">
+        <span class="task-label">当前任务</span>
+        <AppSelect
+          id="files-task-select"
+          v-model="taskId"
+          class="files-task-select"
+          :options="taskOptions"
+          searchable
+          aria-label="任务"
+          search-placeholder="搜索任务编号或名称…"
+          placeholder="选择任务"
+          empty-text="暂无可选任务"
+          empty-hint="请先在工作台创建任务，再回到文件中心。"
+          :panel-width="340"
+          :max-height="320"
+        />
+        <button type="button" class="ghost ai-btn" @click="askAi">
+          <AppIcon name="sparkles" :size="15" />
+          <span>AI 对话</span>
+        </button>
+      </div>
+    </header>
+
+    <div v-if="filesStore.scan" class="notice scanbar">
+      <span>{{ filesStore.scan.message }}</span>
+      <div class="progress"><div :style="{ width:(filesStore.scan.total > 0 ? (filesStore.scan.done / filesStore.scan.total) * 100 : 0) + '%' }"></div></div>
     </div>
-  </div>
+
+    <section class="files-board panel" aria-label="文件列表">
+      <div class="board-bar">
+        <div class="board-context">
+          <span class="board-title">
+            <AppIcon :name="folder === '全部' ? 'files' : 'folder'" :size="16" />
+            <span>{{ folder === '全部' ? '全部文件' : folder }}</span>
+          </span>
+          <span v-if="basePath && !draggingFile" class="path board-path" :title="basePath">{{ basePath }}/</span>
+          <span v-if="selectedIds.length" class="selcount">已选 {{ selectedIds.length }} 个文件</span>
+          <span v-if="draggingFile" class="dragtip">拖动「{{ draggingFile.name }}」到左侧 01~04 文件夹</span>
+        </div>
+        <div class="board-actions">
+          <label class="searchbox">
+            <AppIcon name="search" :size="15" class="search-icon" />
+            <input
+              v-model="query"
+              class="search"
+              placeholder="搜索文件名称"
+              aria-label="搜索文件名称"
+            />
+          </label>
+          <button type="button" class="ghost tool-btn" @click="openSuggest">
+            <AppIcon name="sparkles" :size="15" />
+            <span>归组建议</span>
+          </button>
+          <button
+            type="button"
+            class="tool-btn"
+            :class="selectedIds.length > 0 ? 'primary' : 'ghost'"
+            :disabled="selectedIds.length === 0"
+            @click="openGroup"
+          >
+            <AppIcon name="layers" :size="15" />
+            <span>归组到文档</span>
+          </button>
+          <button type="button" class="ghost tool-btn" :disabled="filesStore.scanning" @click="onScan">
+            <AppIcon name="refresh-cw" :size="15" />
+            <span>{{ filesStore.scanning ? '扫描中…' : '刷新扫描' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="board-body">
+        <FolderTree
+          :folders="FOLDERS"
+          :active="folder"
+          :dragging="!!draggingFile"
+          :counts="folderCounts"
+          @select="folder = $event"
+          @drop-file="onDropFile"
+        />
+        <div class="table-pane minw">
+          <FileTable
+            :files="filesStore.files"
+            :base-path="basePath"
+            selectable
+            name-click="preview"
+            :selected-ids="selectedIds"
+            :dragging-id="draggingFile?.id ?? null"
+            @open="openFile"
+            @locate="locateFile"
+            @preview="openPreview"
+            @versions="openVersions"
+            @delete="openDeleteFile"
+            @drag-start="onDragStart"
+            @drag-end="onDragEnd"
+            @toggle="toggleSelect"
+            @select-all="selectAll"
+            @ungroup="ungroupFile"
+          />
+        </div>
+      </div>
+    </section>
 
   <AppModal
     :open="previewOpen"
@@ -655,17 +765,22 @@ async function ungroupFile(f: PhysicalFile) {
 
   <AppModal :open="showSuggest" title="归组建议" @close="showSuggest = false">
     <div v-if="suggestLoading" class="muted">分析中…</div>
-    <div v-else-if="suggestions.length === 0" class="notice">当前没有可归组的候选（未归组文件不足或类型分散）。</div>
+    <div v-else-if="suggestions.length === 0" class="notice">当前没有符合条件的同类文件。</div>
     <div v-else class="sugg-list">
       <div v-for="(s, i) in suggestions" :key="i" class="sugg">
         <div class="sugg-head">
           <b>{{ s.title }}</b>
-          <button type="button" class="primary small" @click="applySuggestion(s)">采用</button>
+          <button type="button" class="primary small" :disabled="groupBusy" @click="applySuggestion(s)">采用</button>
         </div>
-        <div class="muted">涉及 {{ s.fileIds.length }} 个文件</div>
+        <ul>
+          <li v-for="id in s.fileIds" :key="id">{{ filesStore.files.find((f) => f.id === id)?.relativePath ?? ('文件 #' + id) }}</li>
+        </ul>
         <small class="muted">{{ s.reason }}</small>
       </div>
     </div>
+    <template v-if="lastGroup?.taskId === taskId" #actions>
+      <button type="button" :disabled="groupBusy" @click="undoSuggestion">撤销上次归组</button>
+    </template>
   </AppModal>
 
   <AppModal :open="showGroup" title="归组到文档" @close="showGroup = false">
@@ -731,21 +846,233 @@ async function ungroupFile(f: PhysicalFile) {
 
   <!-- 右下角 FAB 净空：保证文件表最后一行可滚动到 FAB 上方，不被遮挡 -->
   <div class="fab-safe" aria-hidden="true"></div>
+  </div>
 </template>
 
 <style scoped>
-.dragtip {
+.files-page {
+  min-width: 0;
+}
+.files-heading {
+  align-items: flex-start;
+  gap: 18px;
+  margin-bottom: 16px;
+}
+.heading-copy {
+  min-width: 0;
+}
+.heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+.task-label {
+  color: var(--text-muted);
   font-size: 12px;
-  color: var(--holo-emphasis);
-  background: var(--accent-subtle);
-  border: 1px dashed var(--holo-border-strong);
-  border-radius: 6px;
-  padding: 3px 9px;
-  max-width: 320px;
+  white-space: nowrap;
+}
+.files-task-select {
+  min-width: 260px;
+  max-width: 380px;
+}
+.ai-btn {
+  height: 37px;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.ai-btn .app-icon {
+  color: var(--primary);
+}
+
+/* —— 文件中心主卡：白底浅边，左侧目录 + 右侧文件表 —— */
+.files-board {
+  overflow: hidden;
+  min-width: 0;
+}
+.board-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-faint);
+  background: var(--surface);
+}
+.board-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.board-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-head);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.board-title .app-icon {
+  color: var(--primary);
+}
+.board-path {
+  min-width: 0;
+  max-width: 360px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  font-size: 11.5px;
+  line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.selcount {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--holo-border);
+  border-radius: 6px;
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dragtip {
+  flex: none;
+  max-width: 320px;
+  padding: 3px 9px;
+  border: 1px dashed var(--holo-border-strong);
+  border-radius: 6px;
+  background: var(--accent-subtle);
+  color: var(--primary-strong);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+.searchbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 214px;
+  min-width: 160px;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+}
+.searchbox:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-focus);
+}
+.search-icon {
+  color: var(--text-muted);
+}
+.searchbox .search {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+}
+.searchbox .search:hover,
+.searchbox .search:focus {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.searchbox .search:focus-visible {
+  outline: none;
+}
+.tool-btn {
+  height: 34px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.tool-btn .app-icon {
+  flex: none;
+}
+.board-body {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 380px;
+}
+.table-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+}
+.minw {
+  min-width: 0;
+}
+
+.scanbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+}
+.row input {
+  flex: 1;
+  min-width: 220px;
+}
+.small {
+  padding: 5px 10px;
+}
+.sugg-list {
+  display: grid;
+  gap: 10px;
+}
+.sugg {
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  padding: 12px;
+}
+.sugg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+/* —— 预览 / 弹窗内容 —— */
 .previewstate {
   padding: 24px 0;
   text-align: center;
@@ -757,6 +1084,10 @@ async function ungroupFile(f: PhysicalFile) {
   flex-wrap: wrap;
   margin-bottom: 10px;
   font-size: 12px;
+}
+.previewmeta .path {
+  padding: 2px 7px;
+  font-size: 11.5px;
 }
 .previewbox {
   border: 1px solid var(--border-soft);
@@ -804,85 +1135,62 @@ async function ungroupFile(f: PhysicalFile) {
   justify-items: start;
   background: var(--surface-2);
 }
-.heading-actions {
-  display: flex;
-  gap: 8px;
-  flex-shrink: 0;
-}
+
 /* 悬浮加号（48px + 文字提示）净空，避免遮挡文件表末行操作 */
 .fab-safe {
   height: 84px;
   pointer-events: none;
 }
-.subgrid {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  min-height: 460px;
+
+/* ≤1190：侧栏折叠后内容仍宽，目录树略收窄 */
+@media (max-width: 1190px) {
+  .board-body {
+    grid-template-columns: 172px minmax(0, 1fr);
+  }
+  .files-task-select {
+    min-width: 220px;
+    max-width: 320px;
+  }
 }
-.minw {
-  min-width: 0;
-}
-.scanbar {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.row {
-  display: flex;
-  gap: 8px;
-  flex: 1;
-}
-.row input {
-  flex: 1;
-  min-width: 220px;
-}
-.pathblock {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.small {
-  padding: 5px 10px;
-}
-.sugg-list {
-  display: grid;
-  gap: 10px;
-}
-.sugg {
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
-  padding: 12px;
-}
-.sugg-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-/* ≤1100：目录树改为横向文件树（避免 1024 下文件表列被挤压/裁切） */
-@media (max-width: 1100px) {
-  .subgrid {
-    grid-template-columns: 1fr;
+/* ≤980：目录树转为横向条（1024 仍保持左侧目录树 + 右侧文件表） */
+@media (max-width: 980px) {
+  .board-body {
+    grid-template-columns: minmax(0, 1fr);
     min-height: 0;
   }
+  .board-path {
+    max-width: 100%;
+  }
 }
-@media (max-width: 500px) {
-  .heading {
+@media (max-width: 760px) {
+  .files-heading {
     flex-direction: column;
     align-items: stretch;
+    gap: 10px;
   }
   .heading-actions {
+    padding-top: 0;
+  }
+  .files-task-select {
+    flex: 1 1 200px;
+    min-width: 0;
+    max-width: none;
+  }
+  .ai-btn {
+    flex: none;
+  }
+  .board-context {
+    flex-basis: 100%;
+  }
+  .board-actions {
     justify-content: flex-start;
+    width: 100%;
+  }
+  .searchbox {
+    flex: 1 1 100%;
   }
   .fab-safe {
     height: 72px;
   }
-}
-
-.files-task-select {
-  min-width: 260px;
-  max-width: 380px;
 }
 </style>

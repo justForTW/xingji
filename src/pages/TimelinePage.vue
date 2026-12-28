@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, type CSSProperties } from 'vue'
+import { RouterLink } from 'vue-router'
 import type { TimelineItem, TimelineKind, TimelineResult } from '@/api/types'
 import { client, errorMessage } from '@/api/client'
 import AppSegmented, { type SegmentOption } from '@/components/AppSegmented.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import { addDays, currentMonth, monthRange, todayStr, weekdayCn, weekdayMon } from '@/lib/dates'
 
 type RangeKey = 'today' | 'week' | 'month' | 'all'
@@ -34,17 +36,18 @@ interface KindMeta {
   border: string
 }
 
+/* 深海青语义色：六类轨迹只用低饱和色相区分圆点/标签，不发光、不渐变。 */
 const KIND_META: Record<string, KindMeta> = {
-  version: { label: '版本', color: '#4f46e5', soft: 'rgba(79, 70, 229, 0.1)', border: '#c7d2fe' },
-  file: { label: '文件', color: '#0e7490', soft: 'rgba(6, 182, 212, 0.1)', border: '#a5f3fc' },
-  activity: { label: '办理记录', color: '#9a6700', soft: 'rgba(154, 103, 0, 0.1)', border: '#f0d58c' },
-  chat: { label: '对话', color: '#7c3aed', soft: 'rgba(124, 58, 237, 0.1)', border: '#ddd6fe' },
-  result: { label: '成果', color: '#1a7f37', soft: 'rgba(26, 127, 55, 0.1)', border: '#b7e4c7' },
-  task: { label: '任务', color: '#57606a', soft: 'rgba(87, 96, 106, 0.1)', border: '#d0d7de' },
+  version: { label: '版本', color: '#08796f', soft: '#e8f5f2', border: '#cfe7e3' },
+  file: { label: '文件', color: '#397fda', soft: '#e9f0ff', border: '#c9dbf8' },
+  activity: { label: '办理记录', color: '#b07a1c', soft: '#fff5e3', border: '#f0ddb8' },
+  chat: { label: '对话', color: '#0e7490', soft: '#e6f5f8', border: '#c3e4ea' },
+  result: { label: '成果', color: '#13977f', soft: '#e4f6f1', border: '#bfe6dc' },
+  task: { label: '任务', color: '#788b9c', soft: '#eef2f5', border: '#d9e1e8' },
 }
 
 function kindMeta(kind: string): KindMeta {
-  return KIND_META[kind] ?? { label: kind, color: '#57606a', soft: 'rgba(87, 96, 106, 0.1)', border: '#d0d7de' }
+  return KIND_META[kind] ?? { label: kind, color: '#788b9c', soft: '#eef2f5', border: '#d9e1e8' }
 }
 
 const range = ref<RangeKey>('all')
@@ -161,6 +164,18 @@ function timeText(at: string): string {
   return at.slice(11, 16) || at
 }
 
+/** 日期分组标题：今天 / 昨天 / 12月26日；跨年时带上年份。 */
+function dayLabel(date: string): string {
+  const today = todayStr()
+  if (date === today) return '今天'
+  if (date === addDays(today, -1)) return '昨天'
+  const y = Number(date.slice(0, 4))
+  const m = Number(date.slice(5, 7))
+  const d = Number(date.slice(8, 10))
+  if (!y || !m || !d) return date
+  return y !== Number(today.slice(0, 4)) ? `${y}年${m}月${d}日` : `${m}月${d}日`
+}
+
 function kindStyle(kindName: string): CSSProperties {
   const m = kindMeta(kindName)
   return { '--k': m.color, '--ks': m.soft, '--kb': m.border } as CSSProperties
@@ -179,130 +194,146 @@ function taskLink(it: TimelineItem): string {
 </script>
 
 <template>
-  <div class="heading">
+  <div class="heading tl-heading">
     <div>
       <h1>工作轨迹</h1>
-      <p>把版本、文件、办理记录、AI 对话与成果串成一条时间线，按日期回看每一天的工作推进。</p>
+      <p>按时间回看修改记录，直接回到当时的版本。</p>
     </div>
     <div class="heading-actions">
-      <span class="glance"><i aria-hidden="true">◈</i>本地数据 · 统一时间线</span>
-      <button type="button" class="ghost" :disabled="loading" @click="load">
+      <button type="button" class="ghost refresh-btn" :disabled="loading" @click="load">
+        <AppIcon name="refresh-cw" :size="15" :class="{ spinning: loading }" />
         {{ loading ? '加载中…' : '刷新' }}
       </button>
+      <RouterLink class="btn summary-link" :to="{ name: 'summary', query: { ...rangeBounds('week') } }">
+        <AppIcon name="notebook-pen" :size="15" /> 本周总结
+      </RouterLink>
     </div>
   </div>
 
-  <div class="panel filterpanel">
-    <div class="filterline">
-      <div class="fgroup">
-        <span class="flabel">时间范围</span>
-        <AppSegmented
-          :model-value="range"
-          :options="RANGE_OPTIONS"
-          aria-label="时间范围"
-          @update:model-value="onRangeChange"
-        />
+  <div class="panel trailpanel">
+    <div class="filterpanel">
+      <div class="filterline">
+        <div class="fgroup">
+          <span class="flabel">时间范围</span>
+          <AppSegmented
+            :model-value="range"
+            :options="RANGE_OPTIONS"
+            aria-label="时间范围"
+            @update:model-value="onRangeChange"
+          />
+        </div>
+        <span class="fsep" aria-hidden="true"></span>
+        <div class="fgroup">
+          <span class="flabel">轨迹类型</span>
+          <AppSegmented
+            :model-value="kind"
+            :options="KIND_OPTIONS"
+            aria-label="轨迹类型"
+            @update:model-value="onKindChange"
+          />
+        </div>
+        <span class="spacer"></span>
+        <span class="rangetext">{{ activeRangeText }}</span>
       </div>
-      <span class="fsep" aria-hidden="true"></span>
-      <div class="fgroup">
-        <span class="flabel">轨迹类型</span>
-        <AppSegmented
-          :model-value="kind"
-          :options="KIND_OPTIONS"
-          aria-label="轨迹类型"
-          @update:model-value="onKindChange"
-        />
-      </div>
-    </div>
-    <div v-if="result" class="metarow">
-      <span class="totalpill"><i aria-hidden="true">◈</i>共 {{ result.total }} 条轨迹</span>
-      <span v-if="result.total > result.items.length" class="capnote">
-        仅展示最近 {{ result.items.length }} 条
-      </span>
-      <div v-if="countChips.length" class="countrow" role="group" aria-label="类型计数">
-        <span
-          v-for="c in countChips"
-          :key="c.kind"
-          class="countchip"
-          :class="{ on: kind !== 'all' && c.kind === kind }"
-          :style="kindStyle(c.kind)"
-        >
-          <i class="cdot" aria-hidden="true"></i>{{ c.label }} <b>{{ c.count }}</b>
+      <div v-if="result" class="metarow">
+        <span class="totalpill"><AppIcon name="route" :size="13" /> 共 {{ result.total }} 条轨迹</span>
+        <span v-if="result.total > result.items.length" class="capnote">
+          仅展示最近 {{ result.items.length }} 条
         </span>
+        <div v-if="countChips.length" class="countrow" role="group" aria-label="类型计数">
+          <span
+            v-for="c in countChips"
+            :key="c.kind"
+            class="countchip"
+            :class="{ on: kind !== 'all' && c.kind === kind }"
+            :style="kindStyle(c.kind)"
+          >
+            <i class="cdot" aria-hidden="true"></i>{{ c.label }} <b>{{ c.count }}</b>
+          </span>
+        </div>
       </div>
-      <span class="spacer"></span>
-      <span class="rangetext">{{ activeRangeText }}</span>
     </div>
-  </div>
 
-  <div v-if="loading" class="panel statestate" role="status" aria-live="polite">
-    <span class="loader" aria-hidden="true"></span>
-    <div class="statebody">
-      <b>正在加载工作轨迹…</b>
-      <small>正在汇总版本、文件、办理记录、对话与成果</small>
+    <div v-if="loading" class="statestate" role="status" aria-live="polite">
+      <span class="loader" aria-hidden="true"></span>
+      <div class="statebody">
+        <b>正在加载工作轨迹…</b>
+        <small>正在汇总版本、文件、办理记录、对话与成果</small>
+      </div>
     </div>
-  </div>
 
-  <div v-else-if="error" class="panel statestate errorstate" role="alert">
-    <span class="stateglyph" aria-hidden="true">⚠</span>
-    <div class="statebody">
-      <b>工作轨迹加载失败</b>
-      <small>{{ error }}</small>
+    <div v-else-if="error" class="statestate errorstate" role="alert">
+      <span class="stateglyph" aria-hidden="true"><AppIcon name="triangle-alert" :size="20" /></span>
+      <div class="statebody">
+        <b>工作轨迹加载失败</b>
+        <small>{{ error }}</small>
+      </div>
+      <button type="button" class="primary" @click="load">重试</button>
     </div>
-    <button type="button" class="primary" @click="load">重试</button>
-  </div>
 
-  <div v-else-if="groups.length === 0" class="panel emptywrap">
-    <EmptyState
-      title="暂无工作轨迹"
-      hint="当前筛选范围内没有版本、文件、办理记录、对话或成果；可切换时间范围或类型，或先在任务中记录办理进展。"
-    />
-  </div>
+    <div v-else-if="groups.length === 0" class="emptywrap">
+      <EmptyState
+        title="暂无工作轨迹"
+        hint="当前筛选范围内没有版本、文件、办理记录、对话或成果；可切换时间范围或类型，或先在任务中记录办理进展。"
+      />
+    </div>
 
-  <div v-else class="trailwrap">
-    <section v-for="g in groups" :key="g.date" class="daygroup" :data-date="g.date">
-      <header class="dayhead">
-        <span class="daydate">{{ g.date }}</span>
-        <span v-if="g.weekday" class="dayweek">{{ g.weekday }}</span>
-        <span class="dayline" aria-hidden="true"></span>
-        <span class="daycount">{{ g.items.length }} 条</span>
-      </header>
-      <ol class="trail" :aria-label="`${g.date} 工作轨迹`">
-        <li
-          v-for="it in g.items"
-          :key="it.id"
-          class="tl-item"
-          :class="`k-${it.kind}`"
-          :data-kind="it.kind"
-          :style="kindStyle(it.kind)"
-        >
-          <span class="rail" aria-hidden="true"><i class="node"></i></span>
-          <article class="tl-card">
-            <div class="tl-top">
-              <time class="tl-time" :datetime="it.at.replace(' ', 'T')">{{ timeText(it.at) }}</time>
-              <span class="kindtag"><i class="kdot" aria-hidden="true"></i>{{ kindMeta(it.kind).label }}</span>
-              <span v-if="it.versionLabel" class="ver">{{ it.versionLabel }}</span>
-            </div>
-            <h3 class="tl-title">{{ it.title }}</h3>
-            <p v-if="it.detail" class="tl-detail" :title="it.detail">{{ it.detail }}</p>
-            <RouterLink
-              v-if="it.taskId != null"
-              class="tasklink"
-              :to="taskLink(it)"
-              :aria-label="`查看任务 ${it.taskCode ?? it.taskId}${it.taskTitle ? ' ' + it.taskTitle : ''}`"
-            >
-              <span class="tl-code">{{ it.taskCode ?? `任务 #${it.taskId}` }}</span>
-              <span v-if="it.taskTitle" class="tl-tasktitle">{{ it.taskTitle }}</span>
-              <span class="tl-go" aria-hidden="true">→</span>
-            </RouterLink>
-          </article>
-        </li>
-      </ol>
-    </section>
+    <div v-else class="trailwrap">
+      <section v-for="g in groups" :key="g.date" class="daygroup" :data-date="g.date">
+        <header class="dayhead">
+          <span class="daydate">{{ dayLabel(g.date) }}</span>
+          <span v-if="g.weekday" class="dayweek">{{ g.weekday }}</span>
+          <span class="dayfull">{{ g.date }}</span>
+          <span class="spacer"></span>
+          <span class="daycount">{{ g.items.length }} 条</span>
+        </header>
+        <ol class="trail" :aria-label="`${g.date} 工作轨迹`">
+          <li
+            v-for="it in g.items"
+            :key="it.id"
+            class="tl-item"
+            :class="`k-${it.kind}`"
+            :data-kind="it.kind"
+            :style="kindStyle(it.kind)"
+          >
+            <span class="rail" aria-hidden="true"><i class="node"></i></span>
+            <article class="tl-card">
+              <component
+                :is="it.taskId != null ? RouterLink : 'div'"
+                class="tasklink"
+                :class="{ static: it.taskId == null }"
+                v-bind="
+                  it.taskId != null
+                    ? {
+                        to: taskLink(it),
+                        'aria-label': `查看任务 ${it.taskCode ?? it.taskId}${it.taskTitle ? ' ' + it.taskTitle : ''}`,
+                      }
+                    : {}
+                "
+              >
+                <div class="tl-top">
+                  <time class="tl-time" :datetime="it.at.replace(' ', 'T')">{{ timeText(it.at) }}</time>
+                  <span class="tl-code">{{ it.taskCode ?? (it.taskId != null ? `任务 #${it.taskId}` : '未关联任务') }}</span>
+                  <span v-if="it.taskTitle" class="tl-tasktitle">{{ it.taskTitle }}</span>
+                  <span class="kindtag"><i class="kdot" aria-hidden="true"></i>{{ kindMeta(it.kind).label }}</span>
+                </div>
+                <h3 class="tl-title">
+                  <span class="tltitle-text">{{ it.title }}</span>
+                  <span v-if="it.versionLabel" class="ver">{{ it.versionLabel }}</span>
+                  <AppIcon v-if="it.taskId != null" name="chevron-right" :size="15" class="tl-go" />
+                </h3>
+                <p v-if="it.detail" class="tl-detail" :title="it.detail">{{ it.detail }}</p>
+              </component>
+            </article>
+          </li>
+        </ol>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
+/* —— 页头 —— */
 .heading-actions {
   display: flex;
   align-items: center;
@@ -310,35 +341,26 @@ function taskLink(it: TimelineItem): string {
   flex-wrap: wrap;
   padding-top: 4px;
 }
-.glance {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--holo-border);
-  background: var(--holo-grad-tint);
-  color: var(--holo-emphasis);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.glance i {
-  font-style: normal;
-  font-size: 11px;
-}
-.heading-actions button {
-  padding: 6px 12px;
+.refresh-btn,
+.summary-link {
+  padding: 7px 12px;
   font-size: 13px;
 }
-.heading-actions button:disabled {
+.refresh-btn:disabled {
   opacity: 0.55;
   cursor: default;
 }
+.spinning {
+  animation: tl-spin 0.9s linear infinite;
+}
 
-/* —— 筛选面板 —— */
+/* —— 单一白卡：筛选 + 时间线 —— */
+.trailpanel {
+  overflow: hidden;
+}
 .filterpanel {
-  padding: 13px 16px 12px;
-  margin-bottom: 16px;
+  padding: 13px 20px 11px;
+  border-bottom: 1px solid var(--border-soft);
 }
 .filterline {
   display: flex;
@@ -355,14 +377,13 @@ function taskLink(it: TimelineItem): string {
 }
 .flabel {
   font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-weight: 600;
   color: var(--text-muted);
   white-space: nowrap;
 }
 .fsep {
   width: 1px;
-  height: 22px;
+  height: 20px;
   margin: 0 4px;
   background: var(--border-faint);
 }
@@ -371,32 +392,31 @@ function taskLink(it: TimelineItem): string {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
-  margin-top: 12px;
-  padding-top: 11px;
-  border-top: 1px dashed var(--border-faint);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-faint);
 }
 .totalpill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--holo-border);
-  background: var(--holo-grad-tint);
-  color: var(--holo-emphasis);
+  border: 1px solid #d2eee9;
+  border-radius: var(--radius-pill);
+  background: var(--primary-softer);
+  color: var(--primary-strong);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
-.totalpill i {
-  font-style: normal;
-  font-size: 11px;
+.totalpill :deep(.app-icon) {
+  color: var(--primary);
 }
 .countrow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 3px 4px;
+  gap: 2px 3px;
 }
 .capnote {
   color: var(--warning-emphasis);
@@ -409,15 +429,15 @@ function taskLink(it: TimelineItem): string {
   gap: 5px;
   padding: 2px 7px;
   border: 1px solid transparent;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--radius-pill);
   color: var(--text-muted);
+  font-size: 12px;
   white-space: nowrap;
   transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease;
 }
 .countchip b {
   font-family: var(--font-data);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-strong);
   letter-spacing: 0.02em;
 }
@@ -426,7 +446,6 @@ function taskLink(it: TimelineItem): string {
   height: 6px;
   border-radius: 50%;
   background: var(--k);
-  box-shadow: 0 0 6px var(--k);
 }
 .countchip.on {
   background: var(--ks);
@@ -436,7 +455,7 @@ function taskLink(it: TimelineItem): string {
 .rangetext {
   font-family: var(--font-data);
   font-size: 12px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -445,9 +464,8 @@ function taskLink(it: TimelineItem): string {
 .statestate {
   display: flex;
   align-items: center;
-  gap: 13px;
-  padding: 20px 20px;
-  margin-bottom: 14px;
+  gap: 12px;
+  padding: 26px 22px;
 }
 .statebody {
   display: grid;
@@ -458,16 +476,17 @@ function taskLink(it: TimelineItem): string {
 .statebody b {
   color: var(--text-head);
   font-size: 14px;
+  font-weight: 600;
 }
 .statebody small {
   overflow-wrap: anywhere;
 }
 .errorstate {
-  border-color: rgba(207, 34, 46, 0.35);
+  box-shadow: inset 3px 0 0 var(--danger);
 }
 .stateglyph {
   flex: none;
-  font-size: 20px;
+  display: inline-flex;
   color: var(--danger);
 }
 .errorstate button {
@@ -476,16 +495,15 @@ function taskLink(it: TimelineItem): string {
   font-size: 13px;
 }
 .emptywrap {
-  padding: 10px 16px 20px;
+  padding: 6px 16px 16px;
 }
 .loader {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  border: 2px solid var(--holo-border);
+  border: 2px solid var(--border);
   border-top-color: var(--primary);
-  box-shadow: 0 0 10px rgba(99, 102, 241, 0.25);
   animation: tl-spin 0.8s linear infinite;
 }
 @keyframes tl-spin {
@@ -494,51 +512,45 @@ function taskLink(it: TimelineItem): string {
   }
 }
 
-/* —— 按日期分组的时间线 —— */
+/* —— 时间线：日期分组 + 左侧竖线与着色圆点 —— */
 .trailwrap {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
+  padding: 4px 22px 20px 20px;
 }
 .daygroup {
   min-width: 0;
+  padding-top: 14px;
+}
+.daygroup:first-child {
+  padding-top: 10px;
 }
 .dayhead {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin: 0 0 10px;
-  padding: 0 2px;
+  gap: 8px;
   min-width: 0;
+  margin: 0 0 1px 2px;
 }
 .daydate {
-  font-family: var(--font-data);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  color: var(--text-head);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-strong);
   white-space: nowrap;
 }
 .dayweek {
-  padding: 1px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--holo-border);
-  background: var(--accent-subtle);
-  color: var(--holo-emphasis);
   font-size: 12px;
-  font-weight: 600;
+  color: var(--text-muted);
   white-space: nowrap;
 }
-.dayline {
-  flex: 1;
-  height: 1px;
-  min-width: 16px;
-  background: linear-gradient(90deg, var(--holo-border-strong), rgba(199, 210, 254, 0.08));
+.dayfull {
+  font-family: var(--font-data);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 .daycount {
   font-family: var(--font-data);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -548,12 +560,12 @@ function taskLink(it: TimelineItem): string {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  min-width: 0;
 }
 .tl-item {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
   min-width: 0;
 }
 .rail {
@@ -565,91 +577,100 @@ function taskLink(it: TimelineItem): string {
   position: absolute;
   left: 50%;
   top: 0;
-  bottom: -10px;
-  width: 2px;
+  bottom: 0;
+  width: 1px;
   transform: translateX(-50%);
-  border-radius: 2px;
-  background: linear-gradient(
-    180deg,
-    rgba(6, 182, 212, 0.35),
-    rgba(99, 102, 241, 0.32) 55%,
-    rgba(124, 58, 237, 0.3)
-  );
+  background: var(--border-soft);
 }
 .tl-item:first-child .rail::before {
-  top: 17px;
-  border-radius: 2px 2px 0 0;
+  top: 15px;
 }
 .tl-item:last-child .rail::before {
-  bottom: auto;
-  height: 17px;
-  border-radius: 0 0 2px 2px;
+  bottom: calc(100% - 15px);
+}
+.tl-item:only-child .rail::before {
+  display: none;
 }
 .node {
   position: absolute;
   left: 50%;
-  top: 15px;
-  width: 10px;
-  height: 10px;
+  top: 11px;
+  width: 8px;
+  height: 8px;
   transform: translateX(-50%);
+  z-index: 1;
   border-radius: 50%;
   background: var(--k);
-  box-shadow: 0 0 0 3px #ffffff, 0 0 0 4px var(--kb), 0 0 12px var(--k);
-  z-index: 1;
+  box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px var(--kb);
 }
 .tl-card {
-  position: relative;
   min-width: 0;
-  padding: 12px 14px 13px 16px;
-  border: 1px solid var(--border-faint);
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(250, 251, 255, 0.9));
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
-  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
-    transform var(--dur-base) ease;
 }
-.tl-card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 13px;
-  bottom: 13px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--k);
-  opacity: 0.55;
+.tasklink {
+  display: block;
+  margin: 0 -8px;
+  padding: 5px 8px 6px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color var(--dur-base) ease;
 }
-.tl-card:hover {
-  border-color: var(--kb);
-  box-shadow: 0 10px 26px rgba(79, 70, 229, 0.1);
-  transform: translateY(-1px);
+.tasklink:hover {
+  background: var(--primary-softer);
+  color: inherit;
+  text-decoration: none;
+}
+.tasklink.static {
+  cursor: default;
+}
+.tasklink.static:hover {
+  background: transparent;
 }
 .tl-top {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 8px;
-  margin-bottom: 5px;
+  gap: 2px 7px;
+  min-width: 0;
+  margin-bottom: 1px;
 }
 .tl-time {
   font-family: var(--font-data);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.01em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.tl-code {
+  font-family: var(--font-data);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.tl-tasktitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(340px, 46vw);
+  font-size: 12px;
   color: var(--text-muted);
 }
 .kindtag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0 7px;
+  padding: 0 6px;
   border: 1px solid var(--kb);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--ks);
   color: var(--k);
   font-size: 11px;
   font-weight: 600;
-  line-height: 1.7;
+  line-height: 1.65;
   white-space: nowrap;
 }
 .kdot {
@@ -658,82 +679,56 @@ function taskLink(it: TimelineItem): string {
   border-radius: 50%;
   background: var(--k);
 }
-.ver {
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--text-muted);
-  font-family: var(--font-data);
-  font-size: 11px;
-  line-height: 1.7;
-  white-space: nowrap;
-}
 .tl-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 7px;
   margin: 0;
   color: var(--text-head);
-  font-size: 14.5px;
-  font-weight: 700;
+  font-size: var(--fs-task);
+  font-weight: var(--fw-task);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.tltitle-text {
+  min-width: 0;
+}
+.ver {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid #cfe7e3;
+  border-radius: 5px;
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+.tl-go {
+  color: var(--text-dim);
+  transition: transform var(--dur-base) ease, color var(--dur-base) ease;
+}
+.tasklink:hover .tl-title {
+  color: var(--primary);
+}
+.tasklink:hover .tl-go {
+  color: var(--primary);
+  transform: translateX(2px);
+}
 .tl-detail {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   color: var(--text-muted);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.6;
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-.tasklink {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 7px;
-  max-width: 100%;
-  margin-top: 8px;
-  padding: 2px 0;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--primary);
-  text-decoration: none;
-}
-.tasklink:hover {
-  color: var(--primary-hover);
-  text-decoration: none;
-}
-.tl-code {
-  padding: 1px 6px;
-  border: 1px solid var(--holo-border);
-  border-radius: 5px;
-  background: var(--accent-subtle);
-  color: var(--holo-emphasis);
-  font-family: var(--font-data);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-.tl-tasktitle {
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-.tl-go {
-  color: var(--holo-emphasis);
-  font-weight: 700;
-  white-space: nowrap;
-  transition: transform var(--dur-base) ease;
-}
-.tasklink:hover .tl-go {
-  transform: translateX(2px);
-}
-.tasklink:hover .tl-tasktitle {
-  color: var(--primary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 /* —— 窄屏自适应（1440 / 1024 均无横向溢出） —— */
@@ -741,9 +736,15 @@ function taskLink(it: TimelineItem): string {
   .fsep {
     display: none;
   }
+  .filterpanel {
+    padding: 12px 16px 10px;
+  }
+  .trailwrap {
+    padding: 4px 16px 16px 14px;
+  }
 }
 @media (max-width: 760px) {
-  .heading {
+  .tl-heading {
     flex-direction: column;
     gap: 8px;
     margin-bottom: 16px;
@@ -754,32 +755,26 @@ function taskLink(it: TimelineItem): string {
   .filterline {
     align-items: flex-start;
   }
-  .tl-item {
-    grid-template-columns: 20px minmax(0, 1fr);
-    gap: 7px;
-  }
-  .tl-card {
-    padding: 10px 11px 11px 13px;
-  }
-  .tl-card::before {
-    top: 10px;
-    bottom: 10px;
-  }
   .rangetext {
     white-space: normal;
   }
+  .tl-item {
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 6px;
+  }
+  .tl-tasktitle {
+    max-width: 100%;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .loader {
+  .loader,
+  .spinning {
     animation: none;
   }
-  .tl-card,
+  .tasklink,
   .countchip,
   .tl-go {
     transition: none;
-  }
-  .tl-card:hover {
-    transform: none;
   }
   .tasklink:hover .tl-go {
     transform: none;

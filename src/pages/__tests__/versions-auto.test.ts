@@ -46,8 +46,9 @@ async function mountDetail(path: string) {
   return wrapper
 }
 
-function rows(wrapper: ReturnType<typeof mount>) {
-  return wrapper.findAll('.vtable tbody tr').filter((r) => r.find('td.ver').exists() || r.text().includes('V0.'))
+/** 版本中心左右分栏：左栏版本历史行即版本列表（每个版本一行）。 */
+function historyRows(wrapper: ReturnType<typeof mount>) {
+  return wrapper.findAll('.vpair')
 }
 
 beforeEach(() => {
@@ -61,13 +62,13 @@ describe('S6 自动版本刷新 —— VersionsPage', () => {
     const wrapper = await mountVersions()
     const store = useVersionsStore()
     expect(wrapper.text()).toContain('V0.4')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+    expect(historyRows(wrapper)).toHaveLength(4)
 
     mockSimulateFileChange(5) // doc1 追加自动快照 + files://changed
     await vi.waitFor(
       async () => {
         await flushPromises()
-        expect(wrapper.findAll('tbody tr')).toHaveLength(5)
+        expect(historyRows(wrapper)).toHaveLength(5)
       },
       { timeout: 2500, interval: 40 },
     )
@@ -77,7 +78,7 @@ describe('S6 自动版本刷新 —— VersionsPage', () => {
     expect(text).toContain(current.label!)
     expect(text).toContain('快照')
     // 顶部行为新快照（自动标签 YYYY-MM-DD_v1）且为当前
-    const firstRow = wrapper.findAll('tbody tr')[0]
+    const firstRow = historyRows(wrapper)[0]
     expect(firstRow.text()).toContain(current.label!)
     expect(firstRow.text()).toContain('当前')
     expect(store.versions.filter((v) => v.isCurrent)).toHaveLength(1)
@@ -93,11 +94,11 @@ describe('S6 自动版本刷新 —— VersionsPage', () => {
     vi.useFakeTimers()
     try {
       const wrapper = await mountVersions()
-      expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+      expect(historyRows(wrapper)).toHaveLength(4)
       mockSimulateFileChange(5, { emit: false })
       await vi.advanceTimersByTimeAsync(8100)
       for (let i = 0; i < 9; i++) await flushPromises()
-      expect(wrapper.findAll('tbody tr')).toHaveLength(5)
+      expect(historyRows(wrapper)).toHaveLength(5)
       const cur = useVersionsStore().versions.find((v) => v.isCurrent)!
       expect(cur.label).toMatch(/^\d{4}-\d{2}-\d{2}_v1$/)
       expect(wrapper.text()).toContain(cur.label!)

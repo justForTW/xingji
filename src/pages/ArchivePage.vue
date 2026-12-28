@@ -247,26 +247,51 @@ function trace(r: Result) {
 </template>
 
 <style scoped>
+.tablewrap tbody tr {
+  height: 56px;
+}
+.tablewrap td {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.tablewrap td b {
+  font-size: 13.5px;
+  color: var(--text-head);
+}
 .block {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 .ops {
   white-space: nowrap;
 }
 .op {
   padding: 4px 8px;
-  color: var(--holo-bright);
+  color: var(--primary);
+}
+.op:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
 }
 .linkbtn {
-  color: var(--holo-bright);
+  color: var(--primary);
   padding: 4px 8px;
   text-align: left;
+}
+.linkbtn:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
 }
 .filter-select {
   min-width: 170px;
 }
 .type-select {
   min-width: 140px;
+}
+.tag {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
 }
 </style>

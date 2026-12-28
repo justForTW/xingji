@@ -148,20 +148,26 @@ export const useChatStore = defineStore('chat', () => {
 
   async function sendMessage(input: SendMessageInput) {
     liveError.value = ''
-    const { jobId } = await client.send_message(input)
     running.value = true
     liveStatus.value = '正在连接模型…'
-    await Promise.all([
-      fetchMessages(input.sessionId).catch(() => undefined),
-      fetchSessions().catch(() => undefined),
-    ])
-    return jobId
+    try {
+      const { jobId } = await client.send_message(input)
+      await Promise.all([
+        fetchMessages(input.sessionId).catch(() => undefined),
+        fetchSessions().catch(() => undefined),
+      ])
+      return jobId
+    } catch (e) {
+      if (activeSessionId.value === input.sessionId) {
+        running.value = false
+        liveStatus.value = ''
+      }
+      throw e
+    }
   }
 
   async function cancelTurn(sessionId: number) {
     await client.cancel_turn(sessionId)
-    running.value = false
-    liveStatus.value = ''
     await Promise.all([
       fetchMessages(sessionId).catch(() => undefined),
       fetchSessions().catch(() => undefined),

@@ -4,9 +4,9 @@ use crate::services::permission::ScopeFilter;
 use crate::services::{
     activity, document, file, permission, result, summary, task, version, version_diff,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// 受控只读业务工具分发（MCP 桥接的 Rust 端点）。每次文件访问经权限层；
@@ -25,20 +25,28 @@ pub fn dispatch_scoped(
     args: &Value,
     scope: Option<&ChatScope>,
 ) -> Result<Value> {
-    let filter = ScopeFilter::from_scope(conn, scope)?;
+    dispatch_filtered(conn, tool, args, &ScopeFilter::from_scope(conn, scope)?)
+}
+
+pub fn dispatch_filtered(
+    conn: &Connection,
+    tool: &str,
+    args: &Value,
+    filter: &ScopeFilter,
+) -> Result<Value> {
     match tool {
-        "list_dir" => list_dir(conn, args, &filter),
-        "search_files" => search_files(conn, args, &filter),
-        "read_file" => read_file(conn, args, &filter),
-        "query_tasks" => query_tasks(conn, &filter),
-        "read_versions" => read_versions(conn, args, &filter),
-        "query_summaries" => query_summaries(conn, args, &filter),
-        "search_document_content" => search_document_content(conn, args, &filter),
-        "compare_versions" => compare_versions(conn, args, &filter),
-        "get_task_progress" => get_task_progress(conn, args, &filter),
-        "get_task_history" => get_task_history(conn, args, &filter),
-        "get_pending_tasks" => get_pending_tasks(conn, args, &filter),
-        "search_similar_documents" => search_similar_documents(conn, args, &filter),
+        "list_dir" => list_dir(conn, args, filter),
+        "search_files" => search_files(conn, args, filter),
+        "read_file" => read_file(conn, args, filter),
+        "query_tasks" => query_tasks(conn, filter),
+        "read_versions" => read_versions(conn, args, filter),
+        "query_summaries" => query_summaries(conn, args, filter),
+        "search_document_content" => search_document_content(conn, args, filter),
+        "compare_versions" => compare_versions(conn, args, filter),
+        "get_task_progress" => get_task_progress(conn, args, filter),
+        "get_task_history" => get_task_history(conn, args, filter),
+        "get_pending_tasks" => get_pending_tasks(conn, args, filter),
+        "search_similar_documents" => search_similar_documents(conn, args, filter),
         _ => Err(AppError::Permission(format!(
             "禁止的工具：{tool}（仅受控只读工具，禁 Shell/联网/写入）"
         ))),
@@ -136,6 +144,9 @@ fn read_file(conn: &Connection, args: &Value, filter: &ScopeFilter) -> Result<Va
     let canon = filter.authorize_path(conn, &path)?;
     if !canon.is_file() {
         return Err(AppError::Validation("不是文件".into()));
+    }
+    if std::fs::metadata(&canon)?.len() > document::MAX_INDEX_BYTES {
+        return Err(AppError::Validation("文件超过正文读取大小上限（20 MiB）".into()));
     }
     let bytes = std::fs::read(&canon).map_err(AppError::Io)?;
     let size = bytes.len();
@@ -250,8 +261,7 @@ fn query_summaries(conn: &Connection, args: &Value, filter: &ScopeFilter) -> Res
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const MAX_SEARCH_LIMIT: usize = 50;
 const MAX_SEARCH_QUERY_CHARS: usize = 200;
-const MAX_SEARCH_FILES: usize = 500;
-const MAX_SEARCH_FILE_BYTES: u64 = 20 * 1024 * 1024;
+
 const SNIPPET_RADIUS: usize = 60;
 const MAX_COMPARE_SAMPLE: usize = 8;
 const MAX_SAMPLE_TEXT_CHARS: usize = 200;
@@ -397,6 +407,11 @@ fn version_in_scope(
     })?;
     let doc = file::document_by_id(conn, v.document_id)?;
     require_doc_in_scope(conn, filter, &doc, &format!("{role}版本 {version_id} "))?;
+    if filter.restricts_paths() {
+        let path = v.source_path.as_deref()
+            .ok_or_else(|| AppError::Permission("无法确认版本文件位于本轮指定路径".into()))?;
+        filter.authorize_path(conn, path)?;
+    }
     Ok((v, doc))
 }
 
@@ -468,22 +483,22 @@ fn searchable_files(conn: &Connection, ids: &HashSet<i64>) -> Result<Vec<Searcha
     Ok(out)
 }
 
-/// 读取候选文件正文前的路径安全校验：规范化后仍位于其任务工作目录内，且全局授权 check_path 通过。
-/// 返回规范化路径与正文（上限 max_chars）；越界/符号链接逃逸/不可读/二进制返回 None（跳过的同时不泄露）。
+fn authorized_candidate(conn: &Connection, row: &SearchableFile, filter: &ScopeFilter) -> Option<PathBuf> {
+    let abs = Path::new(&row.root_path).join(&row.relative_path);
+    let canon = filter.authorize_path(conn, &abs.to_string_lossy()).ok()?;
+    let canon_root = std::fs::canonicalize(&row.root_path).ok()?;
+    (canon.starts_with(&canon_root) && canon.is_file()).then_some(canon)
+}
+
 fn read_scoped_file_text(
     conn: &Connection,
     row: &SearchableFile,
+    filter: &ScopeFilter,
     max_chars: usize,
 ) -> Option<(PathBuf, document::DocumentRead)> {
-    let abs = Path::new(&row.root_path).join(&row.relative_path);
-    let canon = std::fs::canonicalize(&abs).ok()?;
-    let canon_root = std::fs::canonicalize(&row.root_path).ok()?;
-    if !canon.starts_with(&canon_root) {
-        return None;
-    }
-    permission::check_path(conn, &canon.to_string_lossy()).ok()?;
+    let canon = authorized_candidate(conn, row, filter)?;
     let meta = std::fs::metadata(&canon).ok()?;
-    if !meta.is_file() || meta.len() > MAX_SEARCH_FILE_BYTES {
+    if meta.len() > document::MAX_INDEX_BYTES {
         return None;
     }
     let bytes = std::fs::read(&canon).ok()?;
@@ -524,62 +539,80 @@ fn search_document_content(conn: &Connection, args: &Value, filter: &ScopeFilter
     if ids.is_empty() {
         return Ok(json!({ "hits": [], "truncated": false }));
     }
-    let rows = searchable_files(conn, &ids)?;
-    let needle: Vec<char> = query.chars().collect();
-    let mut hits: Vec<Value> = Vec::new();
+    let mut candidates = HashMap::new();
     let mut truncated = false;
-    let mut scanned = 0usize;
-    for row in &rows {
-        let Some(task_id) = row.task_id else { continue };
-        if !ids.contains(&task_id) {
-            continue;
+    let mut state = conn.prepare(
+        "SELECT cs.incomplete FROM physical_file pf JOIN file_content_state cs ON cs.file_id = pf.id
+         WHERE pf.id = ?1 AND cs.indexed_hash IS pf.hash",
+    )?;
+    for row in searchable_files(conn, &ids)? {
+        let Some(canon) = authorized_candidate(conn, &row, filter) else { continue };
+        let mut coverage = state.query_row([row.file_id], |r| r.get::<_, bool>(0)).optional()?;
+        if coverage.is_none() {
+            // 旧数据库首次检索时，只补索引本轮可访问的文件。
+            super::search::index_file(conn, row.file_id)?;
+            coverage = state.query_row([row.file_id], |r| r.get::<_, bool>(0)).optional()?;
         }
-        if scanned >= MAX_SEARCH_FILES {
+        truncated |= coverage.unwrap_or(true);
+        if coverage.is_some() {
+            candidates.insert(row.file_id, (row, canon));
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(json!({ "hits": [], "truncated": truncated }));
+    }
+
+    let needle: Vec<char> = query.chars().collect();
+    let mut hits = Vec::new();
+    let candidate_ids = serde_json::to_string(&candidates.keys().copied().collect::<Vec<_>>())
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    // Trigram 可匹配三个字符以上的子串（包括中文）。短词只遍历 SQLite 正文，不重新读取原文件。
+    let predicate = if needle.len() >= 3 { "AND i.body MATCH ?2" } else { "" };
+    let sql = format!(
+        "SELECT pf.id, i.body,
+                (SELECT v.id FROM version v WHERE v.file_id = pf.id AND v.blob_hash = pf.hash
+                   ORDER BY v.id DESC LIMIT 1)
+         FROM search_index i JOIN physical_file pf ON CAST(i.ref_id AS INTEGER) = pf.id
+         JOIN workspace w ON w.id = pf.workspace_id
+         JOIN file_content_state cs ON cs.file_id = pf.id AND cs.indexed_hash IS pf.hash
+         WHERE i.kind = 'file' AND pf.state = 'active'
+           AND pf.id IN (SELECT value FROM json_each(?1)) {predicate}
+         ORDER BY w.task_id, pf.relative_path, pf.id",
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut bind: Vec<&dyn rusqlite::ToSql> = vec![&candidate_ids];
+    let phrase = format!("\"{}\"", query.replace('"', "\"\""));
+    if needle.len() >= 3 {
+        bind.push(&phrase);
+    }
+    let mut rows = stmt.query(bind.as_slice())?;
+    while let Some(hit) = rows.next()? {
+        let id = hit.get::<_, i64>(0)?;
+        let (row, canon) = &candidates[&id];
+        let content = hit.get::<_, String>(1)?;
+        let chars: Vec<char> = content.chars().collect();
+        let Some(pos) = find_char_match(&chars, &needle) else { continue };
+        if hits.len() == limit {
             truncated = true;
             break;
-        }
-        let Some((canon, parsed)) = read_scoped_file_text(conn, row, document::MAX_CONTENT_CHARS)
-        else {
-            continue;
-        };
-        scanned += 1;
-        let Some(content) = parsed.content.as_deref() else {
-            continue;
-        };
-        let chars: Vec<char> = content.chars().collect();
-        let Some(pos) = find_char_match(&chars, &needle) else {
-            continue;
-        };
-        if parsed.truncated {
-            // 正文按上限截断，后文可能还有命中
-            truncated = true;
         }
         let name = Path::new(&row.relative_path)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| row.relative_path.clone());
-        let title = row
-            .doc_title
-            .clone()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| name.clone());
+        let title = row.doc_title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&name);
+        let line = 1 + chars[..pos].iter().filter(|&&c| c == '\n').count();
         hits.push(json!({
-            "fileId": row.file_id,
+            "fileId": id,
             "documentId": row.document_id,
-            "taskId": task_id,
+            "versionId": hit.get::<_, Option<i64>>(2)?,
+            "taskId": row.task_id,
             "title": title,
             "name": name,
             "path": canon.to_string_lossy(),
-            "snippet": make_snippet(content, &needle, pos),
+            "locator": format!("{} · 正文第 {} 行", row.relative_path, line),
+            "snippet": make_snippet(&content, &needle, pos),
         }));
-        if hits.len() > limit {
-            truncated = true;
-            break;
-        }
-    }
-    if hits.len() > limit {
-        truncated = true;
-        hits.truncate(limit);
     }
     Ok(json!({ "hits": hits, "truncated": truncated }))
 }
@@ -1019,7 +1052,7 @@ fn search_similar_documents(conn: &Connection, args: &Value, filter: &ScopeFilte
             truncated = true;
             break;
         }
-        let Some((canon, parsed)) = read_scoped_file_text(conn, row, MAX_SIMILAR_TEXT_CHARS)
+        let Some((canon, parsed)) = read_scoped_file_text(conn, row, filter, MAX_SIMILAR_TEXT_CHARS)
         else {
             continue;
         };

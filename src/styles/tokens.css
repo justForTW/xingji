@@ -1,105 +1,139 @@
 /* ============================================================================
-   行迹 · 明亮全息控制台（Light Holographic Console · DESIGN-LIGHT-SCI-FI）
-   白底/浅灰底不变；青蓝→靛紫全息渐变 + 玻璃面板 + 渐变描边 + 彩色光晕 + 科技细节。
-   - 渐变主色：深青 #0e7490 → 靛蓝 #4f46e5 → 紫 #7c3aed（全部在白底上对比 ≥5.3；
-     白字置于渐变上对比 ≥5.3，满足 AA）
-   - 正文 ≥4.5:1；焦点环青色发光；prefers-reduced-motion 全关。
+   行迹 · 深海青 × 极简科技（Deep-Sea Teal · Minimal Tech）
+   浅色工作区 + 深色侧栏 #112A38；纯色主色 #08796F + 亮青 accent #63DFCB。
+   无背景网格 / 无大面积渐变 / 无彩色光晕 / 无渐变描边。
+   - 旧变量名全部保留并映射到新语义，供尚未改版的页面 scoped 样式继续工作。
+   - 新的页面样式请优先使用「语义令牌」区（--canvas / --line / --sidebar-* 等）。
+   - 文字对比：正文 #172939 14.9:1；辅文 #607387 4.9:1；主色 #08796F 5.3:1；
+     侧栏 #cfdae3 on #112A38 10.5:1；active #76E5D0 9.8:1。
    ============================================================================ */
 :root {
   color-scheme: light;
 
-  /* —— 基底（白 / 浅灰不变） —— */
-  --bg: #ffffff;
-  --bg-subtle: #f6f8fa;
-  --bg-inset: #f6f8fa;
+  /* —— 品牌 / 主色 —— */
+  --brand: #112a38;
+  --brand-accent: #63dfcb;
+  --brand-accent-strong: #2cc4b0;
+  --brand-soft: #eef9f7;
+  --primary: #08796f;
+  --primary-hover: #066a62;
+  --primary-strong: #065e57;
+  --primary-soft: #e8f5f2;
+  --primary-softer: #f2faf8;
+  --primary-ink: #ffffff;
+  --accent-subtle: #e8f5f2;
+  --accent-subtle-strong: #d5efea;
+  --focus-ring: #08796f;
+  --focus-ring-soft: rgba(8, 121, 111, 0.14);
+
+  /* —— 基底（浅色工作区：canvas #F3F6F8 + 白卡） —— */
+  --bg: #f3f6f8;
+  --bg-subtle: #f3f6f8;
+  --bg-inset: #f3f6f8;
+  --canvas: #f3f6f8;
   --surface: #ffffff;
   --surface-2: #f6f8fa;
-  --surface-3: #eef1f4;
-  --surface-hover: #f3f5ff;
-  --surface-inset: #f6f8fa;
+  --surface-3: #eef2f5;
+  --surface-hover: #eff6f6;
+  --surface-inset: #f3f6f8;
+  --surface-card: #ffffff;
   --input-bg: #ffffff;
-  --overlay-bg: rgba(15, 23, 42, 0.42);
+  --overlay-bg: rgba(17, 42, 56, 0.44);
+  --row-hover: #f1faf8;
+  --table-head-bg: #f6f8fa;
 
-  /* —— 文字（白/浅灰底对比 ≥4.5:1） —— */
-  --text: #1f2328;
-  --text-head: #1f2328;
-  --text-strong: #24292f;
-  --text-muted: #656d76;
-  --text-faint: #656d76;
-  --text-dim: #8c959f; /* 仅装饰（分隔符/图标） */
+  /* —— 文字 —— */
+  --text: #172939;
+  --text-head: #172939;
+  --text-strong: #172939;
+  --text-muted: #607387;
+  --text-faint: #607387;
+  --text-dim: #8fa1b0; /* 仅装饰（分隔符/图标） */
   --ink: #ffffff;
 
-  /* —— 边框 —— */
-  --border: #d0d7de;
-  --border-soft: #d8dee4;
-  --border-faint: #eaeef2;
-  --border-strong: #afb8c1;
+  /* —— 边框 / 分隔线 —— */
+  --border: #e1e7eb;
+  --border-soft: #dbe3e7;
+  --border-faint: #eef1f4;
+  --border-strong: #c4d1d8;
+  --line: #e1e7eb;
+  --line-soft: #eef1f4;
 
-  /* —— 全息渐变（Holo Gradient） —— */
-  --holo-cyan: #06b6d4;
-  --holo-cyan-deep: #0e7490;
-  --holo-indigo: #6366f1;
-  --holo-indigo-deep: #4f46e5;
-  --holo-violet: #7c3aed;
-  --holo-grad: linear-gradient(120deg, #0e7490 0%, #4f46e5 58%, #7c3aed 100%);
-  --holo-grad-hover: linear-gradient(120deg, #0b6279 0%, #4338ca 55%, #6d28d9 100%);
-  --holo-grad-soft: linear-gradient(120deg, #06b6d4 0%, #6366f1 100%);
-  --holo-grad-tint: linear-gradient(120deg, rgba(6, 182, 212, 0.12), rgba(99, 102, 241, 0.12) 55%, rgba(124, 58, 237, 0.1));
-  --holo-emphasis: #4338ca;
-  --holo-border: #c7d2fe;
-  --holo-border-strong: #a5b4fc;
+  /* —— 旧「全息」变量 → 扁平深海青（保留名字，禁止再出现渐变/彩光） —— */
+  --holo-cyan: #63dfcb;
+  --holo-cyan-deep: #08796f;
+  --holo-indigo: #08796f;
+  --holo-indigo-deep: #066a62;
+  --holo-violet: #13977f;
+  --holo-grad: #08796f;
+  --holo-grad-hover: #066a62;
+  --holo-grad-soft: #08796f;
+  --holo-grad-tint: #e8f5f2;
+  --holo-emphasis: #065e57;
+  --holo-border: #cfe7e3;
+  --holo-border-strong: #9ed4cb;
 
-  /* —— 主色（链接/强调；白底 6.0+） —— */
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-strong: #4338ca;
-  --primary-soft: #eef2ff;
-  --primary-softer: #f5f3ff;
-  --accent-subtle: #eef2ff;
-  --accent-subtle-strong: #e0e7ff;
-  --info: #0e7490;
-  --info-subtle: #ecfeff;
-  --info-tint: #ecfeff;
-  --focus-ring: #0891b2;
+  /* —— 信息 / 语义色 —— */
+  --info: #2f71c8;
+  --info-subtle: #eaf2ff;
+  --info-tint: #eaf2ff;
+  --success: #13977f;
+  --success-subtle: #e4f6f1;
+  --success-emphasis: #0b6e5f;
+  --ai: #08796f;
+  --ai-subtle: #eaf7f5;
+  --ai-emphasis: #065e57;
+  --warning: #b07a1c;
+  --warning-subtle: #fff5e3;
+  --warning-emphasis: #8a5a10;
+  --danger: #c94839;
+  --danger-subtle: #fdeceb;
+  --danger-emphasis: #a83a2d;
 
-  /* —— 语义色（绿成功 / 紫 AI / 琥珀警示 / 红危险） —— */
-  --success: #1a7f37;
-  --success-subtle: #dafbe1;
-  --success-emphasis: #116329;
-  --ai: #7c3aed;
-  --ai-subtle: #f5f3ff;
-  --ai-emphasis: #5b21b6;
-  --warning: #9a6700;
-  --warning-subtle: #fff8c5;
-  --warning-emphasis: #7d4e00;
-  --danger: #cf222e;
-  --danger-subtle: #ffebe9;
-  --danger-emphasis: #a40e26;
-
-  /* —— 状态 / 优先级 —— */
-  --status-todo: #64748b;
-  --status-progress: #0e7490;
-  --status-review: #9a6700;
-  --status-done: #1a7f37;
+  /* —— 任务状态 / 优先级（原型状态色；文字请配 *-bg 或深一档） —— */
+  --status-todo: #788b9c;
+  --status-todo-bg: #eef2f5;
+  --status-progress: #397fda;
+  --status-progress-bg: #e9f0ff;
+  --status-review: #d49831;
+  --status-review-bg: #fff2dd;
+  --status-done: #13977f;
+  --status-done-bg: #e2f5f0;
   --status-cancel: #94a3b8;
-  --prio-urgent: #cf222e;
-  --prio-urgent-bg: #ffebe9;
-  --prio-high: #9a6700;
-  --prio-high-bg: #fff8c5;
-  --prio-normal: #4338ca;
-  --prio-normal-bg: #eef2ff;
+  --status-cancel-bg: #eef2f5;
+  --prio-urgent: #c94839;
+  --prio-urgent-bg: #fdeceb;
+  --prio-high: #b07a1c;
+  --prio-high-bg: #fff5e3;
+  --prio-normal: #08796f;
+  --prio-normal-bg: #e8f5f2;
 
-  /* —— 导航 —— */
-  --nav-bg: var(--bg-subtle);
-  --nav-hover: #eef2ff;
-  --nav-text: #1f2328;
-  --nav-text-dim: #656d76;
-  --nav-active: var(--primary);
+  /* —— 侧栏语义令牌（深色 #112A38） —— */
+  --sidebar-bg: #112a38;
+  --sidebar-bg-deep: #0d2130;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-text: #cfdae3;
+  --sidebar-text-muted: #92aab9;
+  --sidebar-text-bright: #ffffff;
+  --sidebar-hover-bg: #1a3d4a;
+  --sidebar-active-bg: #204653;
+  --sidebar-active-text: #76e5d0;
+  --sidebar-accent: #63dfcb;
+  --sidebar-width: 214px;
+  --sidebar-width-collapsed: 74px;
+  --sidebar-pad-x: 15px;
 
-  /* —— 兼容旧令牌名（历史 scoped 样式使用；均指向全息语义） —— */
+  /* —— 旧导航变量 → 深色侧栏语义（兼容旧 scoped 引用） —— */
+  --nav-bg: var(--sidebar-bg);
+  --nav-hover: var(--sidebar-hover-bg);
+  --nav-text: var(--sidebar-text);
+  --nav-text-dim: var(--sidebar-text-muted);
+  --nav-active: var(--sidebar-active-text);
+
+  /* —— 兼容旧令牌名（历史 scoped 样式使用；均指向新语义） —— */
   --holo: var(--primary);
   --holo-bright: var(--primary);
-  --holo-tint: var(--accent-subtle);
+  --holo-tint: var(--primary-soft);
   --holo-tint-strong: var(--accent-subtle-strong);
   --signal: var(--warning);
   --signal-bright: var(--warning);
@@ -112,48 +146,74 @@
   --danger-tint: var(--danger-subtle);
   --danger-tint-strong: var(--danger-subtle);
 
-  /* —— 字体：干净 sans 正文 + 技术数字面（编号/版本/日期）+ mono（路径/代码） —— */
-  --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Mona Sans', 'Noto Sans SC',
-    'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --font-data: 'Bahnschrift', 'DIN Alternate', 'DIN Condensed', 'Chakra Petch', 'Segoe UI',
-    'Helvetica Neue', Arial, sans-serif;
-  --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Liberation Mono', monospace;
+  /* —— 字体：中文 苹方/微软雅黑，英文数字 Inter/system；数据面也用 Inter —— */
+  --font-body: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-data: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei', system-ui, sans-serif;
+  --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
 
-  /* —— 字阶 —— */
+  /* —— 字阶：title 26/700 · section 19/600 · task 15/600 · body 14/400 · aux 12/400 —— */
   --fs-title: 26px;
-  --fs-section: 16px;
+  --fs-section: 19px;
+  --fs-task: 15px;
   --fs-body: 14px;
   --fs-aux: 12px;
   --fs-small: 11px;
+  --fs-meta: 12px;
+  --fw-title: 700;
+  --fw-section: 600;
+  --fw-task: 600;
+  --fw-body: 400;
+  --fw-aux: 400;
   --lh-body: 1.6;
+  --lh-title: 1.25;
+  --lh-task: 1.5;
+  --tracking-title: -0.02em;
 
-  /* —— 布局 —— */
-  --sidebar-width: 240px;
-  --topbar-height: 60px;
+  /* —— 布局：侧栏 214（≤1190 折叠 74）· 顶栏 66 · 页面左右 32（≤1024 20） —— */
+  --topbar-height: 66px;
   --content-max: 1640px;
+  --page-pad-x: 32px;
+  --page-pad-x-sm: 20px;
+  --page-pad-y: 26px;
+  --gap-card: 12px;
+  --btn-height: 38px;
+  --btn-height-sm: 30px;
+  --input-height: 37px;
+  --topbar-control-height: 35px;
+  --table-row-height: 52px;
 
-  /* —— 圆角 —— */
-  --radius-btn: 7px;
+  /* —— 圆角：卡片 10 · 按钮/输入 8 · 面板 12 · 弹窗 16 —— */
+  --radius-btn: 8px;
+  --radius-input: 8px;
   --radius-chip: 6px;
   --radius-card: 10px;
-  --radius-panel: 14px;
+  --radius-panel: 12px;
+  --radius-seg: 9px;
   --radius-dialog: 16px;
+  --radius-pill: 999px;
 
-  /* —— 玻璃与光晕 —— */
-  --glass-bg: rgba(255, 255, 255, 0.86);
-  --glass-strong: rgba(255, 255, 255, 0.94);
-  --glass-border: rgba(255, 255, 255, 0.9);
-  --shadow-card: 0 8px 30px rgba(99, 102, 241, 0.1), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-card-hover: 0 14px 38px rgba(79, 70, 229, 0.16), 0 2px 6px rgba(15, 23, 42, 0.05);
-  --shadow-dialog: 0 24px 64px rgba(30, 41, 59, 0.2), 0 0 0 1px rgba(99, 102, 241, 0.08);
-  --glow-holo: 0 8px 26px rgba(99, 102, 241, 0.16);
-  --glow-holo-strong: 0 12px 36px rgba(79, 70, 229, 0.24);
-  --glow-cyan: 0 6px 20px rgba(6, 182, 212, 0.22);
-  --glow-danger: 0 6px 20px rgba(207, 34, 46, 0.2);
-  --holo-ring: rgba(6, 182, 212, 0.24);
-  --grid-line: rgba(99, 102, 241, 0.055);
+  /* —— 扁平阴影（无彩色光晕；极限淡阴影，靠边框分层） —— */
+  --shadow-card: 0 1px 2px rgba(17, 42, 56, 0.06);
+  --shadow-card-hover: 0 4px 12px rgba(17, 42, 56, 0.08);
+  --shadow-dialog: 0 18px 48px rgba(17, 42, 56, 0.18), 0 2px 6px rgba(17, 42, 56, 0.06);
+  --shadow-popover: 0 10px 28px rgba(17, 42, 56, 0.14), 0 1px 3px rgba(17, 42, 56, 0.06);
+  --shadow-focus: 0 0 0 3px var(--focus-ring-soft);
+  --glow-holo: 0 1px 2px rgba(17, 42, 56, 0.06);
+  --glow-holo-strong: 0 4px 12px rgba(17, 42, 56, 0.08);
+  --glow-cyan: 0 1px 2px rgba(17, 42, 56, 0.06);
+  --glow-danger: 0 1px 2px rgba(17, 42, 56, 0.06);
+  --holo-ring: rgba(8, 121, 111, 0.16);
+  --grid-line: transparent; /* 背景网格已移除 */
 
-  /* —— 动效（120–160ms；整体尊重 reduced-motion） —— */
+  /* —— 玻璃令牌 → 纯白（保留名字，不再使用 backdrop-filter） —— */
+  --glass-bg: #ffffff;
+  --glass-strong: #ffffff;
+  --glass-border: #e1e7eb;
+
+  /* —— 动效（120–220ms；整体尊重 reduced-motion） —— */
   --dur-fast: 120ms;
   --dur-base: 160ms;
+  --dur-slow: 220ms;
 }

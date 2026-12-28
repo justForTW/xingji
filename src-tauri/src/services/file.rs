@@ -1,7 +1,7 @@
 use crate::cas;
 use crate::error::{AppError, Result};
 use crate::models::{
-    DeleteFileResult, Document, FileState, GroupSuggestion, PhysicalFile, Progress, ScanResult,
+    DeleteFileResult, Document, FileState, GroupChange, GroupMembership, GroupSuggestion, PhysicalFile, Progress, ScanResult,
 };
 use crate::services::{config, version, workspace};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -261,11 +261,11 @@ struct ScannedFile {
     snapshotted: bool,
 }
 
-/// 单文件原子入库：稳定副本哈希 →（事务外）写 CAS 文件 → 同一事务内
+/// 单文件原子入库：稳定副本哈希 → 同一事务内写 CAS 文件并
 /// upsert physical_file + 建/复用逻辑文档 + 登记 snapshot_blob + 建 version + 更新 current_version_id → 提交。
 /// 任一步失败整体回滚：physical_file.hash 不推进，下次扫描仍会识别为内容变化并补快照。
-/// 是否自动版本化只由 `99-历史版本/` 路径与 physical_file.generated_copy 标记（或其等价来源
-/// SYSTEM_GENERATED）决定；
+/// 自动快照开启时，仍需按 `99-历史版本/` 路径与 physical_file.generated_copy 标记（或其等价来源
+/// SYSTEM_GENERATED）排除副本；
 /// 文件名中的 `_v1`/`_V1.0` 不再作为跳过依据（用户正常命名仍自动版本化）。
 #[allow(clippy::too_many_arguments)]
 fn scan_one_file(
@@ -281,61 +281,56 @@ fn scan_one_file(
 ) -> Result<ScannedFile> {
     let history = is_history_path(rel);
 
-    // 事务外预判断：只有确需快照且 CAS 尚无该 blob 时才先写盘；写盘失败不触碰任何 DB 行。
-    let pre: Option<(Option<String>, bool)> = conn
-        .query_row(
-            "SELECT hash, (generated_copy != 0 OR source = 'SYSTEM_GENERATED') FROM physical_file WHERE workspace_id = ?1 AND relative_path = ?2",
-            params![ws_id, rel],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)? != 0)),
-        )
-        .optional()?;
-    let pre_changed = pre
-        .as_ref()
-        .map(|(h, _)| h.as_deref() != Some(hash))
-        .unwrap_or(true);
-    let pre_copy = pre.as_ref().map(|(_, c)| *c).unwrap_or(false);
-    let mut staged_path: Option<String> = None;
-    if pre_changed && !history && !pre_copy && !cas::blob_exists(conn, hash)? {
-        staged_path = Some(cas::stage_blob_file(snapshot_dir, stable_path, hash)?);
-    }
-
-    // BEGIN IMMEDIATE：先取写锁，避免并发扫描在共享读锁上升级写锁失败。
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let (file_id, doc_id, old_hash, is_copy_db) = upsert_pf(&tx, ws_id, rel, hash, size, mtime)?;
     let content_changed = old_hash.as_deref() != Some(hash);
     let mut snapshotted = false;
-    if content_changed && !history && !is_copy_db {
-        if !cas::blob_exists(&tx, hash)? {
-            let storage = match staged_path {
-                Some(p) => p,
-                // 并发导致事务外预判断未写盘时，在事务内补写（失败 → 物理文件哈希一并回滚）
-                None => cas::stage_blob_file(snapshot_dir, stable_path, hash)?,
-            };
-            cas::register_snapshot_blob(&tx, hash, size, &storage)?;
-        }
-        // 未归组文件自动创建单文件逻辑文档（title=文件名）；不合并多文件，多文件归组仍人工确认（FR-19）。
-        let doc = match doc_id {
-            Some(d) => d,
-            None => {
-                let title = Path::new(rel)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| rel.to_string());
-                tx.execute(
-                    "INSERT INTO document(task_id, title) VALUES (?1, ?2)",
-                    params![task_id, title],
-                )?;
-                let d = tx.last_insert_rowid();
-                tx.execute(
-                    "UPDATE physical_file SET document_id = ?1 WHERE id = ?2",
-                    params![d, file_id],
-                )?;
-                d
+    if !history && !is_copy_db {
+        let pending: bool = tx.query_row(
+            "SELECT snapshot_pending FROM physical_file WHERE id = ?1",
+            [file_id],
+            |r| r.get(0),
+        )?;
+        let auto_enabled = config::auto_snapshot_enabled(&tx)?;
+        let doc_id = match doc_id {
+            None if old_hash.is_none() || (auto_enabled && (content_changed || pending)) => {
+                let title = Path::new(rel).file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| rel.to_owned());
+                tx.execute("INSERT INTO document(task_id, title) VALUES (?1, ?2)", params![task_id, title])?;
+                let id = tx.last_insert_rowid();
+                tx.execute("UPDATE physical_file SET document_id = ?1 WHERE id = ?2", params![id, file_id])?;
+                Some(id)
             }
+            existing => existing,
         };
-        let label = version::next_auto_label(&tx, doc)?;
-        version::record_snapshot(&tx, doc, Some(file_id), hash, "scan", Some(&label))?;
-        snapshotted = true;
+        if !auto_enabled && content_changed {
+            tx.execute("UPDATE physical_file SET snapshot_pending = 1 WHERE id = ?1", [file_id])?;
+        }
+        if auto_enabled && (content_changed || pending) {
+            // 手动保存的当前版本可能已包含停用期间的改动。
+            let already_saved = if pending {
+                tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM document d JOIN version v ON v.id = d.current_version_id
+                     WHERE d.id = ?1 AND v.file_id = ?2 AND v.blob_hash = ?3)",
+                    params![doc_id, file_id, hash],
+                    |r| r.get::<_, bool>(0),
+                )?
+            } else {
+                false
+            };
+            tx.execute("UPDATE physical_file SET snapshot_pending = 0 WHERE id = ?1", [file_id])?;
+            if !already_saved {
+                if !cas::blob_exists(&tx, hash)? {
+                    let storage = cas::stage_blob_file(snapshot_dir, stable_path, hash)?;
+                    cas::register_snapshot_blob(&tx, hash, size, &storage)?;
+                }
+                let doc = doc_id.ok_or_else(|| AppError::Internal("缺少逻辑文档".into()))?;
+                let label = version::next_auto_label(&tx, doc)?;
+                version::record_snapshot(&tx, doc, Some(file_id), hash, "scan", Some(&label))?;
+                snapshotted = true;
+            }
+        }
     }
     tx.commit()?;
 
@@ -373,8 +368,6 @@ pub fn scan_workspace_sync(
     let mut updated: i64 = 0;
     let mut snapshotted: i64 = 0;
     let mut seen: HashSet<String> = HashSet::new();
-    // 仅索引本次「新增/内容变化/缺失」的文件；避免每次扫描全量重建 FTS（曾导致 WAL 膨胀到 GB 级）
-    let mut changed_ids: Vec<i64> = Vec::new();
 
     let total = entries.len();
     for (i, (rel, abs)) in entries.iter().enumerate() {
@@ -411,9 +404,6 @@ pub fn scan_workspace_sync(
         let _ = std::fs::remove_file(&stable_path);
         let outcome = outcome?;
         seen.insert(rel.clone());
-        if outcome.content_changed {
-            changed_ids.push(outcome.file_id);
-        }
         if outcome.added {
             added += 1;
         }
@@ -429,34 +419,12 @@ pub fn scan_workspace_sync(
         return Err(AppError::Internal("任务已取消".into()));
     }
     progress(Progress::new("snapshotting", total, total, "标记缺失文件"));
-    // 即将标记为缺失的文件也要更新索引（保持最后已知内容但 access_state=缺失）
-    let mut missing_ids: Vec<i64> = Vec::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT id, relative_path FROM physical_file WHERE workspace_id=?1 AND state='active'",
-        )?;
-        let rows = stmt.query_map([ws.id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (id, rel) = row?;
-            if !seen.contains(&rel) {
-                missing_ids.push(id);
-            }
-        }
-    }
     let missing = mark_missing(conn, ws.id, &seen)?;
     conn.execute(
         "UPDATE workspace SET scanned_at = datetime('now') WHERE id = ?1",
         [ws.id],
     )?;
-    // S5：扫描后仅增量索引变更/新增/缺失的文件（best-effort，避免全量重建 FTS）
-    changed_ids.extend(missing_ids);
-    changed_ids.sort_unstable();
-    changed_ids.dedup();
-    for fid in changed_ids {
-        let _ = crate::services::search::index_file(conn, fid);
-    }
+    crate::services::search::index_pending_files(conn, Some(ws.id))?;
     Ok(ScanResult {
         added,
         updated,
@@ -576,7 +544,7 @@ pub fn scan_paths_sync(
         })();
         let _ = std::fs::remove_file(&stable_path);
         let outcome = outcome?;
-        if outcome.content_changed {
+        if outcome.content_changed || outcome.snapshotted {
             changed_ids.push(outcome.file_id);
         }
         if outcome.added {
@@ -784,6 +752,18 @@ pub fn group_files(
     document_id: Option<i64>,
     title: Option<&str>,
 ) -> Result<Document> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let document = group_files_inner(&tx, file_ids, document_id, title)?;
+    tx.commit()?;
+    Ok(document)
+}
+
+fn group_files_inner(
+    conn: &Connection,
+    file_ids: &[i64],
+    document_id: Option<i64>,
+    title: Option<&str>,
+) -> Result<Document> {
     if file_ids.is_empty() {
         return Err(AppError::InvalidArg("fileIds 不能为空".into()));
     }
@@ -831,10 +811,57 @@ pub fn group_files(
     document_by_id(conn, doc_id)
 }
 
+pub fn apply_group_suggestion(conn: &Connection, file_ids: &[i64], title: &str) -> Result<GroupChange> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let mut files = Vec::new();
+    for &file_id in file_ids {
+        let file = physical_file_by_id(&tx, file_id)?;
+        if file.state != FileState::Active {
+            return Err(AppError::Conflict("候选文件已不可用，请刷新归组建议".into()));
+        }
+        files.push(GroupMembership { file_id, previous_document_id: file.document_id });
+    }
+    let document = group_files_inner(&tx, file_ids, None, Some(title))?;
+    tx.commit()?;
+    Ok(GroupChange { document_id: document.id, files })
+}
+
+pub fn undo_group_suggestion(conn: &Connection, change: &GroupChange) -> Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let document = document_by_id(&tx, change.document_id)?;
+    for item in &change.files {
+        let file = physical_file_by_id(&tx, item.file_id)?;
+        if file.document_id != Some(change.document_id) {
+            return Err(AppError::Conflict("文件归属已变化，无法撤销此次归组".into()));
+        }
+        if let Some(previous_id) = item.previous_document_id {
+            let previous = document_by_id(&tx, previous_id)?;
+            if previous.task_id != document.task_id || previous_id == change.document_id {
+                return Err(AppError::Conflict("原逻辑文档已变化，无法撤销此次归组".into()));
+            }
+        }
+        tx.execute(
+            "UPDATE physical_file SET document_id = ?1 WHERE id = ?2",
+            params![item.previous_document_id, item.file_id],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM document WHERE id = ?1
+         AND NOT EXISTS (SELECT 1 FROM physical_file WHERE document_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM version WHERE document_id = ?1)",
+        [change.document_id],
+    )?;
+    if let Some(task_id) = document.task_id {
+        write_activity(&tx, task_id, "撤销归组", &format!("恢复 {} 个文件的原归属", change.files.len()))?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn ungroup_file(conn: &Connection, file_id: i64) -> Result<PhysicalFile> {
     physical_file_by_id(conn, file_id)?;
     conn.execute(
-        "UPDATE physical_file SET document_id = NULL WHERE id = ?1",
+        "UPDATE physical_file SET document_id = NULL, snapshot_pending = 0 WHERE id = ?1",
         [file_id],
     )?;
     physical_file_by_id(conn, file_id)
@@ -905,15 +932,27 @@ pub fn suggest_groups(conn: &Connection, task_id: i64) -> Result<Vec<GroupSugges
         None => return Ok(Vec::new()),
     };
     let mut stmt = conn.prepare(
-        "SELECT id, relative_path FROM physical_file \
-         WHERE workspace_id = ?1 AND state = 'active' AND document_id IS NULL",
+        "SELECT pf.id, pf.relative_path FROM physical_file pf
+         WHERE pf.workspace_id = ?1 AND pf.state = 'active' AND pf.generated_copy = 0
+           AND pf.source <> 'SYSTEM_GENERATED'
+           AND (pf.document_id IS NULL OR NOT EXISTS (
+               SELECT 1 FROM physical_file other
+               WHERE other.document_id = pf.document_id AND other.state = 'active' AND other.id <> pf.id
+           ))
+         ORDER BY pf.relative_path, pf.id",
     )?;
     let rows = stmt.query_map([ws.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
     let mut by_key: HashMap<String, Vec<i64>> = HashMap::new();
     let mut names: HashMap<String, String> = HashMap::new();
     for row in rows {
         let (id, rel) = row?;
+        if is_history_path(&rel) {
+            continue;
+        }
         let key = group_key(&rel);
+        if key.is_empty() {
+            continue;
+        }
         by_key.entry(key.clone()).or_default().push(id);
         names.entry(key).or_insert(stem_of(&rel));
     }
@@ -933,10 +972,23 @@ pub fn suggest_groups(conn: &Connection, task_id: i64) -> Result<Vec<GroupSugges
 
 /// 归一化名称作分组键（去扩展名、去尾部数字/分隔符、小写）。
 fn group_key(rel: &str) -> String {
-    let stem = stem_of(rel);
-    let lower = stem.to_lowercase();
-    let trimmed = lower.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '_' || c == ' ' || c == '（' || c == '(');
-    trimmed.to_string()
+    let ext = Path::new(rel).extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let mut stem = stem_of(rel).to_lowercase();
+    loop {
+        let trimmed = stem.trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | '）' | ')'));
+        let stage_names = ["领导意见", "征求意见稿", "修改版", "最终版", "修订稿", "定稿", "初稿", "汇报稿"];
+        let stage_base = stage_names.iter().find_map(|suffix| trimmed.strip_suffix(suffix));
+        let numbered_base = trimmed.strip_suffix('v').filter(|base| {
+            trimmed.len() < stem.len() && base.ends_with(['_', '-', ' '])
+        });
+        let Some(stem_base) = stage_base.or(numbered_base) else { break };
+        let stem_base = stem_base.trim_end_matches(['_', '-', ' ', '(', '（']);
+        if stem_base == stem {
+            break;
+        }
+        stem = stem_base.to_string();
+    }
+    if stem.is_empty() { String::new() } else { format!("{stem}.{ext}") }
 }
 
 fn stem_of(rel: &str) -> String {

@@ -63,4 +63,39 @@ describe('FilesPage 归组治理流程（AC-04）', () => {
     expect(filesStore.documents).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('采用建议后可「撤销上次归组」：恢复文件原归属并移除临时文档（v0.4.1 行为保留）', async () => {
+    const wrapper = mount(FilesPage, { attachTo: document.body })
+    await flushPromises()
+    await flushPromises()
+    const filesStore = useFilesStore()
+    expect(filesStore.documents).toHaveLength(1)
+
+    const button = (text: string) =>
+      [...document.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(text))!
+
+    // 采用建议：两个未归组 docx 归入新文档「报告文档组」
+    button('归组建议').click()
+    await flushPromises()
+    button('采用').click()
+    for (let i = 0; i < 6; i++) await flushPromises()
+    expect(filesStore.documents).toHaveLength(2)
+    const tempDoc = filesStore.documents.find((d) => d.title === '报告文档组')!
+    expect(tempDoc).toBeTruthy()
+    expect(filesStore.files.filter((f) => f.documentId === tempDoc.id).map((f) => f.id).sort()).toEqual([1, 7])
+
+    // 再次打开归组建议弹窗 → 操作区提供「撤销上次归组」
+    button('归组建议').click()
+    await flushPromises()
+    const undoBtn = button('撤销上次归组')
+    expect(undoBtn).toBeTruthy()
+    undoBtn.click()
+    for (let i = 0; i < 8; i++) await flushPromises()
+
+    expect(filesStore.documents).toHaveLength(1)
+    expect(filesStore.documents.some((d) => d.title === '报告文档组')).toBe(false)
+    expect(filesStore.files.find((f) => f.id === 1)?.documentId).toBeNull()
+    expect(filesStore.files.find((f) => f.id === 7)?.documentId).toBeNull()
+    wrapper.unmount()
+  })
 })

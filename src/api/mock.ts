@@ -28,6 +28,7 @@ import type {
   FolderStrategy,
   Grant,
   GrantMode,
+  GroupChange,
   GroupSuggestion,
   JobHandle,
   JobInfo,
@@ -3054,6 +3055,41 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       ])
     }
 
+    case 'apply_group_suggestion': {
+      const fileIds = Array.isArray(args.fileIds) ? args.fileIds.map(Number) : []
+      const files = db.physicalFiles.filter((file) => fileIds.includes(file.id))
+      if (files.length === 0 || files.some((file) => file.state !== 'active')) {
+        return err('CONFLICT', '候选文件已不可用，请刷新归组建议')
+      }
+      const change: GroupChange = {
+        documentId: db.nextDocumentId++,
+        files: files.map((file) => ({ fileId: file.id, previousDocumentId: file.documentId })),
+      }
+      db.documents.push({
+        id: change.documentId, taskId: taskIdOfFile(files[0]),
+        title: String(args.title ?? ''), currentVersionId: null,
+        fileCount: files.length, versionCount: 0, createdAt: nowStamp(),
+      })
+      for (const file of files) file.documentId = change.documentId
+      save()
+      return ok(change)
+    }
+    case 'undo_group_suggestion': {
+      const change = args.change as GroupChange
+      if (change.files.some((item) => db.physicalFiles.find((file) => file.id === item.fileId)?.documentId !== change.documentId)) {
+        return err('CONFLICT', '文件归属已变化，无法撤销此次归组')
+      }
+      for (const item of change.files) {
+        const file = db.physicalFiles.find((file) => file.id === item.fileId)!
+        file.documentId = item.previousDocumentId
+      }
+      if (!db.physicalFiles.some((file) => file.documentId === change.documentId)
+        && !db.versions.some((version) => version.documentId === change.documentId)) {
+        db.documents = db.documents.filter((document) => document.id !== change.documentId)
+      }
+      save()
+      return ok({})
+    }
     case 'group_files': {
       const fileIds = Array.isArray(args.fileIds) ? (args.fileIds as unknown[]).map(Number) : []
       const files = db.physicalFiles.filter((f) => fileIds.includes(f.id))

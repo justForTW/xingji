@@ -41,7 +41,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Re
                 .strip_prefix(root)
                 .map_err(|_| AppError::Internal("路径 strip 失败".into()))?
                 .to_string_lossy()
-                .into_owned();
+                .replace(std::path::MAIN_SEPARATOR, "/");
             out.push((rel, path.to_string_lossy().into_owned()));
         }
     }
@@ -120,6 +120,10 @@ fn safe_original_rel(rel: &str) -> Option<PathBuf> {
     } else {
         Some(out)
     }
+}
+
+fn valid_blob_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn original_backup_path(dir: &Path, entry: &OriginalEntry, rel: &Path) -> PathBuf {
@@ -398,6 +402,39 @@ fn verify_originals(dir: &Path, manifest: &Value, issues: &mut Vec<String>) {
     }
 }
 
+struct RestoreDirectory {
+    path: PathBuf,
+    completed: bool,
+}
+
+impl Drop for RestoreDirectory {
+    fn drop(&mut self) {
+        if !self.completed {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+/// 读取并校验待启用工作区。以只读方式验证数据库与该恢复目录相匹配。
+pub fn restored_database(path: &Path) -> Result<PathBuf> {
+    let path = std::fs::canonicalize(path)?;
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(path.join("restore-report.json"))?)
+        .map_err(|e| AppError::Validation(format!("恢复报告无法读取：{e}")))?;
+    if report["format"] != "xingji-restore-report" {
+        return Err(AppError::Validation("请选择行迹恢复生成的工作区目录".into()));
+    }
+    let database = path.join("metadata.db");
+    let conn = Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    for (key, expected) in [(config::KEY_DATA_DIR, path.clone()), (config::KEY_SNAPSHOT_DIR, path.join("snapshots"))] {
+        let configured = config::get(&conn, key)?
+            .and_then(|value| std::fs::canonicalize(value).ok());
+        if configured.as_ref() != std::fs::canonicalize(&expected).ok().as_ref() || configured.is_none() {
+            return Err(AppError::Validation("恢复数据库的数据目录或快照目录不匹配，请重新恢复备份".into()));
+        }
+    }
+    Ok(database)
+}
+
 /// 恢复备份至新位置：重建 db + 快照 + originals，重映射工作根、重建 FTS，并写 restore-report.json。
 /// 快照缺失/损坏整体失败并清理半成品；originals 的缺失/不符不阻断元数据恢复，但会写入 issues，
 /// 保持该 workspace 的原 root_path，并在报告中标注（不假装迁移成功）。
@@ -405,64 +442,108 @@ pub fn restore_backup_sync(
     backup_path: &str,
     dest_dir: &str,
     progress: &mut dyn FnMut(Progress),
-    _cancelled: &dyn Fn() -> bool,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<String> {
     let src = Path::new(backup_path);
     let manifest: Value = serde_json::from_str(
         &std::fs::read_to_string(src.join("manifest.json"))
-            .map_err(|e| AppError::Io(e))?,
+            ?,
     )
     .map_err(|e| AppError::Internal(format!("manifest 解析失败：{e}")))?;
 
-    let restore_dir = Path::new(dest_dir).join(format!("xingji-restored-{}", now_ts()));
-    std::fs::create_dir_all(&restore_dir)?;
-
-    let cleanup = |e: AppError| -> AppError {
-        let _ = std::fs::remove_dir_all(&restore_dir);
-        e
+    let dest = std::path::absolute(dest_dir)?;
+    std::fs::create_dir_all(&dest)?;
+    let base = format!("xingji-restored-{}", now_ts());
+    let mut suffix = 0;
+    let restore_dir = loop {
+        let path = dest.join(if suffix == 0 { base.clone() } else { format!("{base}-{suffix}") });
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => suffix += 1,
+            Err(e) => return Err(e.into()),
+        }
     };
 
+    let mut staging = RestoreDirectory { path: restore_dir, completed: false };
+    let restore_dir = &staging.path;
+
+    let check_cancelled = || {
+        if cancelled() {
+            Err(AppError::Internal("恢复已取消".into()))
+        } else {
+            Ok(())
+        }
+    };
+    check_cancelled()?;
     progress(Progress::new("snapshotting", 0, 5, "恢复元数据库与快照"));
     let meta_src = src.join("metadata.db");
     if !meta_src.exists() {
-        return Err(cleanup(AppError::NotFound("备份缺少 metadata.db".into())));
+        return Err(AppError::NotFound("备份缺少 metadata.db".into()));
     }
-    std::fs::copy(&meta_src, restore_dir.join("metadata.db")).map_err(|e| cleanup(AppError::Io(e)))?;
+    std::fs::copy(&meta_src, restore_dir.join("metadata.db"))?;
     let snap_src = src.join("snapshots");
     if snap_src.exists() {
-        copy_dir(&snap_src, &restore_dir.join("snapshots")).map_err(|e| cleanup(AppError::Io(e)))?;
+        copy_dir(&snap_src, &restore_dir.join("snapshots"))?;
     }
 
     progress(Progress::new("hashing", 1, 5, "校验快照哈希"));
+    let mut verified_hashes = HashSet::new();
     if let Some(snaps) = manifest["snapshots"].as_array() {
         for s in snaps {
+            check_cancelled()?;
             let hash = s["hash"].as_str().unwrap_or("");
-            if hash.is_empty() {
-                continue;
+            if !valid_blob_hash(hash) {
+                return Err(AppError::Validation("备份清单包含无效的快照标识".into()));
             }
             let p = restore_dir.join("snapshots").join(cas::blob_rel_path(hash));
             if !p.exists() {
-                return Err(cleanup(AppError::Internal(format!("恢复快照缺失：{hash}"))));
+                return Err(AppError::Internal(format!("恢复快照缺失：{hash}")));
             }
-            let h = cas::hash_file(&p).map_err(cleanup)?;
+            let h = cas::hash_file(&p)?;
             if h != hash {
-                return Err(cleanup(AppError::Internal(format!("恢复快照哈希不符：{hash}"))));
+                return Err(AppError::Internal(format!("恢复快照哈希不符：{hash}")));
             }
+            verified_hashes.insert(hash);
         }
     }
 
     // 校验恢复后的元数据库可读
-    let c = Connection::open(restore_dir.join("metadata.db"))
-        .map_err(|e| cleanup(AppError::Db(e)))?;
+    let c = crate::db::open(&restore_dir.join("metadata.db"))?;
     c.query_row("SELECT COUNT(*) FROM task", [], |r| r.get::<_, i64>(0))
-        .map_err(|e| cleanup(AppError::Db(e)))?;
+        ?;
     // 将快照存储路径重指向恢复后的 snapshots/，使归档/成果引用在新位置可解析
-    let snap_root = restore_dir.join("snapshots").to_string_lossy().into_owned();
-    c.execute(
-        "UPDATE snapshot_blob SET storage_path = ?1 || '/' || substr(hash, 1, 2) || '/' || substr(hash, 3, 2) || '/' || hash",
-        [snap_root.as_str()],
-    )
-    .map_err(|e| cleanup(AppError::Db(e)))?;
+    let snap_dir = restore_dir.join("snapshots");
+    std::fs::create_dir_all(&snap_dir)?;
+    let snap_root = snap_dir.to_string_lossy();
+    let hashes = {
+        let mut stmt = c.prepare("SELECT hash FROM snapshot_blob")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for hash in hashes {
+        if !valid_blob_hash(&hash) {
+            return Err(AppError::Validation("备份数据库包含无效的快照标识".into()));
+        }
+        let storage = snap_dir.join(cas::blob_rel_path(&hash));
+        check_cancelled()?;
+        if !storage.is_file() {
+            return Err(AppError::Internal(format!("恢复快照缺失：{hash}")));
+        }
+        if !verified_hashes.contains(hash.as_str()) && cas::hash_file(&storage)? != hash {
+            return Err(AppError::Internal(format!("恢复快照哈希不符：{hash}")));
+        }
+        c.execute(
+            "UPDATE snapshot_blob SET storage_path = ?1 WHERE hash = ?2",
+            params![storage.to_string_lossy(), hash],
+        )?;
+    }
+    config::set(&c, config::KEY_SNAPSHOT_DIR, &snap_root)?;
+    config::set(&c, config::KEY_DATA_DIR, &restore_dir.to_string_lossy())?;
+    if config::get(&c, config::KEY_ROOT_PATH)?.is_some() {
+        let work_root = restore_dir.join("originals");
+        std::fs::create_dir_all(&work_root)?;
+        config::set(&c, config::KEY_ROOT_PATH, &work_root.to_string_lossy())?;
+    }
 
     // ===== 恢复 originals、重映射 workspace.root_path =====
     progress(Progress::new("restoring", 2, 5, "恢复工作原文件并重映射工作根"));
@@ -498,7 +579,7 @@ pub fn restore_backup_sync(
     let workspaces: Vec<(i64, String, String)> = {
         let mut stmt = c
             .prepare("SELECT id, root_path, mode FROM workspace ORDER BY id")
-            .map_err(|e| cleanup(AppError::Db(e)))?;
+            ?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -507,9 +588,9 @@ pub fn restore_backup_sync(
                     r.get::<_, String>(2)?,
                 ))
             })
-            .map_err(|e| cleanup(AppError::Db(e)))?;
+            ?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| cleanup(AppError::Db(e)))?
+            ?
     };
     let ws_by_id: HashMap<i64, (String, String)> = workspaces
         .iter()
@@ -526,6 +607,7 @@ pub fn restore_backup_sync(
     let mut kept_workspaces: Vec<Value> = Vec::new();
 
     for (ws_id, entries) in &groups {
+        check_cancelled()?;
         let ws_id = *ws_id;
         let Some((old_root, mode)) = ws_by_id.get(&ws_id).cloned() else {
             issues.push(format!(
@@ -792,6 +874,7 @@ pub fn restore_backup_sync(
         }
     }
 
+    check_cancelled()?;
     let report = json!({
         "format": "xingji-restore-report",
         "version": 1,
@@ -807,10 +890,11 @@ pub fn restore_backup_sync(
         "ftsExpected": fts_expected,
     });
     let report_text = serde_json::to_string_pretty(&report)
-        .map_err(|e| cleanup(AppError::Internal(format!("restore-report 序列化失败：{e}"))))?;
+        .map_err(|e| AppError::Internal(format!("restore-report 序列化失败：{e}")))?;
     std::fs::write(restore_dir.join("restore-report.json"), report_text)
-        .map_err(|e| cleanup(AppError::Io(e)))?;
+        ?;
 
     progress(Progress::new("snapshotting", 4, 5, "恢复完成"));
-    Ok(restore_dir.to_string_lossy().into_owned())
+    staging.completed = true;
+    Ok(staging.path.to_string_lossy().into_owned())
 }

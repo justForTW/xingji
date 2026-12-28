@@ -56,8 +56,9 @@ function findDomButton(root: ParentNode, label: string): HTMLButtonElement | und
 
 async function sendMessage(wrapper: ReturnType<typeof mount>, content: string) {
   await wrapper.find('textarea[aria-label="输入问题"]').setValue(content)
-  const sendBtn = wrapper.findAll('button').find((b) => b.text() === '发送 ↑')!
-  expect(sendBtn).toBeTruthy()
+  const sendBtn = wrapper.find('button.send-btn')
+  expect(sendBtn.exists()).toBe(true)
+  expect(sendBtn.text()).toContain('发送')
   await sendBtn.trigger('click')
 }
 
@@ -72,7 +73,11 @@ describe('ChatPage AI 对话', () => {
     const { wrapper, router } = await mountPage()
     const text = wrapper.text()
     expect(text).toContain('AI 对话')
-    expect(text).toContain('＋ 新建会话')
+    expect(wrapper.find('button.new-session').text()).toContain('新建会话')
+    // 新版页头：说明 + 模型/范围控件；当前范围胶囊
+    expect(text).toContain('只读取已授权的本地工作目录')
+    expect(text).toContain('当前范围')
+    expect(text).toContain('全部授权目录')
     expect(text).toContain('AICoding材料跨目录检索')
     expect(text).toContain('只读访问 4 个授权目录')
     expect(text).toContain('汇总本周AI Coding推广方案修改了哪些内容')
@@ -83,16 +88,16 @@ describe('ChatPage AI 对话', () => {
 
     const refs = wrapper.findAll('.ref')
     expect(refs).toHaveLength(2)
-    // 版本引用 → 任务详情 · 文档版本页签
+    // 版本引用 → 对应版本详情
     await refs[0].trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/task/1')
-    expect(router.currentRoute.value.query.tab).toBe('文档版本')
-    // 文件引用 → 任务详情 · 工作文件页签
+    expect(router.currentRoute.value.path).toBe('/versions')
+    expect(router.currentRoute.value.query).toMatchObject({ taskId: '1', versionId: expect.any(String) })
+    // 文件引用 → 文件中心预览
     await refs[1].trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/task/1')
-    expect(router.currentRoute.value.query.tab).toBe('工作文件')
+    expect(router.currentRoute.value.path).toBe('/files')
+    expect(router.currentRoute.value.query).toMatchObject({ taskId: '1', fileId: expect.any(String) })
     wrapper.unmount()
   })
 
@@ -231,7 +236,8 @@ describe('ChatPage AI 对话', () => {
     const { wrapper } = await mountPage()
     const store = useChatStore()
 
-    const newBtn = wrapper.findAll('button').find((b) => b.text() === '＋ 新建会话')!
+    const newBtn = wrapper.find('button.new-session')
+    expect(newBtn.text()).toContain('新建会话')
     await newBtn.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -281,7 +287,8 @@ describe('ChatPage AI 对话', () => {
     expect(wrapper.find('.scoperow .chip.active').text()).toBe('W-026')
 
     // 直接发送预填问题 → 回答限定在该任务范围
-    const sendBtn = wrapper.findAll('button').find((b) => b.text() === '发送 ↑')!
+    const sendBtn = wrapper.find('button.send-btn')
+    expect(sendBtn.exists()).toBe(true)
     await sendBtn.trigger('click')
     await vi.waitFor(
       async () => {
@@ -294,6 +301,66 @@ describe('ChatPage AI 对话', () => {
     expect(last.status).toBe('已完成')
     expect(last.citations.length).toBeGreaterThan(0)
     expect(last.citations.every((c) => c.taskId === 1)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('版本中心「就此修改提问」：?ask= 预填输入并聚焦，taskId 合法时锁定任务范围且不自动发送', async () => {
+    const ask = '关于「关于AICoding技术侧推广方案的报告」V0.3→V0.4 的修改：请解释重点变化、影响与风险'
+    const { wrapper } = await mountPage(
+      `?ask=${encodeURIComponent(ask)}&taskId=1&documentId=1`,
+    )
+    const store = useChatStore()
+    const ta = wrapper.find('textarea[aria-label="输入问题"]').element as HTMLTextAreaElement
+
+    // 预填原文 + 聚焦；不自动发送
+    expect(ta.value).toBe(ask)
+    expect(document.activeElement).toBe(ta)
+    expect(store.messages).toHaveLength(0)
+
+    // 范围锁定到 W-026（任务 chip 选中），并新建带该范围的会话
+    expect(wrapper.find('.scoperow .chip.active').text()).toBe('W-026')
+    expect(wrapper.text()).toContain('当前范围')
+    expect(wrapper.text()).toContain('任务 W-026')
+    expect(wrapper.text()).toContain('带入引用上下文：任务 W-026「AICoding技术侧推广方案」')
+    expect(wrapper.text()).toContain('文档「关于AICoding技术侧推广方案的报告」')
+    const active = store.sessions.find((s) => s.id === store.activeSessionId)
+    expect(active?.title).toBe('关于 W-026 的对话')
+    expect(active?.scope).toEqual({ kind: 'tasks', taskIds: [1] })
+    expect(store.sessions).toHaveLength(2)
+
+    // 用户点击发送（或回车）后，答案才按任务范围检索
+    await wrapper.find('button.send-btn').trigger('click')
+    await vi.waitFor(
+      async () => {
+        await flushPromises()
+        expect(wrapper.text()).toContain('已按范围（任务：W-026）')
+      },
+      { timeout: 5000, interval: 60 },
+    )
+    const last = store.messages[store.messages.length - 1]
+    expect(last.status).toBe('已完成')
+    expect(last.citations.length).toBeGreaterThan(0)
+    expect(last.citations.every((c) => c.taskId === 1)).toBe(true)
+    // 预填内容被真正发送，发送后清空输入框
+    expect(store.messages.some((m) => m.role === 'user' && m.content === ask)).toBe(true)
+    expect((wrapper.find('textarea[aria-label="输入问题"]').element as HTMLTextAreaElement).value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('?ask= 的 taskId 不合法时：仍预填并聚焦，但不把范围设成不存在的任务', async () => {
+    const { wrapper } = await mountPage('?ask=%E8%AF%B7%E8%A7%A3%E9%87%8A%E8%BF%99%E6%AC%A1%E4%BF%AE%E6%94%B9&taskId=9999&documentId=1')
+    const store = useChatStore()
+    const ta = wrapper.find('textarea[aria-label="输入问题"]').element as HTMLTextAreaElement
+
+    expect(ta.value).toBe('请解释这次修改')
+    expect(document.activeElement).toBe(ta)
+    // 不存在的任务不进入范围：范围保持全部授权目录，且不渲染任务 chip 选中
+    expect(wrapper.find('.scoperow').exists()).toBe(false)
+    expect(wrapper.find('.scoperow .chip.active').exists()).toBe(false)
+    expect(wrapper.find('.scopepill-value').text()).toBe('全部授权目录')
+    const active = store.sessions.find((s) => s.id === store.activeSessionId)
+    expect(active?.scope).toBeNull()
+    expect(wrapper.text()).not.toContain('任务 #9999')
     wrapper.unmount()
   })
 

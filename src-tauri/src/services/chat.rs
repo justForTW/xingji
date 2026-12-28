@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 /// 传给 MCP 工具执行层的会话范围环境变量（ChatScope JSON）。
 pub const CHAT_SCOPE_ENV: &str = "XINGJI_CHAT_SCOPE";
+pub const SESSION_SCOPE_ENV: &str = "XINGJI_SESSION_SCOPE";
 
 // ===== 会话 / 消息持久化（DTO 对齐契约 §5）=====
 
@@ -32,7 +33,7 @@ fn session_from_row(r: &Row) -> rusqlite::Result<Session> {
     })
 }
 
-fn session_by_id(conn: &Connection, id: i64) -> Result<Session> {
+pub fn session_by_id(conn: &Connection, id: i64) -> Result<Session> {
     let sql = format!("{SESSION_SELECT} WHERE id = ?1");
     conn.query_row(&sql, [id], session_from_row)
         .map_err(|e| super::map_query_error(e, "会话"))
@@ -328,6 +329,10 @@ pub fn unregister_turn(session_id: i64) {
     });
 }
 
+pub fn turn_is_running(session_id: i64) -> bool {
+    with_turns(|turns| turns.contains_key(&session_id))
+}
+
 pub fn cancel_turn(session_id: i64) -> bool {
     with_turns(|m| match m.get(&session_id) {
         Some(e) => {
@@ -400,10 +405,12 @@ pub fn prepare_turn(
         })?,
         None => String::new(),
     };
-    let effective_scope = scope_override.or(session.scope);
+    let effective_scope = scope_override.or_else(|| session.scope.clone());
     // 提前校验范围类型/路径（未知 kind、非法值 fail-closed），避免建 job 后才发现。
     permission::ScopeFilter::from_scope(conn, effective_scope.as_ref())?;
-    let paths = scope_paths(&effective_scope);
+    permission::ScopeFilter::from_scope(conn, session.scope.as_ref())?;
+    let mut paths = scope_paths(&effective_scope);
+    paths.extend(scope_paths(&session.scope));
     // 历史会话未绑定模型时，把本轮实际解析到的默认模型写回绑定；已有绑定不被单轮覆盖。
     if session.model_id.is_none() {
         conn.execute(
@@ -435,9 +442,36 @@ pub fn prepare_turn(
     Ok((job, flag, creds))
 }
 
-pub fn finish_turn(conn: &Connection, job_id: i64, session_id: i64) {
-    let _ = ai_job::set_status(conn, job_id, "completed", None);
+#[derive(Debug, PartialEq, Eq)]
+pub enum TurnOutcome {
+    Completed,
+    Cancelled,
+    Failed(String),
+}
+
+impl TurnOutcome {
+    pub fn emit(&self, emit: &dyn Fn(&str, Value)) {
+        let (phase, message) = match self {
+            Self::Completed => ("done", "完成"),
+            Self::Cancelled => ("stopped", "已停止"),
+            Self::Failed(message) => {
+                emit("error", json!({ "message": message }));
+                ("error", message.as_str())
+            }
+        };
+        emit("status", json!({ "phase": phase, "message": message }));
+    }
+}
+
+pub fn finish_turn(conn: &Connection, job_id: i64, session_id: i64, outcome: &TurnOutcome) -> Result<()> {
+    let (status, error) = match outcome {
+        TurnOutcome::Completed => ("completed", None),
+        TurnOutcome::Cancelled => ("cancelled", None),
+        TurnOutcome::Failed(message) => ("failed", Some(message.as_str())),
+    };
+    let written = ai_job::set_status(conn, job_id, status, error);
     unregister_turn(session_id);
+    written
 }
 
 /// 一轮对话：boot（失败关闭）→ prompt → 事件级流式（chat://event 形状对齐契约 §5）。
@@ -466,131 +500,206 @@ pub fn run_turn_scoped(
     regenerate: bool,
     scope: Option<&ChatScope>,
 ) -> Result<()> {
-    let filter = permission::ScopeFilter::from_scope(conn, scope)?;
+    execute_turn(conn, session_id, input, carrier, emit, cancel, regenerate, scope)?.emit(emit);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_turn(
+    conn: &Connection,
+    session_id: i64,
+    input: &str,
+    carrier: &mut dyn harness::Carrier,
+    emit: &dyn Fn(&str, Value),
+    cancel: &AtomicBool,
+    regenerate: bool,
+    scope: Option<&ChatScope>,
+) -> Result<TurnOutcome> {
+    let session = session_by_id(conn, session_id)?;
+    let filter = permission::ScopeFilter::from_scope(conn, session.scope.as_ref())?
+        .intersect(permission::ScopeFilter::from_scope(conn, scope)?);
     if !regenerate {
         let um = add_message(conn, session_id, "user", Some(input), "已完成")?;
         emit("message", json!({ "message": um }));
     }
 
-    if let Err(e) = carrier.boot() {
-        let fm = add_message(conn, session_id, "assistant", None, "失败")?;
-        emit("message", json!({ "message": fm }));
-        emit("error", json!({ "message": e.to_string() }));
-        emit("status", json!({ "phase": "error", "message": e.to_string() }));
-        return Ok(());
-    }
-    carrier.prompt(&session_id.to_string(), input)?;
-    emit("status", json!({ "phase": "planning", "message": "思考中" }));
-
     let mut current_msg: Option<i64> = None;
-    let mut cited: Vec<(i64, String)> = Vec::new();
-    let mut call_info: HashMap<String, (String, Value)> = HashMap::new();
+    let mut cited = Vec::new();
+    let mut explicit_citations = std::collections::HashSet::new();
+    let mut calls = HashMap::new();
     let local_tools = carrier.executes_tools_locally();
-    loop {
+    let outcome = (|| -> Result<TurnOutcome> {
         if cancel.load(Ordering::Relaxed) {
-            carrier.cancel();
-            if let Some(mid) = current_msg {
-                let _ = set_message_status(conn, mid, "已停止");
-            }
-            emit("status", json!({ "phase": "stopped", "message": "已停止" }));
-            break;
+            return Ok(TurnOutcome::Cancelled);
         }
-        let ev = match carrier.next_event() {
-            Ok(Some(e)) => e,
-            Ok(None) => break,
-            Err(e) => {
-                emit("error", json!({ "message": e.to_string() }));
-                emit("status", json!({ "phase": "error", "message": e.to_string() }));
-                break;
+        carrier.boot()?;
+        carrier.prompt(&session_id.to_string(), input)?;
+        emit("status", json!({ "phase": "planning", "message": "思考中" }));
+        loop {
+            let event = carrier.next_event();
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(TurnOutcome::Cancelled);
             }
-        };
-        match ev {
-            harness::CarrierEvent::Status(s) => {
-                if s == "running" {
-                    emit("status", json!({ "phase": "planning", "message": "思考中" }));
-                }
-            }
-            harness::CarrierEvent::ToolCall { id, tool, args } => {
-                call_info.insert(id.clone(), (tool.clone(), args.clone()));
-                emit("status", json!({ "phase": "tool", "message": tool.clone() }));
-                if local_tools {
-                    let result = tools::dispatch_scoped(conn, &tool, &args, scope);
-                    let (status, detail) = match &result {
-                        Ok(v) => ("完成", v.to_string()),
-                        Err(e) => ("已拒绝", e.to_string()),
-                    };
-                    let tc = add_tool_call(conn, session_id, current_msg, &tool, status, Some(&detail))?;
-                    let _ = carrier.tool_result(&id, result.unwrap_or_else(|e| json!({ "error": e.to_string() })));
-                    emit("tool_call", json!({ "messageId": current_msg, "toolCall": tc }));
-                } else {
-                    // 真实载体：工具经 MCP 由 DSH 执行；增量推导引用
-                    if let Some(c) = derive_citation(conn, &tool, &args, &filter) {
-                        if !cited.iter().any(|(f, _)| *f == c.0) {
-                            cited.push(c);
-                        }
+            let Some(event) = event? else {
+                return Ok(TurnOutcome::Failed("载体在回答完成前断开".into()));
+            };
+            match event {
+                harness::CarrierEvent::Status(s) => {
+                    if s == "running" {
+                        emit("status", json!({ "phase": "planning", "message": "思考中" }));
                     }
                 }
-            }
-            harness::CarrierEvent::ToolResult { call_id, is_error, text } => {
-                let tool = call_info.get(&call_id).map(|(t, _)| t.clone()).unwrap_or_default();
-                let status = if is_error { "已拒绝" } else { "完成" };
-                let tc = add_tool_call(conn, session_id, current_msg, &tool, status, Some(&text))?;
-                emit("tool_call", json!({ "messageId": current_msg, "toolCall": tc }));
-            }
-            harness::CarrierEvent::Message { role, content } => {
-                let m = add_message(conn, session_id, &role, Some(&content), "已完成")?;
-                current_msg = Some(m.id);
-                emit("message", json!({ "message": m }));
-            }
-            harness::CarrierEvent::Citation { file_id, version_id, locator } => {
-                if let (Some(fid), Some(mid)) = (file_id, current_msg) {
-                    if let Ok(path) = file::file_abs_path(conn, fid) {
-                        if filter.authorize_path(conn, &path.to_string_lossy()).is_ok() {
+                harness::CarrierEvent::ToolCall { id, tool, args } => {
+                    emit("status", json!({ "phase": "tool", "message": tool }));
+                    if local_tools {
+                        let result = tools::dispatch_filtered(conn, &tool, &args, &filter);
+                        let (status, detail) = match &result {
+                            Ok(value) => {
+                                collect_tool_sources(conn, &filter, &tool, value, &mut cited);
+                                ("完成", value.to_string())
+                            }
+                            Err(e) => ("已拒绝", e.to_string()),
+                        };
+                        let tc = add_tool_call(conn, session_id, current_msg, &tool, status, Some(&detail))?;
+                        carrier.tool_result(&id, result.unwrap_or_else(|e| json!({ "error": e.to_string() })))?;
+                        emit("tool_call", json!({ "messageId": current_msg, "toolCall": tc }));
+                    } else {
+                        calls.insert(id, tool);
+                    }
+                }
+                harness::CarrierEvent::ToolResult { call_id, is_error, text } => {
+                    let Some(tool) = calls.remove(&call_id) else { continue };
+                    if !is_error {
+                        if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                            collect_tool_sources(conn, &filter, &tool, &value, &mut cited);
+                        }
+                    }
+                    let status = if is_error { "已拒绝" } else { "完成" };
+                    let tc = add_tool_call(conn, session_id, current_msg, &tool, status, Some(&text))?;
+                    emit("tool_call", json!({ "messageId": current_msg, "toolCall": tc }));
+                }
+                harness::CarrierEvent::Message { role, content } => {
+                    let m = add_message(conn, session_id, &role, Some(&content), "已完成")?;
+                    if role == "assistant" && !content.trim().is_empty() {
+                        current_msg = Some(m.id);
+                    }
+                    emit("message", json!({ "message": m }));
+                }
+                harness::CarrierEvent::Citation { file_id: Some(fid), version_id, locator } => {
+                    if let Some(mid) = current_msg {
+                        if source_allowed(conn, &filter, fid, version_id)
+                            && explicit_citations.insert((mid, fid, version_id))
+                        {
                             let c = add_citation(conn, mid, Some(fid), version_id, &locator)?;
                             emit("citation", json!({ "messageId": mid, "citation": c }));
                         }
                     }
                 }
-            }
-            harness::CarrierEvent::Error(m) => {
-                emit("error", json!({ "message": m }));
-                emit("status", json!({ "phase": "error", "message": m }));
-            }
-            harness::CarrierEvent::Done { final_response } => {
-                if current_msg.is_none() && !final_response.is_empty() {
-                    let m = add_message(conn, session_id, "assistant", Some(&final_response), "已完成")?;
-                    current_msg = Some(m.id);
-                    emit("message", json!({ "message": m }));
-                }
-                if let Some(mid) = current_msg {
-                    for (fid, loc) in &cited {
-                        let c = add_citation(conn, mid, Some(*fid), None, loc)?;
-                        emit("citation", json!({ "messageId": mid, "citation": c }));
+                harness::CarrierEvent::Citation { .. } => {}
+                harness::CarrierEvent::Error(message) => return Ok(TurnOutcome::Failed(message)),
+                harness::CarrierEvent::Done { final_response } => {
+                    if current_msg.is_none() && !final_response.trim().is_empty() {
+                        let m = add_message(conn, session_id, "assistant", Some(&final_response), "已完成")?;
+                        current_msg = Some(m.id);
+                        emit("message", json!({ "message": m }));
                     }
+                    let Some(mid) = current_msg else {
+                        return Ok(TurnOutcome::Failed("载体完成时未返回回答".into()));
+                    };
+                    for (fid, vid, locator) in cited {
+                        if source_allowed(conn, &filter, fid, vid)
+                            && explicit_citations.insert((mid, fid, vid))
+                        {
+                            let c = add_citation(conn, mid, Some(fid), vid, &locator)?;
+                            emit("citation", json!({ "messageId": mid, "citation": c }));
+                        }
+                    }
+                    return Ok(TurnOutcome::Completed);
                 }
-                emit("status", json!({ "phase": "done", "message": "完成" }));
-                break;
             }
         }
+    })();
+    let outcome = match outcome {
+        Err(_) if cancel.load(Ordering::Relaxed) => TurnOutcome::Cancelled,
+        Err(e) => TurnOutcome::Failed(e.to_string()),
+        Ok(outcome) => outcome,
+    };
+    match &outcome {
+        TurnOutcome::Cancelled => {
+            carrier.cancel();
+            if let Some(mid) = current_msg {
+                set_message_status(conn, mid, "已停止")?;
+            }
+        }
+        TurnOutcome::Failed(_) => {
+            if let Some(mid) = current_msg {
+                set_message_status(conn, mid, "失败")?;
+            } else {
+                let message = add_message(conn, session_id, "assistant", None, "失败")?;
+                emit("message", json!({ "message": message }));
+            }
+        }
+        TurnOutcome::Completed => {}
     }
-    Ok(())
+    Ok(outcome)
 }
 
-/// 从受控文件工具调用推导引用（仅全局授权 ∩ 会话范围内的文件）。工具名可能带 mcp__<server>__ 前缀。
-fn derive_citation(
-    conn: &Connection,
-    tool: &str,
-    args: &Value,
-    filter: &permission::ScopeFilter,
-) -> Option<(i64, String)> {
-    let raw = tool.rsplit("__").next().unwrap_or(tool);
-    if !matches!(raw, "list_dir" | "search_files" | "read_file") {
-        return None;
+fn source_allowed(conn: &Connection, filter: &permission::ScopeFilter, fid: i64, vid: Option<i64>) -> bool {
+    if let Some(vid) = vid {
+        if !matches!(super::version::version_by_id(conn, vid), Ok(v) if v.file_id == Some(fid)) {
+            return false;
+        }
     }
-    let path = args.get("path").and_then(|p| p.as_str())?;
-    let canon = filter.authorize_path(conn, path).ok()?;
-    let fid = file::file_id_by_abs_path(conn, &canon).ok()??;
-    Some((fid, canon.to_string_lossy().into_owned()))
+    file::file_abs_path(conn, fid)
+        .is_ok_and(|path| filter.authorize_path(conn, &path.to_string_lossy()).is_ok())
+}
+
+/// 记录成功工具结果里实际返回的来源。只读工具的调用参数本身不构成引用。
+fn collect_tool_sources(
+    conn: &Connection,
+    filter: &permission::ScopeFilter,
+    tool: &str,
+    result: &Value,
+    sources: &mut Vec<(i64, Option<i64>, String)>,
+) {
+    let mut push = |fid, vid, locator: &str| {
+        if sources.len() < 50
+            && source_allowed(conn, filter, fid, vid)
+            && !sources.iter().any(|(f, v, _)| *f == fid && *v == vid)
+        {
+            sources.push((fid, vid, locator.to_owned()));
+        }
+    };
+    match tool.rsplit("__").next().unwrap_or(tool) {
+        "read_file" if result["content"].is_string() => {
+            if let Some(path) = result["path"].as_str() {
+                if let Ok(canon) = filter.authorize_path(conn, path) {
+                    if let Ok(Some(fid)) = file::file_id_by_abs_path(conn, &canon) {
+                        push(fid, None, path);
+                    }
+                }
+            }
+        }
+        "search_document_content" => {
+            for hit in result["hits"].as_array().into_iter().flatten() {
+                if let (Some(fid), Some(locator)) = (hit["fileId"].as_i64(), hit["locator"].as_str()) {
+                    push(fid, hit["versionId"].as_i64(), locator);
+                }
+            }
+        }
+        "compare_versions" => {
+            for side in ["from", "to"] {
+                if let Some(vid) = result[side]["versionId"].as_i64() {
+                    if let Ok(v) = super::version::version_by_id(conn, vid) {
+                        if let Some(fid) = v.file_id {
+                            push(fid, Some(vid), v.label.as_deref().unwrap_or("版本对比"));
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// regenerate 时复用最后一条用户问题。

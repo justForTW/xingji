@@ -33,6 +33,7 @@ import type {
   Grant,
   GrantRootInput,
   GroupFilesInput,
+  GroupChange,
   GroupSuggestion,
   JobHandle,
   JobInfo,
@@ -179,6 +180,9 @@ export const client = {
   generate_version_file: (versionId: number) =>
     call<GenerateVersionFileResult>('generate_version_file', { versionId }),
   get_watch_status: () => call<WatchStatus>('get_watch_status'),
+  apply_group_suggestion: (fileIds: number[], title: string) =>
+    call<GroupChange>('apply_group_suggestion', { fileIds, title }),
+  undo_group_suggestion: (change: GroupChange) => call<void>('undo_group_suggestion', { change }),
   suggest_groups: (taskId: number) => call<GroupSuggestion[]>('suggest_groups', { taskId }),
   group_files: (input: GroupFilesInput) => call<Document>('group_files', cleanArgs(input)),
   ungroup_file: (fileId: number) => call<PhysicalFile>('ungroup_file', { fileId }),
@@ -213,6 +217,8 @@ export const client = {
   export_backup: (input: ExportBackupInput) => call<JobHandle>('export_backup', cleanArgs(input)),
   verify_backup: (backupPath: string) => call<VerifyBackupResult>('verify_backup', { backupPath }),
   restore_backup: (input: RestoreBackupInput) => call<JobHandle>('restore_backup', cleanArgs(input)),
+  select_startup_workspace: (restorePath?: string) =>
+    call<void>('select_startup_workspace', cleanArgs({ restorePath })),
   get_diagnostics: () => call<Diagnostics>('get_diagnostics'),
   export_logs: (input: ExportLogsInput) => call<void>('export_logs', cleanArgs(input)),
 

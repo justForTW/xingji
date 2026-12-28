@@ -3,7 +3,6 @@ import { computed, reactive, watch } from 'vue'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { FolderStrategy, Priority, TaskStatus, Topic } from '@/api/types'
 import { isTauri } from '@/api/client'
-import { STATUS_DOT } from '@/lib/meta'
 import AppModal from './AppModal.vue'
 import AppDatePicker from './AppDatePicker.vue'
 import AppSelect, { type SelectOption } from './AppSelect.vue'
@@ -32,9 +31,17 @@ const STRATEGY_OPTIONS: Array<{ value: FolderStrategy; label: string; descriptio
   { value: 'none', label: '暂不关联', description: '仅登记任务，稍后在文件中心关联' },
 ]
 const PRIORITY_DOT: Record<Priority, string> = {
-  普通: '#4338ca',
-  高: '#9a6700',
-  紧急: '#cf222e',
+  普通: 'var(--prio-normal)',
+  高: 'var(--prio-high)',
+  紧急: 'var(--prio-urgent)',
+}
+/** 任务状态语义色（tokens.css 新状态色）。 */
+const STATUS_COLOR: Record<TaskStatus, string> = {
+  待办: 'var(--status-todo)',
+  进行中: 'var(--status-progress)',
+  待验收: 'var(--status-review)',
+  已完成: 'var(--status-done)',
+  已取消: 'var(--status-cancel)',
 }
 const PRIORITY_HINT: Record<Priority, string> = {
   普通: '按常规节奏推进',
@@ -50,7 +57,7 @@ const topicOptions = computed<SelectOption[]>(() => [
 const statusOptions: SelectOption[] = STATUS_OPTIONS.map((s) => ({
   value: s,
   label: s,
-  dot: STATUS_DOT[s],
+  dot: STATUS_COLOR[s],
   description: STATUS_HINT[s],
 }))
 const priorityOptions: SegmentOption[] = PRIORITIES.map((p) => ({

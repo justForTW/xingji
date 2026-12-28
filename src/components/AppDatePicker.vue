@@ -4,7 +4,7 @@ import { addDays, calendarCells, parseDateStr, shiftMonth, todayStr, weekdayCn, 
 
 /**
  * AppDatePicker —— 全应用统一日期选择器（v-model: 'YYYY-MM-DD' 字符串，可空）。
- * - 触发器沿用输入框观感 + 日历图标；点击/Enter/Space/↓ 打开自绘玻璃日历面板；
+ * - 触发器沿用输入框观感 + 日历图标；点击/Enter/Space/↓ 打开自绘白底日历面板；
  * - 面板 Teleport 到 body + fixed 定位（按触发器 rect，空间不足向上翻转，视口内夹紧），
  *   z-index 260：高于 AppModal(100)/Toast(200)/顶栏下拉(60)，低于 ConfirmHost(300)；
  * - 键盘：←→↑↓ 移动日、PgUp/PgDn 换月（Shift 换年）、Home/End 周首尾、Enter 选择、Esc 关闭回焦、Tab 焦点环内循环；
@@ -462,40 +462,45 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-soft);
   border-radius: var(--radius-btn);
-  background: linear-gradient(180deg, #ffffff, #fbfcff);
+  background: var(--surface);
   color: var(--text);
   font-weight: 500;
   font-size: 13px;
   text-align: left;
-  box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.04);
+  box-shadow: none;
   transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
     background-color var(--dur-base) ease;
 }
 .adp-trigger:hover {
-  background: #ffffff;
-  border-color: var(--holo-border-strong);
+  background: var(--surface);
+  border-color: var(--border-strong);
   color: var(--text-head);
-  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.12);
+  box-shadow: none;
   transform: none;
 }
 .adp-trigger.open {
-  border-color: var(--holo-indigo-deep);
-  background: #ffffff;
-  box-shadow: 0 0 0 3px var(--holo-ring), 0 0 16px rgba(6, 182, 212, 0.18);
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: var(--shadow-focus);
+}
+.adp-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-color: var(--primary);
+  box-shadow: var(--shadow-focus);
 }
 .adp-trigger:disabled {
   cursor: not-allowed;
-  background: var(--bg-subtle);
+  background: var(--surface-2);
 }
 .adp-ico {
   flex: none;
   color: var(--primary);
-  opacity: 0.9;
 }
 .adp-trigger.open .adp-ico {
-  color: var(--holo-cyan-deep);
+  color: var(--primary);
 }
 .adp-val {
   flex: 1;
@@ -512,25 +517,20 @@ onBeforeUnmount(() => {
 .adp-val.placeholder {
   font-family: var(--font-body);
   font-weight: 400;
-  color: #6e7781;
+  color: var(--text-muted);
   letter-spacing: 0;
 }
 
-/* —— 面板（Teleport 到 body；fixed 定位；玻璃 + 渐变描边 + 光晕；动画 150ms） —— */
+/* —— 面板（Teleport 到 body；fixed 定位；白底 + 1px 浅边 + 轻阴影；动画 150ms） —— */
 .adp-panel {
   position: fixed;
   width: 304px;
   max-width: calc(100vw - 16px);
   padding: 12px 12px 10px;
-  border-radius: 14px;
-  border: 1px solid transparent;
-  background: linear-gradient(rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.97)) padding-box,
-    linear-gradient(135deg, rgba(6, 182, 212, 0.7), rgba(99, 102, 241, 0.38) 46%, rgba(124, 58, 237, 0.6))
-      border-box;
-  box-shadow: 0 18px 48px rgba(30, 41, 59, 0.22), 0 0 0 1px rgba(99, 102, 241, 0.08),
-    0 0 32px rgba(99, 102, 241, 0.14);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
-  backdrop-filter: blur(16px) saturate(1.15);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
   animation: adp-in 150ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 .adp-panel.placement-top {
@@ -583,14 +583,14 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 .adp-navbtn:hover {
-  background: var(--holo-tint);
-  color: var(--holo-emphasis);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
 }
 .adp-title {
   font-family: var(--font-data);
   font-size: 15px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--text-head);
   text-align: center;
   flex: 1;
@@ -637,9 +637,9 @@ onBeforeUnmount(() => {
     box-shadow var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .adp-day:hover {
-  background: var(--holo-tint);
-  border-color: var(--holo-border);
-  color: var(--holo-emphasis);
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary-strong);
   box-shadow: none;
   transform: none;
 }
@@ -656,47 +656,47 @@ onBeforeUnmount(() => {
   height: 4px;
   margin-left: -2px;
   border-radius: 50%;
-  background: var(--holo-cyan-deep);
+  background: var(--primary);
 }
 /* 非本月日期：仍可点选，弱化显示（对比 4.55:1） */
 .adp-day.out {
-  color: #6e7781;
+  color: var(--text-muted);
   font-weight: 500;
 }
 .adp-day.out .adp-todaydot {
-  background: #6e7781;
+  background: var(--text-muted);
 }
-/* 今天：靛蓝描边 + 圆点（不依赖颜色单一信息） */
+/* 今天：teal 描边 + 圆点（不依赖颜色单一信息） */
 .adp-day.today {
   border-color: var(--holo-border-strong);
-  background: linear-gradient(180deg, #f5f3ff, #eef2ff);
-  color: var(--holo-emphasis);
-  box-shadow: inset 0 0 0 1px rgba(165, 180, 252, 0.5);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  box-shadow: none;
 }
 /* 禁用（min/max）：删除线 + 弱化，但保持 ≥4.5 对比；aria-disabled 标记 */
 .adp-day.disabled {
-  color: #656d76;
-  background: var(--bg-subtle);
+  color: var(--text-muted);
+  background: var(--surface-2);
   border-color: transparent;
   text-decoration: line-through;
   cursor: not-allowed;
 }
 .adp-day.disabled:hover {
-  background: var(--bg-subtle);
+  background: var(--surface-2);
   border-color: transparent;
-  color: #656d76;
+  color: var(--text-muted);
 }
 .adp-day.disabled .adp-todaydot {
-  background: #656d76;
+  background: var(--text-muted);
 }
-/* 选中：全息渐变胶囊 + 白字（对比 ≥5.36:1） */
+/* 选中：纯色 teal 胶囊 + 白字（对比 ≥5.3:1） */
 .adp-day.selected,
 .adp-day.selected:hover,
 .adp-day.selected:focus-visible {
-  background: var(--holo-grad);
-  border-color: transparent;
+  background: var(--primary);
+  border-color: var(--primary);
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.32);
+  box-shadow: none;
   text-decoration: none;
 }
 .adp-day.selected .adp-todaydot {
@@ -705,7 +705,7 @@ onBeforeUnmount(() => {
 .adp-day:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
-  box-shadow: 0 0 0 3px var(--holo-ring);
+  box-shadow: var(--shadow-focus);
 }
 
 .adp-foot {
@@ -727,8 +727,8 @@ onBeforeUnmount(() => {
   color: var(--primary);
 }
 .adp-footbtn:hover {
-  background: var(--holo-tint);
-  color: var(--holo-emphasis);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
 }
 .adp-footbtn:disabled {
   color: var(--text-muted);

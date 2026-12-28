@@ -385,7 +385,7 @@ function scenarioLabel(s: ModelScenario): string {
   </div>
 
   <div class="panel">
-    <div class="model-tabs">
+    <div class="tabs model-tabs">
       <button v-for="t in TABS" :key="t" :class="{ active: tab === t }" @click="tab = t">{{ t }}</button>
     </div>
 
@@ -433,7 +433,7 @@ function scenarioLabel(s: ModelScenario): string {
                 >{{ m.testResult.error }}</small>
               </td>
               <td>
-                <button :class="{ active: m.enabled }" @click="toggleEnabled(m)">
+                <button class="enable-toggle" :class="{ active: m.enabled }" @click="toggleEnabled(m)">
                   {{ m.enabled ? '已启用' : '已停用' }}
                 </button>
               </td>
@@ -659,29 +659,19 @@ function scenarioLabel(s: ModelScenario): string {
 
 <style scoped>
 .model-tabs {
-  padding: 10px 15px;
-  border-bottom: 1px solid var(--border-soft);
-  display: flex;
-  gap: 8px;
+  padding: 2px 12px 0;
   flex-wrap: wrap;
-}
-.model-tabs button {
-  border-radius: 7px;
-}
-.model-tabs button:hover {
-  background: var(--holo-tint);
-  border-color: var(--holo-border-strong);
-  color: var(--holo-emphasis);
-}
-.model-tabs button.active {
-  background: var(--holo-grad);
-  color: #ffffff;
-  border-color: transparent;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
 }
 .model-chip {
   display: inline-block;
   max-width: 260px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-faint);
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
   overflow-wrap: anywhere;
 }
 .block {
@@ -693,14 +683,49 @@ function scenarioLabel(s: ModelScenario): string {
 }
 .op {
   padding: 4px 8px;
-  color: var(--holo-bright);
+  color: var(--primary);
+}
+.op:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
 }
 .danger-text {
-  color: var(--danger-bright);
+  color: var(--danger-emphasis);
+}
+.danger-text:hover {
+  background: var(--danger-subtle);
+  color: var(--danger-emphasis);
+}
+.info {
+  padding: 18px 20px 20px;
 }
 .info h3 {
-  font-size: 16px;
-  margin: 0 0 12px;
+  font-size: var(--fs-section);
+  font-weight: var(--fw-section);
+  letter-spacing: -0.01em;
+  margin: 0 0 14px;
+  color: var(--text-head);
+}
+.enable-toggle {
+  min-width: 66px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+}
+.enable-toggle.active {
+  background: var(--primary-soft);
+  border-color: var(--primary-soft);
+  color: var(--primary-strong);
+  font-weight: 600;
+}
+.enable-toggle.active:hover {
+  background: var(--accent-subtle-strong);
+  border-color: var(--primary-soft);
+  color: var(--primary-strong);
+}
+.tablewrap td b {
+  font-size: 13.5px;
   color: var(--text-head);
 }
 .metric-select {
@@ -713,9 +738,9 @@ function scenarioLabel(s: ModelScenario): string {
   justify-self: start;
 }
 .routeblock {
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
-  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 15px 18px;
   margin-bottom: 12px;
   background: var(--surface-2);
 }
@@ -726,7 +751,9 @@ function scenarioLabel(s: ModelScenario): string {
   margin-bottom: 10px;
 }
 .routehead b {
-  color: var(--holo);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-head);
 }
 .inline-check {
   display: inline-flex;
@@ -743,19 +770,30 @@ function scenarioLabel(s: ModelScenario): string {
   margin-bottom: 16px;
 }
 .stat {
-  padding: 15px;
+  padding: 14px 16px;
   background: var(--surface);
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  display: grid;
+  gap: 4px;
+}
+.stat span {
+  font-size: 11.5px;
 }
 .stat b {
   display: block;
-  font-size: 25px;
-  color: var(--holo);
+  font-family: var(--font-data);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text-head);
+}
+.stat:first-child b {
+  color: var(--primary);
 }
 .notice.warn {
-  background: var(--signal-tint-strong);
-  color: var(--signal-bright);
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
 }
 @media (max-width: 650px) {
   .stats {
@@ -768,7 +806,7 @@ function scenarioLabel(s: ModelScenario): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--danger, #cf222e);
+  color: var(--danger-emphasis);
   font-size: 11px;
 }
 </style>

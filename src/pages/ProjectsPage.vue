@@ -136,7 +136,7 @@ function viewTasks(topic: Topic) {
         说明（可选）
         <textarea v-model="form.description" rows="3" placeholder="该专题的长期建设方向"></textarea>
       </label>
-      <div v-if="formError" class="wide notice" style="background:var(--danger-tint); color:var(--danger-bright)">
+      <div v-if="formError" class="wide notice" style="background:var(--danger-subtle); color:var(--danger-emphasis)">
         {{ formError }}
       </div>
     </form>
@@ -147,24 +147,50 @@ function viewTasks(topic: Topic) {
 </template>
 
 <style scoped>
+.tablewrap table td b {
+  font-size: 13.5px;
+  color: var(--text-head);
+}
+.tablewrap tbody tr {
+  height: 56px;
+}
+.tablewrap td {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
 .desc {
   display: block;
   color: var(--text-muted);
-  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 3px;
 }
 .linkbtn {
-  color: var(--holo-bright);
+  color: var(--primary);
   padding: 4px 8px;
 }
+.linkbtn:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
 .danger-text {
-  color: var(--danger-bright);
+  color: var(--danger-emphasis);
   padding: 4px 8px;
+}
+.danger-text:hover {
+  background: var(--danger-subtle);
+  color: var(--danger-emphasis);
 }
 .archived {
   border-top: 1px solid var(--border-soft);
-  padding-top: 6px;
+  padding-top: 4px;
+  background: var(--surface-2);
+  border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+  overflow: hidden;
 }
 .archived-title {
-  padding: 12px 16px 6px;
+  padding: 14px 16px 6px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 </style>

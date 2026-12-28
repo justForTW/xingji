@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../spikes/harness-packaging/dsh-node-wrapper": "carrier/dsh-node-wrapper",
+      "../spikes/harness-packaging/node-vendor": "carrier/node-vendor",
+      "binaries/xingji-mcp": "carrier/xingji-mcp"
+    }
+  }
+}

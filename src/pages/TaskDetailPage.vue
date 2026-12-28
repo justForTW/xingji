@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import type { Activity, ActivityKind, AiChangeSummary, PhysicalFile, Priority, TaskStatus, Version } from '@/api/types'
@@ -10,11 +10,11 @@ import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
 import { useActivitiesStore } from '@/stores/activities'
 import { useArchiveStore } from '@/stores/archive'
-import { STATUS_DOT } from '@/lib/meta'
 import { generateFileToast } from '@/lib/format'
 import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
+import AppIcon from '@/components/AppIcon.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
@@ -31,6 +31,27 @@ import AppSegmented, { type SegmentOption, type SegmentValue } from '@/component
 
 type Tab = '任务详情' | '工作文件' | '文档版本' | '办理记录'
 const TABS: Tab[] = ['任务详情', '工作文件', '文档版本', '办理记录']
+const TAB_ICON: Record<Tab, string> = {
+  任务详情: 'checklist',
+  工作文件: 'folder',
+  文档版本: 'history',
+  办理记录: 'route',
+}
+/** 状态 / 优先级取新设计体系语义色（token 同名十六进制值，供内联状态点使用）。 */
+const STATUS_DOT: Record<TaskStatus, string> = {
+  待办: '#788b9c',
+  进行中: '#397fda',
+  待验收: '#d49831',
+  已完成: '#13977f',
+  已取消: '#94a3b8',
+}
+const STATUS_TONE: Record<TaskStatus, string> = {
+  待办: 'todo',
+  进行中: 'progress',
+  待验收: 'review',
+  已完成: 'done',
+  已取消: 'cancel',
+}
 const ALL_STATUSES: TaskStatus[] = ['待办', '进行中', '待验收', '已完成', '已取消']
 const ALL_PRIORITIES: Priority[] = ['普通', '高', '紧急']
 const STATUS_HINT: Record<TaskStatus, string> = {
@@ -41,9 +62,14 @@ const STATUS_HINT: Record<TaskStatus, string> = {
   已取消: '不计入完成率',
 }
 const PRIORITY_DOT: Record<Priority, string> = {
-  普通: '#4338ca',
-  高: '#9a6700',
-  紧急: '#cf222e',
+  普通: '#08796f',
+  高: '#b07a1c',
+  紧急: '#c94839',
+}
+const PRIORITY_TONE: Record<Priority, string> = {
+  普通: 'normal',
+  高: 'high',
+  紧急: 'urgent',
 }
 const PRIORITY_HINT: Record<Priority, string> = {
   普通: '按常规节奏推进',
@@ -118,6 +144,10 @@ const deleteBusy = ref(false)
 const deleteError = ref('')
 
 const taskId = computed(() => Number(route.params.id))
+const subtaskDone = computed(
+  () => detail.value?.subtasks.filter((s) => s.status === '已完成').length ?? 0,
+)
+const subtaskTotal = computed(() => detail.value?.subtasks.length ?? 0)
 
 const topicName = computed(() => {
   const tid = detail.value?.task.topicId
@@ -186,6 +216,12 @@ onMounted(async () => {
   await loadS3()
   const tab = route.query.tab as string | undefined
   if (tab && (TABS as string[]).includes(tab)) activeTab.value = tab as Tab
+  await nextTick()
+  const activityId = Number(route.query.activityId)
+  const resultId = Number(route.query.resultId)
+  const targetId = activityId > 0 ? 'activity-' + activityId : resultId > 0 ? 'result-' + resultId : null
+  if (targetId) document.getElementById(targetId)?.focus()
+
 })
 
 onUnmounted(() => {
@@ -754,129 +790,182 @@ async function onCancelSummary(summary: AiChangeSummary) {
 </script>
 
 <template>
-  <div v-if="detail">
-    <div class="heading">
-      <div>
-        <h1>{{ detail.task.title }}</h1>
-        <p><span class="num">{{ detail.task.code }}</span>　/　{{ topicName }}</p>
+  <div v-if="detail" class="td-page">
+    <header class="td-head">
+      <div class="td-headmain">
+        <button type="button" class="backlink" @click="router.push('/board')">
+          <AppIcon name="arrow-left" :size="15" />
+          <span>返回任务</span>
+        </button>
+        <div class="td-titlerow">
+          <h1>{{ detail.task.title }}</h1>
+          <span class="statepill" :class="STATUS_TONE[detail.task.status]">
+            <span class="statedot" :style="{ background: STATUS_DOT[detail.task.status] }" aria-hidden="true"></span>
+            {{ detail.task.status }}
+          </span>
+        </div>
+        <div class="td-meta">
+          <span class="metachip num">{{ detail.task.code }}</span>
+          <span class="metachip"><AppIcon name="folder" :size="13" />{{ topicName }}</span>
+          <span class="priopill" :class="PRIORITY_TONE[detail.task.priority]" :title="`优先级：${detail.task.priority}`">
+            <AppIcon name="flag" :size="12" />{{ detail.task.priority }}
+          </span>
+          <span class="metachip">
+            <AppIcon name="calendar-days" :size="13" />
+            {{ detail.task.dueAt ? `截止 ${detail.task.dueAt}` : '未设截止日期' }}
+          </span>
+        </div>
       </div>
-      <div class="heading-actions">
-        <button type="button" @click="askAi">AI 对话</button>
-        <button type="button" @click="router.push('/board')">返回任务</button>
-        <button type="button" class="danger" @click="openDeleteTask">删除任务</button>
+      <div class="td-actions">
+        <button type="button" class="ghost" @click="askAi">
+          <AppIcon name="sparkles" :size="15" />
+          <span>AI 对话</span>
+        </button>
+        <button type="button" class="danger" @click="openDeleteTask">
+          <AppIcon name="trash-2" :size="15" />
+          <span>删除任务</span>
+        </button>
       </div>
-    </div>
+    </header>
 
-    <div class="panel">
-      <div class="tabs">
+    <div class="td-tabs">
+      <div class="tabs" role="tablist" aria-label="任务详情页签">
         <button
           v-for="t in TABS"
           :key="t"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === t"
           :class="{ active: activeTab === t }"
           @click="activeTab = t"
         >
-          {{ t }}
+          <AppIcon :name="TAB_ICON[t]" :size="15" />
+          <span>{{ t }}</span>
         </button>
       </div>
+    </div>
 
+    <div class="td-body">
       <!-- 任务详情 -->
       <div v-if="activeTab === '任务详情'" class="detailgrid">
-        <div>
-          <div class="panel info">
-            <h3>办理要求</h3>
+        <div class="td-col">
+          <section class="info reqcard">
+            <h3><AppIcon name="checklist" :size="17" />办理要求</h3>
             <p class="req">{{ detail.task.requirement || '待补充具体工作要求。' }}</p>
-            <div class="field">
-              <label>截止日期</label>
-              <div>{{ detail.task.dueAt ?? '—' }}</div>
-            </div>
-            <div class="field">
-              <label>办理状态</label>
-              <div class="inline">
-                <AppSelect
-                  v-model="localStatus"
-                  class="statusselect"
-                  :options="statusOptions"
-                  aria-label="办理状态"
-                  @change="onStatusChange"
+            <div class="fieldgrid">
+              <div class="field">
+                <label>截止日期</label>
+                <div class="fval">
+                  <AppIcon name="calendar-days" :size="14" class="fval-ic" />
+                  {{ detail.task.dueAt ?? '—' }}
+                </div>
+              </div>
+              <div class="field">
+                <label>办理状态</label>
+                <div class="inline">
+                  <AppSelect
+                    v-model="localStatus"
+                    class="statusselect"
+                    :options="statusOptions"
+                    aria-label="办理状态"
+                    @change="onStatusChange"
+                  />
+                </div>
+              </div>
+              <div class="field">
+                <label>优先级</label>
+                <AppSegmented
+                  class="priorityseg"
+                  :model-value="localPriority"
+                  :options="priorityOptions"
+                  aria-label="优先级"
+                  @update:model-value="onPriorityPick"
+                  @change="changePriority"
                 />
               </div>
-            </div>
-            <div class="field">
-              <label>优先级</label>
-              <AppSegmented
-                class="priorityseg"
-                :model-value="localPriority"
-                :options="priorityOptions"
-                aria-label="优先级"
-                @update:model-value="onPriorityPick"
-                @change="changePriority"
-              />
-            </div>
-            <div class="field">
-              <label>完成进度</label>
-              <div>
-                <div class="progrow">
-                  <input v-model.number="localProgress" type="number" min="0" max="100" @change="changeProgress" />
-                  <span class="muted">%</span>
+              <div class="field">
+                <label>完成进度</label>
+                <div class="progressfield">
+                  <div class="progrow">
+                    <input v-model.number="localProgress" type="number" min="0" max="100" @change="changeProgress" />
+                    <span class="muted">%</span>
+                  </div>
+                  <ProgressBar :value="detail.task.progress" />
                 </div>
-                <ProgressBar :value="detail.task.progress" />
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="panel info" style="margin-top:16px">
-            <h3>本地工作文件夹</h3>
+          <section class="info">
+            <h3><AppIcon name="folder" :size="17" />本地工作文件夹</h3>
             <div v-if="detail.workspace" class="path">{{ detail.workspace.rootPath }}</div>
             <div v-else class="notice">未绑定本地目录（可稍后在 S2 文件中心关联）</div>
             <div class="actions">
-              <button :disabled="!detail.workspace" @click="openLocalDirectory">打开本地目录</button>
-              <button @click="activeTab = '工作文件'">查看工作文件</button>
+              <button type="button" :disabled="!detail.workspace" @click="openLocalDirectory">
+                <AppIcon name="folder-open" :size="14" />打开本地目录
+              </button>
+              <button type="button" @click="activeTab = '工作文件'">
+                <AppIcon name="file" :size="14" />查看工作文件
+              </button>
             </div>
-          </div>
+          </section>
 
-          <div class="panel info" style="margin-top:16px">
-            <h3>子任务</h3>
+          <section class="info">
+            <div class="cardhead">
+              <h3><AppIcon name="square-check-big" :size="17" />子任务</h3>
+              <span v-if="subtaskTotal" class="countbadge">{{ subtaskDone }} / {{ subtaskTotal }}</span>
+            </div>
             <div v-if="detail.subtasks.length" class="subs">
               <div v-for="s in detail.subtasks" :key="s.id" class="sub">
                 <label class="subtitle">
                   <input type="checkbox" :checked="s.status === '已完成'" @change="toggleSubtask(s.id, ($event.target as HTMLInputElement).checked)" />
                   <span :class="{ done: s.status === '已完成' }">{{ s.title }}</span>
                 </label>
-                <button class="ghost danger-text" @click="removeSubtask(s.id)">删除</button>
+                <button type="button" class="ghost danger-text" @click="removeSubtask(s.id)">删除</button>
               </div>
             </div>
-            <div v-else class="muted" style="margin-bottom:8px">暂无子任务</div>
+            <div v-else class="emptysub">暂无子任务</div>
             <div class="addsub">
               <input v-model="newSubtask" placeholder="新增子任务…" @keyup.enter="addSubtask" />
-              <button @click="addSubtask">添加</button>
+              <button type="button" class="primary" @click="addSubtask">
+                <AppIcon name="plus" :size="14" />添加
+              </button>
             </div>
-          </div>
+          </section>
         </div>
 
-        <div>
-          <div class="panel info">
-            <h3>任务成果</h3>
+        <div class="td-col">
+          <section class="info">
+            <h3><AppIcon name="chart-column" :size="17" />任务成果</h3>
             <div class="stats2">
               <div class="stat2">
-                <b>{{ detail.fileCount }}</b>
-                <small>工作文件</small>
+                <span class="static"><AppIcon name="file" :size="16" /></span>
+                <div class="statbody">
+                  <b>{{ detail.fileCount }}</b>
+                  <small>工作文件</small>
+                </div>
               </div>
               <div class="stat2">
-                <b>{{ detail.versionCount }}</b>
-                <small>文档版本</small>
+                <span class="static"><AppIcon name="history" :size="16" /></span>
+                <div class="statbody">
+                  <b>{{ detail.versionCount }}</b>
+                  <small>文档版本</small>
+                </div>
               </div>
             </div>
-            <div class="field"><label>任务编号</label><div>{{ detail.task.code }}</div></div>
-            <div class="field"><label>所属专题</label><div>{{ topicName }}</div></div>
-            <div class="field"><label>任务类型</label><div>{{ detail.task.taskType || '—' }}</div></div>
-            <div class="field"><label>创建时间</label><div>{{ detail.task.createdAt }}</div></div>
-            <div class="field"><label>完成时间</label><div>{{ detail.task.completedAt || '—' }}</div></div>
-          </div>
+            <div class="fieldgrid">
+              <div class="field"><label>任务编号</label><div class="fval num">{{ detail.task.code }}</div></div>
+              <div class="field"><label>所属专题</label><div class="fval">{{ topicName }}</div></div>
+              <div class="field"><label>任务类型</label><div class="fval">{{ detail.task.taskType || '—' }}</div></div>
+              <div class="field"><label>创建时间</label><div class="fval">{{ detail.task.createdAt }}</div></div>
+              <div class="field"><label>完成时间</label><div class="fval">{{ detail.task.completedAt || '—' }}</div></div>
+            </div>
+          </section>
 
-          <div class="panel info" style="margin-top:16px">
-            <h3>成果与归档</h3>
-            <div v-if="archive.results.length === 0" class="muted" style="margin-bottom:10px">尚未登记成果</div>
-            <div v-for="r in archive.results" :key="r.id" class="resrow">
+          <section class="info">
+            <h3><AppIcon name="archive" :size="17" />成果与归档</h3>
+            <div v-if="archive.results.length === 0" class="emptysub">尚未登记成果</div>
+            <div v-for="r in archive.results" :id="'result-' + r.id" :key="r.id" class="resrow" tabindex="-1">
               <div class="restop">
                 <b>{{ r.name }}</b>
                 <span class="tag">{{ r.resultType ?? '成果' }}</span>
@@ -885,9 +974,15 @@ async function onCancelSummary(summary: AiChangeSummary) {
               <small v-if="r.purpose" class="muted resnote">{{ r.purpose }}</small>
             </div>
             <div class="actions">
-              <button type="button" @click="openMarkResult">登记成果</button>
-              <button type="button" @click="runValidate">校验归档</button>
-              <button type="button" class="primary" @click="openArchive">归档任务</button>
+              <button type="button" @click="openMarkResult">
+                <AppIcon name="plus" :size="14" />登记成果
+              </button>
+              <button type="button" @click="runValidate">
+                <AppIcon name="shield" :size="14" />校验归档
+              </button>
+              <button type="button" class="primary" @click="openArchive">
+                <AppIcon name="archive" :size="14" />归档任务
+              </button>
             </div>
             <div
               v-if="archive.validation"
@@ -910,7 +1005,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
             >
               已归档于 {{ detail.archive.archivedAt }}（{{ detail.archive.status }}）
             </div>
-          </div>
+          </section>
         </div>
       </div>
 
@@ -951,7 +1046,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
       <div v-else-if="activeTab === '文档版本'" class="filetab">
         <div v-if="files.documents.length" class="doctabs">
           <div class="toolbar">
-            <label class="muted">逻辑文档</label>
+            <label class="muted doclabel">逻辑文档</label>
             <AppSelect
               v-model="docId"
               class="docselect"
@@ -982,7 +1077,7 @@ async function onCancelSummary(summary: AiChangeSummary) {
       <!-- 办理记录 -->
       <div v-else class="info activity-tab">
         <div class="acthead">
-          <h3>办理记录</h3>
+          <h3><AppIcon name="history" :size="18" />办理记录</h3>
           <span class="muted">手动记录与系统自动事件（状态变更、成果登记等）按时间倒序留痕</span>
         </div>
         <div class="addact">
@@ -1145,36 +1240,295 @@ async function onCancelSummary(summary: AiChangeSummary) {
 </template>
 
 <style scoped>
-.dragtip {
-  font-size: 12px;
-  color: var(--holo-emphasis);
-  background: var(--accent-subtle);
-  border: 1px dashed var(--holo-border-strong);
+/* ============================================================================
+   任务详情 · 深海青 × 极简科技
+   页头 26/700 → 页签扁平 teal 下划线 → 白卡浅边（10px 圆角 + 极轻阴影）。
+   字阶：页标题 26 / 分节 19–16 / 正文 14 / 辅助 12；减少嵌套（不再 panel 套 panel）。
+   ============================================================================ */
+
+.td-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* —— 页头：返回 / 标题 / 编号·专题·状态元信息 / 操作 —— */
+.td-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.td-headmain {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+.backlink {
+  margin: 0 0 6px -8px;
+  padding: 3px 8px;
+  border: 0;
   border-radius: 6px;
-  padding: 3px 9px;
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.backlink:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  border-color: transparent;
+  box-shadow: none;
+}
+.backlink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.td-titlerow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.td-head h1 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tracking-title);
+  color: var(--text-head);
+  overflow-wrap: anywhere;
+}
+.statepill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-chip);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 20px;
   white-space: nowrap;
+}
+.statepill.todo {
+  background: var(--status-todo-bg);
+  color: #536679;
+}
+.statepill.progress {
+  background: var(--status-progress-bg);
+  color: #2c5ea6;
+}
+.statepill.review {
+  background: var(--status-review-bg);
+  color: #8a5a10;
+}
+.statepill.done {
+  background: var(--status-done-bg);
+  color: #0b6e5f;
+}
+.statepill.cancel {
+  background: var(--status-cancel-bg);
+  color: #64748b;
+}
+.statedot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.td-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 8px;
+  font-size: var(--fs-aux);
+  color: var(--text-muted);
+}
+.metachip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+.metachip svg {
+  color: var(--text-dim);
+}
+.priopill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--radius-chip);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.priopill.normal {
+  background: var(--prio-normal-bg);
+  color: var(--prio-normal);
+}
+.priopill.high {
+  background: var(--prio-high-bg);
+  color: var(--prio-high);
+}
+.priopill.urgent {
+  background: var(--prio-urgent-bg);
+  color: var(--prio-urgent);
+}
+.metachip.num {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.td-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+/* —— 页签：扁平 teal 2px 下划线（复用 base .tabs，图标线性） —— */
+.td-tabs {
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.td-tabs .tabs {
+  gap: 4px;
+  padding: 0 2px;
+  border-bottom: 1px solid var(--border);
+}
+.td-tabs .tabs button {
+  gap: 6px;
+  padding: 9px 14px 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.td-tabs .tabs button svg {
+  opacity: 0.8;
+}
+.td-tabs .tabs button:hover {
+  color: var(--primary);
+}
+.td-tabs .tabs button:hover svg,
+.td-tabs .tabs button.active svg {
+  opacity: 1;
+}
+.td-tabs .tabs button.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.td-tabs .tabs button::after {
+  left: 8px;
+  right: 8px;
+}
+
+/* —— 内容栅格 / 白卡 —— */
+.td-body {
+  min-width: 0;
 }
 .detailgrid {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
-  gap: 18px;
-  padding: 18px;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.td-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 .info {
-  padding: 20px;
+  min-width: 0;
+  padding: 20px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
 }
 .info h3 {
-  font-size: 16px;
-  margin: 0 0 15px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 14px;
   color: var(--text-head);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
 }
+.info h3 svg {
+  color: var(--primary);
+}
+.cardhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.cardhead h3 {
+  margin: 0;
+}
+
+/* —— 办理要求：teal 浅底说明块 + 字段网格 —— */
 .req {
+  margin: 0 0 16px;
+  padding: 12px 14px;
   color: var(--text);
-  margin: 0 0 6px;
+  background: var(--brand-soft);
+  border: 1px solid #d2eee9;
+  border-radius: var(--radius-btn);
+  font-size: var(--fs-body);
+  line-height: 1.8;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fieldgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+}
+.field > label {
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.field > div {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+.fval {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fval-ic {
+  flex: none;
+  color: var(--text-dim);
 }
 .inline {
   display: flex;
@@ -1182,15 +1536,11 @@ async function onCancelSummary(summary: AiChangeSummary) {
   gap: 8px;
 }
 .statusselect {
-  width: 132px;
+  width: 140px;
   flex: none;
 }
 .priorityseg {
   width: fit-content;
-  max-width: 100%;
-}
-.docselect {
-  width: 240px;
   max-width: 100%;
 }
 .progrow {
@@ -1199,159 +1549,171 @@ async function onCancelSummary(summary: AiChangeSummary) {
   gap: 6px;
 }
 .progrow input {
-  width: 80px;
+  width: 78px;
+  height: 34px;
+  padding: 0 10px;
 }
+.progrow .muted {
+  font-size: var(--fs-aux);
+}
+
+/* —— 操作按钮行 —— */
 .actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 16px;
+}
+
+/* —— 子任务 —— */
+.countbadge {
+  padding: 1px 8px;
+  border: 1px solid var(--border-faint);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .subs {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .sub {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 0;
+  gap: 10px;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border-faint);
+}
+.sub:last-child {
+  border-bottom: 0;
 }
 .subtitle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
+  min-width: 0;
   cursor: pointer;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+.subtitle input {
+  flex: none;
+}
+.subtitle span {
+  overflow-wrap: anywhere;
 }
 .subtitle .done {
   text-decoration: line-through;
   color: var(--text-muted);
 }
 .danger-text {
-  color: var(--danger-bright);
   padding: 4px 8px;
+  color: var(--danger);
+  font-size: var(--fs-aux);
+}
+.danger-text:hover {
+  background: var(--danger-subtle);
+  color: var(--danger-emphasis);
+  border-color: transparent;
+  box-shadow: none;
 }
 .addsub {
   display: flex;
+  align-items: center;
   gap: 8px;
+  margin-top: 12px;
 }
 .addsub input {
   flex: 1;
+  min-width: 0;
 }
+.emptysub {
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* —— 任务成果：2 个统计块 + 字段网格 —— */
 .stats2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: 16px;
 }
 .stat2 {
-  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 13px;
   background: var(--surface-2);
-  border: 1px solid var(--border-soft);
+  border: 1px solid var(--border-faint);
   border-radius: 9px;
+}
+.static {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.statbody {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 .stat2 b {
   display: block;
-  font-size: 25px;
-  color: var(--holo);
+  color: var(--text-head);
+  font-family: var(--font-data);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
 }
-.filetab .subgrid {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  min-height: 400px;
+.stat2 small {
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
 }
-.filetab .minw {
-  min-width: 0;
-}
-.filetab .doctabs {
-  padding: 16px;
-}
-.pathblock {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 1100px) {
-  .filetab .subgrid {
-    grid-template-columns: 1fr;
-    min-height: 0;
-  }
-}
-.timeline {
-  border-left: 2px solid var(--border-strong);
-  margin: 15px 0 18px 8px;
-  padding-left: 17px;
-}
-.event {
-  position: relative;
-  padding: 0 0 8px;
-}
-.event:before {
-  content: '';
-  position: absolute;
-  left: -23px;
-  top: 6px;
-  border: 2px solid white;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--holo);
-}
-.event b {
-  display: block;
-  color: var(--text);
-}
-@media (max-width: 1000px) {
-  .detailgrid {
-    grid-template-columns: 1fr;
-  }
-}
-.acthead {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-.heading-actions {
-  display: flex;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.acthead h3 {
-  margin: 0;
-}
-.addact {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  margin-bottom: 8px;
-}
-.addact .actkind {
-  width: 130px;
-  flex: none;
-}
-.addact textarea {
-  flex: 1;
-  min-height: 44px;
-  resize: vertical;
-}
+
+/* —— 成果与归档 —— */
 .resrow {
-  padding: 10px 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
+  padding: 11px 13px;
   margin-bottom: 8px;
   background: var(--surface-2);
+  border: 1px solid var(--border-faint);
+  border-radius: 9px;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+.resrow:hover {
+  background: var(--surface);
+  border-color: var(--border);
+}
+.resrow:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .restop {
   display: flex;
   align-items: center;
-  gap: 8px;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 2px;
 }
 .restop b {
-  color: var(--holo);
+  color: var(--text-head);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .resnote {
   display: block;
@@ -1361,13 +1723,137 @@ async function onCancelSummary(summary: AiChangeSummary) {
   margin: 6px 0 0;
   padding-left: 20px;
 }
-.notice.warn {
-  background: var(--signal-tint-strong);
-  color: var(--signal-bright);
+
+/* —— 工作文件 / 文档版本：整块白卡 —— */
+.filetab {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
 }
-@media (max-width: 650px) {
+.filetab .subgrid {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  min-height: 400px;
+}
+.filetab .minw {
+  min-width: 0;
+}
+.filetab .toolbar {
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-faint);
+}
+.filetab .doctabs {
+  padding: 0;
+}
+.doclabel {
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+}
+.docselect {
+  width: 260px;
+  max-width: 100%;
+}
+.pathblock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-head);
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
+}
+.dragtip {
+  max-width: 320px;
+  padding: 3px 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border: 1px dashed var(--holo-border-strong);
+  border-radius: 6px;
+  font-size: var(--fs-aux);
+}
+
+/* —— 办理记录：主分节 19 + 浅灰输入坞 + 时间线留白 —— */
+.activity-tab {
+  padding: 20px 22px;
+}
+.acthead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+.acthead h3 {
+  margin: 0;
+  font-size: var(--fs-section);
+  font-weight: var(--fw-section);
+  letter-spacing: -0.01em;
+  color: var(--text-head);
+}
+.acthead > .muted {
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+}
+.addact {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-card);
+}
+.addact .actkind {
+  width: 140px;
+  flex: none;
+}
+.addact textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  resize: vertical;
+  background: var(--surface);
+}
+
+/* —— 响应式：1024 两栏收窄，窄屏堆叠且不横向溢出 —— */
+@media (max-width: 1100px) {
+  .filetab .subgrid {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+}
+@media (max-width: 1000px) {
+  .detailgrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 720px) {
+  .fieldgrid {
+    grid-template-columns: 1fr;
+  }
+  .td-head h1 {
+    font-size: 22px;
+  }
+  .info,
+  .activity-tab {
+    padding: 16px;
+  }
   .addact {
     flex-wrap: wrap;
+  }
+  .addact .actkind {
+    width: 100%;
+  }
+  .addact textarea {
+    width: 100%;
   }
 }
 </style>

@@ -15,6 +15,8 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0009_perf_covering.sql"),
     include_str!("../migrations/0010_generated_copy.sql"),
     include_str!("../migrations/0011_physical_file_source.sql"),
+    include_str!("../migrations/0012_snapshot_pending.sql"),
+    include_str!("../migrations/0013_file_content_state.sql"),
 ];
 
 /// 打开磁盘数据库并完成迁移配置（生产路径由 lib.rs 传入）。

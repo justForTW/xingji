@@ -103,7 +103,17 @@ function toastText(): string {
 }
 
 function versionRow(wrapper: ReturnType<typeof mount>, label: string) {
-  return wrapper.findAll('tbody tr').find((r) => r.find('td .ver').text() === label)!
+  return wrapper.find(`.vpair[data-to-label="${label}"]`)
+}
+
+/** 右栏目标版本的操作按钮（详情 / 恢复 / 生成文件）。 */
+function versionOp(wrapper: ReturnType<typeof mount>, label: string): HTMLButtonElement {
+  const root = wrapper.element as HTMLElement
+  const btn = [...root.querySelectorAll<HTMLButtonElement>('.vops button')].find(
+    (b) => (b.textContent ?? '').trim() === label,
+  )
+  if (!btn) throw new Error(`版本操作按钮未找到：${label}`)
+  return btn
 }
 
 beforeEach(() => {
@@ -141,7 +151,7 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
     // 初始：W-026 / 报告文档
     expect(triggerText('任务')).toContain('W-026')
     expect(triggerText('逻辑文档')).toContain('关于AICoding技术侧推广方案的报告')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+    expect(wrapper.findAll('.vpair')).toHaveLength(4)
 
     // 任务搜索：按编号过滤，仅 W-029；选中后加载 task4 的文档（首文档 doc2）与版本
     const taskOpts = await searchOptions('任务', 'W-029')
@@ -151,7 +161,7 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
     await settle(8)
     expect(triggerText('任务')).toContain('W-029')
     expect(triggerText('逻辑文档')).toContain('大模型准入与管理指引')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(1) // doc2 仅 V1.0
+    expect(wrapper.findAll('.vpair')).toHaveLength(1) // doc2 仅 V1.0
 
     // 文档搜索：按标题过滤出 pptx 文档，选中后加载 2 个版本并重置对比默认值
     const docOpts = await searchOptions('逻辑文档', '培训')
@@ -160,7 +170,7 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
     docOpts[0].click()
     await settle(8)
     expect(triggerText('逻辑文档')).toContain('大模型准入培训材料（演示）')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.findAll('.vpair')).toHaveLength(2)
     expect(triggerText('对比基准版本')).toContain('V0.1')
     expect(triggerText('对比目标版本')).toContain('V1.0')
 
@@ -181,7 +191,8 @@ describe('VersionsPage 下拉替换 —— 任务 / 逻辑文档', () => {
     await settle()
     expect(triggerText('逻辑文档')).toBe('选择文档')
     expect(wrapper.find('.comparebar').exists()).toBe(false)
-    expect(wrapper.find('tbody').exists()).toBe(false)
+    expect(wrapper.findAll('.vpair')).toHaveLength(0)
+    expect(wrapper.find('.vdiff').exists()).toBe(false)
     expect(wrapper.text()).toContain('未选择逻辑文档')
   })
 
@@ -274,14 +285,16 @@ describe('VersionsPage 下拉替换 —— 对比基准 / 对比目标', () => {
     triggerEl('对比基准版本').click()
     await flushPromises()
 
-    // 行内 V0.2「对比」→ 基准 V0.1 / 目标 V0.2，弹窗与下拉显示同步
-    await versionRow(wrapper, 'V0.2')
-      .findAll('button')
-      .find((b) => b.text() === '对比')!
-      .trigger('click')
+    // 点选版本历史 V0.2 行 → 基准 V0.1 / 目标 V0.2，下拉与内联正文对比同步
+    await versionRow(wrapper, 'V0.2').trigger('click')
     await settle(4)
     expect(triggerText('对比基准版本')).toContain('V0.1')
     expect(triggerText('对比目标版本')).toContain('V0.2')
+    expect(wrapper.find('.vdiff').text()).toContain('V0.1 → V0.2')
+    expect(wrapper.find('.vdiff').text()).toContain('（附录）原始调研提纲待补充')
+    // 再点「对比」打开完整对比弹窗
+    await wrapper.find('.comparebar button.primary').trigger('click')
+    await settle(4)
     expect(document.querySelector('.dialog')?.textContent).toContain('版本对比 · V0.1 → V0.2')
   })
 })
@@ -324,7 +337,7 @@ describe('VersionsPage 下拉替换 —— 版本类型（标记关键版本）'
       note: null,
     })
     expect(document.querySelector('.dialog')).toBeNull()
-    expect(wrapper.findAll('tbody tr')).toHaveLength(5)
+    expect(wrapper.findAll('.vpair')).toHaveLength(5)
     expect(versionRow(wrapper, 'V2.0').text()).toContain('初稿')
     spy.mockRestore()
   })
@@ -337,11 +350,10 @@ describe('VersionsPage 下拉替换 —— 恢复方式（危险项）', () => {
     const versions = useVersionsStore()
     expect(versions.versions).toHaveLength(4)
 
-    // 打开 V0.3 的恢复弹窗
-    await versionRow(wrapper, 'V0.3')
-      .findAll('button')
-      .find((b) => b.text() === '恢复')!
-      .trigger('click')
+    // 选中 V0.3（V0.2 → V0.3）后，从右栏操作条打开恢复弹窗
+    await versionRow(wrapper, 'V0.3').trigger('click')
+    await settle(2)
+    versionOp(wrapper, '恢复').click()
     await settle(2)
     const dialog = dialogContaining('恢复历史版本')
     expect(dialog.querySelectorAll('select')).toHaveLength(0)
@@ -384,10 +396,9 @@ describe('VersionsPage 下拉替换 —— 恢复方式（危险项）', () => {
     expect(versions.versions.find((v) => v.restoredFrom === 3)?.isCurrent).toBe(true)
 
     // 再次恢复 V0.2：默认 save_as，无警告、确认按钮仍为 primary，提交 save_as
-    await versionRow(wrapper, 'V0.2')
-      .findAll('button')
-      .find((b) => b.text() === '恢复')!
-      .trigger('click')
+    await versionRow(wrapper, 'V0.2').trigger('click')
+    await settle(2)
+    versionOp(wrapper, '恢复').click()
     await settle(2)
     expect(triggerText('恢复方式')).toBe('另存为新版本（推荐）')
     expect(document.querySelector('.restore-warn')).toBeNull()
@@ -465,7 +476,7 @@ describe('VersionsPage 下拉替换 —— 合并源 / 合并目标', () => {
     expect(files.documents).toHaveLength(1)
     expect(files.documents[0].title).toBe('大模型准入与管理指引')
     expect(triggerText('逻辑文档')).toContain('大模型准入与管理指引')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(3) // 目标文档现有 1 + 并入 2 个版本
+    expect(wrapper.findAll('.vpair')).toHaveLength(3) // 目标文档现有 1 + 并入 2 个版本
     spy.mockRestore()
   })
 })

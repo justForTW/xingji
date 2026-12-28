@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AiChangeSummary, BizKind, Version, VersionDiff } from '@/api/types'
+import type { AiChangeSummary, BizKind, DiffBlock, SummaryStatus, Version, VersionDiff } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
 import { useFilesAutoRefresh } from '@/composables/useFilesAutoRefresh'
 import { useTasksStore } from '@/stores/tasks'
 import { useFilesStore } from '@/stores/files'
 import { useVersionsStore } from '@/stores/versions'
-import { formatSize, generateFileToast } from '@/lib/format'
+import { formatSize, generateFileToast, shortDate } from '@/lib/format'
 import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
-import VersionTable from '@/components/VersionTable.vue'
 import SummaryDetailModal from '@/components/SummaryDetailModal.vue'
 import VersionDiffModal from '@/components/VersionDiffModal.vue'
+import AiBeamCard from '@/components/AiBeamCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppModal from '@/components/AppModal.vue'
 import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
+import AppIcon from '@/components/AppIcon.vue'
 
 const BIZ_KINDS: BizKind[] = ['初稿', '修订稿', '汇报稿', '定稿', '自定义']
 const BIZ_KIND_OPTIONS: SelectOption[] = BIZ_KINDS.map((k) => ({ value: k, label: k }))
@@ -60,7 +61,7 @@ function scrollToFocusFile() {
   if (focusFileId.value == null) return
   void nextTick(() => {
     const el = document.querySelector(
-      `.vtable tbody tr[data-file-id="${focusFileId.value}"]`,
+      `.vpair[data-file-id="${focusFileId.value}"]`,
     ) as HTMLElement | null
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
   })
@@ -89,6 +90,60 @@ const summaryOpen = ref(false)
 const summaryDetail = ref<AiChangeSummary | null>(null)
 const summaryBusy = ref(false)
 
+// 05 流光边框：分析中 → 已完成 时保持 AiBeamCard 挂载 0.38s 淡出，淡出结束后再切回概览。
+const BEAM_FADE_MS = 380
+const beamHold = ref<Record<number, boolean>>({})
+const seenSummaryStatus = new Map<number, SummaryStatus>()
+const beamTimers = new Map<number, ReturnType<typeof setTimeout>>()
+
+function clearBeamTimer(id: number): void {
+  const t = beamTimers.get(id)
+  if (t != null) {
+    clearTimeout(t)
+    beamTimers.delete(id)
+  }
+}
+
+function releaseBeam(id: number): void {
+  clearBeamTimer(id)
+  if (beamHold.value[id]) {
+    const next = { ...beamHold.value }
+    delete next[id]
+    beamHold.value = next
+  }
+}
+
+function holdBeam(id: number): void {
+  if (!beamHold.value[id]) beamHold.value = { ...beamHold.value, [id]: true }
+  clearBeamTimer(id)
+  // 兜底：即使子组件未 emit done（如被异常卸载），淡出时长后也释放，避免卡在流光态。
+  beamTimers.set(
+    id,
+    setTimeout(() => releaseBeam(id), BEAM_FADE_MS + 260),
+  )
+}
+
+watch(
+  () => versionsStore.summaries.map((s) => `${s.id}:${s.status}`).join('|'),
+  () => {
+    const alive = new Set<number>()
+    for (const s of versionsStore.summaries) {
+      alive.add(s.id)
+      const prev = seenSummaryStatus.get(s.id)
+      seenSummaryStatus.set(s.id, s.status)
+      if (prev === '分析中' && s.status === '已完成') holdBeam(s.id)
+      else if (beamHold.value[s.id] && s.status !== '已完成') releaseBeam(s.id)
+    }
+    for (const id of [...seenSummaryStatus.keys()]) {
+      if (!alive.has(id)) {
+        seenSummaryStatus.delete(id)
+        releaseBeam(id)
+      }
+    }
+  },
+  { immediate: true },
+)
+
 // S5：版本对比（diff_versions）
 const compareFromId = ref<number | null>(null)
 const compareToId = ref<number | null>(null)
@@ -98,6 +153,8 @@ const compareError = ref('')
 const compareDiff = ref<VersionDiff | null>(null)
 const pendingVersionId = ref<number | null>(null)
 const pendingShowVersionId = ref<number | null>(null)
+// 自动内联 diff 的竞态令牌：只接受最后一次请求的结果。
+let diffReq = 0
 
 // S7：手动生成版本副本（原文件同目录；上一版副本移入「源目录/原文件名/」文件夹）
 const generatingId = ref<number | null>(null)
@@ -192,6 +249,91 @@ function closeDetail(): void {
 
 const docFiles = computed(() => filesStore.files.filter((f) => f.documentId === documentId.value))
 
+function kindLabel(v: Version): string {
+  if (v.kind === 'snapshot') return '快照'
+  return v.bizKind ?? '业务稿'
+}
+
+function summaryStatusClass(s: SummaryStatus): string {
+  if (s === '失败') return 'urgent'
+  if (s === '跳过') return 'cancel'
+  if (s === '分析中') return 'high'
+  if (s === '待处理') return 'normal'
+  return 'add'
+}
+
+const currentTask = computed(() => tasksStore.tasks.find((t) => t.id === taskId.value) ?? null)
+const docTitle = computed(() => filesStore.documents.find((d) => d.id === documentId.value)?.title ?? '')
+
+/** 右栏当前目标版本：由「对比目标版本」驱动；单版本文档回退到唯一版本。 */
+const targetVersion = computed<Version | null>(
+  () => versionsStore.versions.find((v) => v.id === compareToId.value) ?? versionsStore.versions[0] ?? null,
+)
+/** 目标版本在版本链中的相邻前一版（按时间倒序的下一项）；最早版本为 null。 */
+const prevVersion = computed<Version | null>(() => {
+  const t = targetVersion.value
+  if (!t) return null
+  const i = versionsStore.versions.findIndex((v) => v.id === t.id)
+  return i >= 0 && i + 1 < versionsStore.versions.length ? versionsStore.versions[i + 1] : null
+})
+/** 对比基准版本对象（用于「就此修改提问」与标签）。 */
+const fromVersion = computed<Version | null>(
+  () => versionsStore.versions.find((v) => v.id === compareFromId.value) ?? null,
+)
+/** 左栏版本历史：每个目标版本一行（有前一版时展示「前一版 → 目标版」，最早版本单行）。 */
+const historyRows = computed(() =>
+  versionsStore.versions.map((v, i) => ({
+    version: v,
+    prev: versionsStore.versions[i + 1] ?? null,
+    isLatest: i === 0,
+  })),
+)
+/** 当前所选版本对的 AI 变更总结（按 fromVersionId + toVersionId 精确关联）。 */
+const targetSummary = computed<AiChangeSummary | null>(() => {
+  const from = compareFromId.value
+  const to = compareToId.value
+  if (from == null || to == null || from === to) return null
+  return (
+    versionsStore.summaries.find((s) => s.fromVersionId === from && s.toVersionId === to) ?? null
+  )
+})
+/** AI 修改总结标题里的版本对：优先所选基准版本，否则目标版本的相邻前一版。 */
+const summaryPairFrom = computed<Version | null>(() => fromVersion.value ?? prevVersion.value)
+const diffStats = computed(() => {
+  const s = { added: 0, deleted: 0, modified: 0, unchanged: 0 }
+  for (const b of compareDiff.value?.blocks ?? []) s[b.type] += 1
+  return s
+})
+const changedBlocks = computed<DiffBlock[]>(
+  () => (compareDiff.value?.blocks ?? []).filter((b) => b.type !== 'unchanged'),
+)
+const changedTotal = computed(() => diffStats.value.added + diffStats.value.deleted + diffStats.value.modified)
+
+const canCompare = computed(
+  () =>
+    compareFromId.value != null &&
+    compareToId.value != null &&
+    compareFromId.value !== compareToId.value,
+)
+const canAskAbout = computed(
+  () => canCompare.value && taskId.value != null && documentId.value != null && docTitle.value !== '',
+)
+
+const compareVersionOptions = computed<SelectOption[]>(() =>
+  versionsStore.versions.map((v) => {
+    const kind = kindLabel(v)
+    return {
+      value: v.id,
+      label: `${v.label ?? `#${v.id}`}（${kind}）`,
+      description: [v.createdAt, v.note].filter(Boolean).join(' · '),
+      meta: v.isCurrent ? '当前' : undefined,
+      dot: v.isCurrent ? 'var(--success)' : undefined,
+      icon: v.isCurrent ? undefined : 'report',
+      keywords: [v.label ?? '', kind, v.note ?? '', v.createdAt],
+    }
+  }),
+)
+
 /** 任务选择：可搜索；label 带任务编号，副文案展示状态/优先级/截止。 */
 const taskOptions = computed<SelectOption[]>(() =>
   tasksStore.tasks.map((t) => ({
@@ -219,22 +361,6 @@ const documentOptions = computed<SelectOption[]>(() => {
     })),
   ]
 })
-
-/** 对比版本选择：可搜索；当前版本带状态点与「当前」标识，类型/说明可作为搜索关键词。 */
-const compareVersionOptions = computed<SelectOption[]>(() =>
-  versionsStore.versions.map((v) => {
-    const kindLabel = v.bizKind ?? (v.kind === 'snapshot' ? '快照' : '业务稿')
-    return {
-      value: v.id,
-      label: `${v.label ?? `#${v.id}`}（${kindLabel}）`,
-      description: [v.createdAt, v.note].filter(Boolean).join(' · '),
-      meta: v.isCurrent ? '当前' : undefined,
-      dot: v.isCurrent ? 'var(--success)' : undefined,
-      icon: v.isCurrent ? undefined : 'report',
-      keywords: [v.label ?? '', kindLabel, v.note ?? '', v.createdAt],
-    }
-  }),
-)
 
 /** 合并源 / 目标文档选择：可搜索；同名文档由 confirmMerge 校验拦截（不能合并到自身）。 */
 const mergeDocumentOptions = computed<SelectOption[]>(() =>
@@ -275,6 +401,8 @@ onMounted(async () => {
 onUnmounted(() => {
   versionsStore.unsubscribeSummaries()
   cancelJelly()
+  for (const t of beamTimers.values()) clearTimeout(t)
+  beamTimers.clear()
 })
 
 async function onSummaryTerminal() {
@@ -297,7 +425,10 @@ async function refreshSummaryDetail(id: number) {
 watch(taskId, async (id) => {
   documentId.value = null
   compareOpen.value = false
+  diffReq += 1
   compareDiff.value = null
+  compareError.value = ''
+  compareBusy.value = false
   clearFocusFile()
   const wantDoc = pendingDocId.value
   const wantFile = pendingFileId.value
@@ -306,6 +437,8 @@ watch(taskId, async (id) => {
   if (id == null) {
     filesStore.clear()
     versionsStore.clear()
+    compareFromId.value = null
+    compareToId.value = null
     return
   }
   await Promise.all([
@@ -363,6 +496,11 @@ watch(
 
 watch(documentId, async (id) => {
   if (focusDocId.value != null && id !== focusDocId.value) clearFocusFile()
+  compareOpen.value = false
+  diffReq += 1
+  compareDiff.value = null
+  compareError.value = ''
+  compareBusy.value = false
   if (id != null) {
     await versionsStore.fetchVersions({ documentId: id })
     await versionsStore.fetchSummaries(id)
@@ -370,8 +508,13 @@ watch(documentId, async (id) => {
     if (showId != null) {
       pendingShowVersionId.value = null
       const v = versionsStore.versions.find((x) => x.id === showId)
-      if (v) showDetail(v)
-      else toast('目标版本不存在或已变更', 'info')
+      if (v) {
+        // 深链 versionId：右栏对应该版本 → 其相邻前一版
+        const idx = versionsStore.versions.findIndex((x) => x.id === v.id)
+        compareToId.value = v.id
+        compareFromId.value = versionsStore.versions[idx + 1]?.id ?? null
+        showDetail(v)
+      } else toast('目标版本不存在或已变更', 'info')
     }
     // 文件不在当前文档的版本链中时不显示定位标识
     if (focusFileId.value != null && !versionsStore.versions.some((v) => v.fileId === focusFileId.value)) {
@@ -379,6 +522,9 @@ watch(documentId, async (id) => {
     } else {
       scrollToFocusFile()
     }
+  } else {
+    compareFromId.value = null
+    compareToId.value = null
   }
 })
 
@@ -416,6 +562,24 @@ function versionLabelOf(id: number | null): string {
   return v ? (v.label ?? `#${v.id}`) : `#${id}`
 }
 
+/** 拉取 diff（内联正文对比与完整对比弹窗共用）；只接受最后一次请求结果。 */
+async function loadCompareDiff(fromId: number, toId: number) {
+  const token = ++diffReq
+  compareBusy.value = true
+  compareError.value = ''
+  try {
+    const d = await client.diff_versions(fromId, toId)
+    if (token === diffReq) compareDiff.value = d
+  } catch (e) {
+    if (token === diffReq) {
+      compareDiff.value = null
+      compareError.value = errorMessage(e)
+    }
+  } finally {
+    if (token === diffReq) compareBusy.value = false
+  }
+}
+
 async function runCompare() {
   const fromId = compareFromId.value
   const toId = compareToId.value
@@ -428,22 +592,40 @@ async function runCompare() {
     return
   }
   compareOpen.value = true
-  compareBusy.value = true
-  compareError.value = ''
-  compareDiff.value = null
-  try {
-    compareDiff.value = await client.diff_versions(fromId, toId)
-  } catch (e) {
-    compareError.value = errorMessage(e)
-  } finally {
-    compareBusy.value = false
-  }
+  await loadCompareDiff(fromId, toId)
 }
 
-function compareFromTable(base: Version, target: Version) {
-  compareFromId.value = base.id
-  compareToId.value = target.id
-  void runCompare()
+// 选择版本对/版本行即可驱动右栏：自动加载内联正文对比（两个版本不同且均已选择时）。
+watch([compareFromId, compareToId], ([from, to]) => {
+  if (from != null && to != null && from !== to) {
+    void loadCompareDiff(from, to)
+  } else {
+    diffReq += 1
+    compareDiff.value = null
+    compareError.value = ''
+    compareBusy.value = false
+  }
+})
+
+/** 点选版本历史行：目标版本 = 该版本，基准版本 = 版本链中的相邻前一版（最早版本无基准）。 */
+function selectVersion(v: Version) {
+  const i = versionsStore.versions.findIndex((x) => x.id === v.id)
+  if (i < 0) return
+  compareToId.value = v.id
+  compareFromId.value = versionsStore.versions[i + 1]?.id ?? null
+}
+
+function diffTypeLabel(t: DiffBlock['type']): string {
+  switch (t) {
+    case 'added':
+      return '新增'
+    case 'deleted':
+      return '删除'
+    case 'modified':
+      return '修改'
+    default:
+      return '未变更'
+  }
 }
 
 /** 二进制版本：用本地默认应用分别打开基准 / 目标版本（open_path）。 */
@@ -667,6 +849,35 @@ function askAi() {
   router.push({ name: 'chat', query })
 }
 
+/** 右栏「生成摘要」：对当前选中的版本对发起 AI 变更分析。 */
+async function onStartAnalysis() {
+  const v = targetVersion.value
+  const p = fromVersion.value ?? prevVersion.value
+  if (!v || !p || p.id === v.id) return
+  await onGenerateSummary(v, p)
+}
+
+/** 返回关联任务详情。 */
+function openTask() {
+  if (taskId.value == null) return
+  router.push({ name: 'task', params: { id: String(taskId.value) } })
+}
+
+/** 就此修改提问：把当前文档 + 版本对带入 AI 对话（ChatPage 支持 ask 预填）。 */
+function askAboutChange() {
+  if (taskId.value == null || documentId.value == null) return
+  const from = fromVersion.value
+  const to = targetVersion.value
+  if (!from || !to || from.id === to.id) return
+  const fromLabel = from.label ?? `#${from.id}`
+  const toLabel = to.label ?? `#${to.id}`
+  const ask = `关于「${docTitle.value}」${fromLabel}→${toLabel} 的修改：请解释重点变化、影响与风险`
+  router.push({
+    name: 'chat',
+    query: { ask, taskId: String(taskId.value), documentId: String(documentId.value) },
+  })
+}
+
 /** S6：自动版本/文件变化 → 刷新文档列表与当前文档版本（事件 + 8s 轮询兜底；保留选中文档）。 */
 async function refreshVersionsAuto() {
   const id = taskId.value
@@ -780,129 +991,427 @@ async function refreshAfterDocChange(keepDocId: number) {
 </script>
 
 <template>
-  <div class="heading">
+  <div class="heading vheading">
     <div>
       <h1>版本中心</h1>
-      <p>追溯文档演变、识别关键稿件并恢复历史内容</p>
+      <p>选择相邻版本，核对修改的内容与依据。</p>
     </div>
     <div class="heading-actions">
-      <button type="button" :disabled="taskId == null" @click="askAi">AI 对话</button>
-      <button class="primary" :disabled="documentId == null" @click="openMark">＋ 标记关键版本</button>
-    </div>
-  </div>
-
-  <div class="toolbar panel" style="margin-bottom:12px">
-    <label class="muted" for="versions-task-select">任务</label>
-    <AppSelect
-      id="versions-task-select"
-      v-model="taskId"
-      class="task-select"
-      :options="taskOptions"
-      searchable
-      aria-label="任务"
-      search-placeholder="搜索任务编号或名称…"
-      placeholder="选择任务"
-      empty-text="暂无可选任务"
-      empty-hint="请先在工作台创建任务，再回到版本中心。"
-      :panel-width="340"
-      :max-height="320"
-    />
-    <label class="muted" for="versions-doc-select">逻辑文档</label>
-    <AppSelect
-      id="versions-doc-select"
-      v-model="documentId"
-      class="doc-select"
-      :options="documentOptions"
-      searchable
-      aria-label="逻辑文档"
-      search-placeholder="搜索文档标题…"
-      placeholder="选择文档"
-      empty-text="暂无可选文档"
-      empty-hint="当前任务还没有逻辑文档；可以先去文件中心，把相关材料归组为逻辑文档。"
-      :panel-width="330"
-      :max-height="320"
-    />
-    <div class="spacer"></div>
-    <button :disabled="filesStore.documents.length < 2" @click="openMerge">合并文档…</button>
-    <button :disabled="documentId == null" @click="openSplit">拆分文档…</button>
-  </div>
-
-  <div class="panel">
-    <div v-if="documentId != null" class="docheader">
-      <b>{{ filesStore.documents.find((d) => d.id === documentId)?.title ?? '' }}</b>
-      <small class="muted">关联任务 W-026 · 逻辑文档组</small>
-      <span v-if="focusFileId != null" class="focus-file" :title="`来自文件：${focusFileName}`">
-        <span class="focus-dot" aria-hidden="true"></span>文件：{{ focusFileName }}
-        <button type="button" class="focus-clear" aria-label="取消文件定位" @click="clearFocusFile">×</button>
-      </span>
-    </div>
-    <div v-if="documentId != null" class="comparebar">
-      <b>版本对比</b>
-      <template v-if="versionsStore.versions.length >= 2">
-        <AppSelect
-          v-model="compareFromId"
-          class="version-select"
-          :options="compareVersionOptions"
-          searchable
-          aria-label="对比基准版本"
-          search-placeholder="搜索版本号、类型或说明…"
-          placeholder="选择基准版本"
-          empty-text="暂无可选版本"
-          :panel-width="300"
-          :max-height="320"
-        />
-        <span class="muted">→</span>
-        <AppSelect
-          v-model="compareToId"
-          class="version-select"
-          :options="compareVersionOptions"
-          searchable
-          aria-label="对比目标版本"
-          search-placeholder="搜索版本号、类型或说明…"
-          placeholder="选择目标版本"
-          empty-text="暂无可选版本"
-          :panel-width="300"
-          :max-height="320"
-        />
-        <button
-          type="button"
-          class="primary"
-          :disabled="compareBusy || compareFromId == null || compareToId == null || compareFromId === compareToId"
-          @click="runCompare"
-        >
-          {{ compareBusy ? '对比中…' : '对比' }}
-        </button>
-        <small class="muted">段落增删改高亮；二进制文件显示元数据差异并可用本地工具分别打开</small>
-      </template>
-      <small v-else class="muted">当前文档不足两个版本，标记关键版本后可进行对比。</small>
-    </div>
-    <VersionTable
-      v-if="documentId != null"
-      :versions="versionsStore.versions"
-      :summaries="versionsStore.summaries"
-      :generating-id="generatingId"
-      @detail="showDetail"
-      @restore="askRestore"
-      @view-summary="onViewSummary"
-      @retry-summary="onRetrySummary"
-      @generate-summary="onGenerateSummary"
-      @cancel-summary="onCancelSummary"
-      @compare="compareFromTable"
-      @generate-file="onGenerateFile"
-    />
-    <EmptyState
-      v-else-if="filesStore.documents.length === 0 || documentId == null"
-      :title="filesStore.documents.length === 0 ? '当前任务暂无逻辑文档' : '未选择逻辑文档'"
-      :hint="
-        filesStore.documents.length === 0
-          ? '前往文件中心将材料归组为逻辑文档'
-          : '请在上方「逻辑文档」中选择一个文档，查看版本历史与对比'
-      "
-    >
-      <button v-if="filesStore.documents.length === 0" class="ghost" style="margin-top:12px" @click="gotoFiles">
-        前往文件中心
+      <button type="button" :disabled="documentId == null" @click="openMark">＋ 标记关键版本</button>
+      <button
+        type="button"
+        class="primary"
+        :disabled="!canAskAbout"
+        :title="canAskAbout ? '带入当前版本对到 AI 对话' : '请选择两个不同的版本'"
+        @click="askAboutChange"
+      >
+        <AppIcon name="sparkles" :size="15" />
+        就此修改提问
       </button>
-    </EmptyState>
+    </div>
+  </div>
+
+  <div v-if="taskId == null" class="panel vempty">
+    <EmptyState title="暂无可选任务" hint="请先在工作台创建任务，再回到版本中心。" />
+  </div>
+
+  <div v-else class="vsplit">
+    <!-- 左栏：任务/文档上下文 + 文档列表 + 版本历史（点选驱动右栏） -->
+    <aside class="vside">
+      <section class="panel vcontext">
+        <div class="vside-title">
+          <AppIcon name="list" :size="15" />
+          <span>任务与文档</span>
+        </div>
+        <div class="vfield">
+          <label class="vfield-label" for="versions-task-select">任务</label>
+          <AppSelect
+            id="versions-task-select"
+            v-model="taskId"
+            class="task-select"
+            :options="taskOptions"
+            searchable
+            aria-label="任务"
+            search-placeholder="搜索任务编号或名称…"
+            placeholder="选择任务"
+            empty-text="暂无可选任务"
+            empty-hint="请先在工作台创建任务，再回到版本中心。"
+            :panel-width="340"
+            :max-height="320"
+          />
+        </div>
+        <div class="vfield">
+          <label class="vfield-label" for="versions-doc-select">逻辑文档</label>
+          <AppSelect
+            id="versions-doc-select"
+            v-model="documentId"
+            class="doc-select"
+            :options="documentOptions"
+            searchable
+            aria-label="逻辑文档"
+            search-placeholder="搜索文档标题…"
+            placeholder="选择文档"
+            empty-text="暂无可选文档"
+            empty-hint="当前任务还没有逻辑文档；可以先去文件中心，把相关材料归组为逻辑文档。"
+            :panel-width="330"
+            :max-height="320"
+          />
+        </div>
+        <div class="vcontext-actions">
+          <button type="button" :disabled="filesStore.documents.length < 2" @click="openMerge">合并文档…</button>
+          <button type="button" :disabled="documentId == null" @click="openSplit">拆分文档…</button>
+        </div>
+      </section>
+
+      <section v-if="filesStore.documents.length" class="panel vdocs">
+        <div class="vside-title">
+          <span>文档</span>
+          <small class="vside-count">{{ filesStore.documents.length }}</small>
+        </div>
+        <div class="doclist">
+          <button
+            v-for="d in filesStore.documents"
+            :key="d.id"
+            type="button"
+            class="docitem"
+            :class="{ on: d.id === documentId }"
+            :data-doc-id="d.id"
+            :aria-current="d.id === documentId ? 'true' : undefined"
+            @click="documentId = d.id"
+          >
+            <span class="docico" aria-hidden="true"><AppIcon name="file-text" :size="15" /></span>
+            <span class="docmain">
+              <b :title="d.title">{{ d.title }}</b>
+              <small>{{ currentTask?.code ?? '—' }} · {{ d.versionCount }} 个版本</small>
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <section v-if="documentId != null" class="panel vhistory">
+        <div class="vside-title">
+          <AppIcon name="git-compare-arrows" :size="14" />
+          <span>版本历史</span>
+          <small class="vside-hint">选择要比较的版本</small>
+        </div>
+        <div v-if="historyRows.length === 0" class="vhist-empty muted">暂无版本，点击「标记关键版本」创建首个版本</div>
+        <div v-else class="histlist">
+          <button
+            v-for="row in historyRows"
+            :key="row.version.id"
+            type="button"
+            class="vpair"
+            :class="{ on: row.version.id === compareToId }"
+            :aria-pressed="row.version.id === compareToId ? 'true' : 'false'"
+            :data-version-id="row.version.id"
+            :data-to-label="row.version.label ?? `#${row.version.id}`"
+            :data-from-label="row.prev?.label ?? ''"
+            :data-file-id="row.version.fileId ?? undefined"
+            :title="row.prev ? `对比 ${row.prev.label ?? `#${row.prev.id}`} → ${row.version.label ?? `#${row.version.id}`}` : '最早版本'"
+            @click="selectVersion(row.version)"
+          >
+            <span class="pair-icon" aria-hidden="true"><AppIcon name="git-compare-arrows" :size="15" /></span>
+            <span class="pair-main">
+              <span class="pair-line">
+                <template v-if="row.prev">
+                  <b class="pair-from">{{ row.prev.label ?? `#${row.prev.id}` }}</b>
+                  <span class="pair-arrow" aria-hidden="true">→</span>
+                </template>
+                <b class="pair-to">{{ row.version.label ?? `#${row.version.id}` }}</b>
+                <span v-if="row.isLatest" class="pair-latest">最新</span>
+                <span v-if="row.version.isCurrent" class="pair-cur">当前</span>
+                <span v-if="row.version.protected" class="tag keytag">关键</span>
+              </span>
+              <span class="pair-meta">
+                {{ kindLabel(row.version) }} · {{ shortDate(row.version.createdAt) }}
+                <template v-if="!row.prev"> · 最早版本</template>
+              </span>
+            </span>
+          </button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- 右栏：文档信息 + AI 修改总结 + 正文红绿对比 + 操作 -->
+    <section class="vmain">
+      <article v-if="documentId != null" class="panel vcontent">
+        <header class="docheader">
+          <div class="vtitleline">
+            <h2 class="vdoctitle" :title="docTitle">{{ docTitle || '未命名文档' }}</h2>
+            <div class="vbadges">
+              <span v-if="targetVersion?.isCurrent" class="tag">当前</span>
+              <span v-if="targetVersion?.protected" class="tag key">★ 关键</span>
+            </div>
+          </div>
+          <div class="docmeta">
+            <span v-if="currentTask" class="taskref" :title="currentTask.title">
+              <AppIcon name="task" :size="13" />
+              <b>{{ currentTask.code }}</b>
+              <span class="tasktitle">{{ currentTask.title }}</span>
+            </span>
+            <template v-if="targetVersion">
+              <span class="metasep" aria-hidden="true">/</span>
+              <span class="verchip">{{ targetVersion.label ?? `#${targetVersion.id}` }} · {{ kindLabel(targetVersion) }}</span>
+              <span class="metadate">{{ shortDate(targetVersion.createdAt) }}</span>
+            </template>
+            <span v-if="focusFileId != null" class="focus-file" :title="`来自文件：${focusFileName}`">
+              <span class="focus-dot" aria-hidden="true"></span>文件：{{ focusFileName }}
+              <button type="button" class="focus-clear" aria-label="取消文件定位" @click="clearFocusFile">×</button>
+            </span>
+          </div>
+          <p class="vnote">
+            <span class="vnote-label">修改说明</span>
+            <span class="vnote-text">{{ targetVersion?.note ?? '—' }}</span>
+          </p>
+          <div v-if="targetVersion" class="vops">
+            <button type="button" @click="showDetail(targetVersion)">详情</button>
+            <button type="button" @click="askRestore(targetVersion)">恢复</button>
+            <button
+              type="button"
+              class="vop-gen"
+              :disabled="!prevVersion || generatingId != null"
+              :title="
+                !prevVersion
+                  ? '该版本没有上一版本，无需生成文件'
+                  : `按该版本内容生成副本文件到源文件目录（${targetVersion.label ?? `v${targetVersion.id}`}）；上一版本副本将移入「原文件名」文件夹`
+              "
+              @click="onGenerateFile(targetVersion)"
+            >
+              {{ generatingId === targetVersion.id ? '生成中…' : '生成文件' }}
+            </button>
+            <span class="vops-hint">针对 {{ targetVersion.label ?? `#${targetVersion.id}` }} 的操作</span>
+          </div>
+        </header>
+
+        <!-- AI 修改总结（teal 浅底；保留流光/失败重试/开始分析/取消/查看变更） -->
+        <section class="vai" aria-labelledby="vai-title">
+          <div class="vai-head">
+            <span class="vai-spark" aria-hidden="true"><AppIcon name="sparkles" :size="15" /></span>
+            <h3 id="vai-title">AI 修改总结</h3>
+            <span v-if="targetVersion && summaryPairFrom" class="vai-range">
+              {{ summaryPairFrom.label ?? `#${summaryPairFrom.id}` }} → {{ targetVersion.label ?? `#${targetVersion.id}` }}
+            </span>
+            <span
+              v-if="targetSummary"
+              class="tag vai-status"
+              :class="summaryStatusClass(targetSummary.status)"
+            >{{ targetSummary.status }}</span>
+          </div>
+          <div class="vai-body">
+            <template v-if="!targetVersion">
+              <span class="muted">加载版本中…</span>
+            </template>
+            <template v-else-if="!prevVersion">
+              <span class="muted">无前一版本</span>
+            </template>
+            <template v-else-if="targetSummary">
+              <template v-if="targetSummary.status === '分析中' || beamHold[targetSummary.id]">
+                <AiBeamCard
+                  :summary="targetSummary"
+                  @view-summary="onViewSummary"
+                  @cancel-summary="onCancelSummary"
+                  @done="releaseBeam(targetSummary.id)"
+                />
+              </template>
+              <template v-else-if="targetSummary.status === '已完成'">
+                <p class="vai-overview">{{ targetSummary.summaryJson?.overview ?? '已完成' }}</p>
+                <div class="vai-actions">
+                  <button type="button" class="vai-link" @click="onViewSummary(targetSummary.id)">查看变更</button>
+                </div>
+              </template>
+              <template v-else-if="targetSummary.status === '失败'">
+                <span class="tag urgent">失败</span>
+                <span class="vai-error">{{ targetSummary.error || '分析失败' }}</span>
+                <button type="button" class="vai-link" :disabled="summaryBusy" @click="onRetrySummary(targetSummary)">重试</button>
+              </template>
+              <template v-else-if="targetSummary.status === '待处理'">
+                <span class="tag">待处理</span>
+                <span class="muted vai-error">该版本对尚未分析</span>
+                <button type="button" class="vai-link" :disabled="summaryBusy" @click="onRetrySummary(targetSummary)">开始分析</button>
+              </template>
+              <template v-else>
+                <span class="tag cancel">跳过</span>
+                <span class="vai-error">{{ targetSummary.error || '已跳过' }}</span>
+                <button type="button" class="vai-link" :disabled="summaryBusy" @click="onRetrySummary(targetSummary)">重新生成</button>
+              </template>
+            </template>
+            <template v-else>
+              <span class="muted">未生成</span>
+              <button
+                type="button"
+                class="vai-link"
+                :disabled="summaryBusy || !(fromVersion || prevVersion)"
+                @click="onStartAnalysis"
+              >生成摘要</button>
+            </template>
+          </div>
+        </section>
+
+        <!-- 版本对比选择（保留 AppSelect aria-label 与 .comparebar + button.primary） -->
+        <div class="comparebar">
+          <b>版本对比</b>
+          <template v-if="versionsStore.versions.length >= 2">
+            <AppSelect
+              v-model="compareFromId"
+              class="version-select"
+              :options="compareVersionOptions"
+              searchable
+              aria-label="对比基准版本"
+              search-placeholder="搜索版本号、类型或说明…"
+              placeholder="选择基准版本"
+              empty-text="暂无可选版本"
+              :panel-width="300"
+              :max-height="320"
+            />
+            <span class="muted" aria-hidden="true">→</span>
+            <AppSelect
+              v-model="compareToId"
+              class="version-select"
+              :options="compareVersionOptions"
+              searchable
+              aria-label="对比目标版本"
+              search-placeholder="搜索版本号、类型或说明…"
+              placeholder="选择目标版本"
+              empty-text="暂无可选版本"
+              :panel-width="300"
+              :max-height="320"
+            />
+            <button
+              type="button"
+              class="primary"
+              :disabled="!canCompare || compareBusy"
+              @click="runCompare"
+            >
+              {{ compareBusy ? '对比中…' : '对比' }}
+            </button>
+            <small class="muted compare-hint">点击左侧版本历史可快速切换；段落增删改高亮</small>
+          </template>
+          <small v-else class="muted">当前文档不足两个版本，标记关键版本后可进行对比。</small>
+        </div>
+
+        <!-- 正文对比：修改前红底红字 / 修改后绿底绿字，并排成对 -->
+        <section class="vdiff" aria-labelledby="vdiff-title">
+          <div class="vdiff-head">
+            <h3 id="vdiff-title">正文对比</h3>
+            <span v-if="compareDiff && compareDiff.kind === 'text'" class="vdiff-total">{{ changedTotal }} 处修改</span>
+            <span v-if="compareFromId != null && compareToId != null && compareFromId !== compareToId" class="vdiff-range">
+              {{ versionLabelOf(compareFromId) }} → {{ versionLabelOf(compareToId) }}
+            </span>
+            <span v-if="compareDiff && compareDiff.kind === 'text'" class="vdiff-legend">
+              <span class="lg"><i class="swatch old" aria-hidden="true"></i>修改前</span>
+              <span class="lg"><i class="swatch new" aria-hidden="true"></i>修改后</span>
+            </span>
+          </div>
+
+          <template v-if="versionsStore.versions.length < 2">
+            <div class="vdiff-state muted">当前文档不足两个版本，暂无正文可对比。标记关键版本后可在此查看红绿差异。</div>
+          </template>
+          <template v-else>
+            <div v-if="compareBusy" class="vdiff-state muted" role="status">正在解析差异…</div>
+            <div v-else-if="compareError" class="notice warn">{{ compareError }}</div>
+            <template v-else-if="compareDiff">
+              <!-- 二进制：仅元数据差异，完整元数据在「对比」弹窗 / 本地打开 -->
+              <template v-if="compareDiff.kind === 'binary'">
+                <div class="vdiff-binary">
+                  <span class="tag high">二进制文件 · 仅元数据差异</span>
+                  <p class="muted">
+                    二进制文件（如 PPTX / XLSX / PDF 等）不做段落级文本对比；可查看元数据差异，或用本地默认应用分别打开两版本。
+                  </p>
+                  <div class="vdiff-binary-actions">
+                    <button type="button" class="primary" @click="runCompare">查看元数据差异</button>
+                    <button type="button" @click="openLocalVersion('from')">用本地工具打开 {{ versionLabelOf(compareFromId) }}</button>
+                    <button type="button" @click="openLocalVersion('to')">用本地工具打开 {{ versionLabelOf(compareToId) }}</button>
+                  </div>
+                </div>
+              </template>
+              <template v-else>
+                <div class="vdiff-stats">
+                  <span class="count add">＋ 新增 {{ diffStats.added }}</span>
+                  <span class="count del">− 删除 {{ diffStats.deleted }}</span>
+                  <span class="count mod">~ 修改 {{ diffStats.modified }}</span>
+                  <span class="count muted">未变 {{ diffStats.unchanged }}</span>
+                </div>
+                <div v-if="changedBlocks.length === 0" class="vdiff-state muted">
+                  两版本内容一致，或均无正文段落。
+                </div>
+                <div v-else class="diff-list">
+                  <div
+                    v-for="(b, i) in changedBlocks"
+                    :key="i"
+                    class="diff-pair"
+                    :class="b.type"
+                    :data-diff-type="b.type"
+                  >
+                    <div class="diff-loc">
+                      <span class="diff-badge" :class="b.type">{{ diffTypeLabel(b.type) }}</span>
+                      <small class="muted">{{ b.locator }}</small>
+                    </div>
+                    <div v-if="b.type === 'modified'" class="diff-cols">
+                      <div class="diff-side old">
+                        <small>修改前 · {{ versionLabelOf(compareFromId) }}</small>
+                        <del class="diff-text old diff-old">{{ b.oldText }}</del>
+                      </div>
+                      <div class="diff-side new">
+                        <small>修改后 · {{ versionLabelOf(compareToId) }}</small>
+                        <ins class="diff-text new diff-new">{{ b.newText }}</ins>
+                      </div>
+                    </div>
+                    <div v-else-if="b.type === 'deleted'" class="diff-cols">
+                      <div class="diff-side old">
+                        <small>修改前 · {{ versionLabelOf(compareFromId) }}</small>
+                        <del class="diff-text old diff-old">{{ b.text }}</del>
+                      </div>
+                      <div class="diff-side placeholder">
+                        <small>修改后 · {{ versionLabelOf(compareToId) }}</small>
+                        <span class="muted">该段已删除</span>
+                      </div>
+                    </div>
+                    <div v-else class="diff-cols">
+                      <div class="diff-side placeholder">
+                        <small>修改前 · {{ versionLabelOf(compareFromId) }}</small>
+                        <span class="muted">新增段落</span>
+                      </div>
+                      <div class="diff-side new">
+                        <small>修改后 · {{ versionLabelOf(compareToId) }}</small>
+                        <ins class="diff-text new diff-new">{{ b.text }}</ins>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </template>
+            <div v-else class="vdiff-state muted">选择两个不同版本后自动生成正文对比。</div>
+          </template>
+        </section>
+
+        <div class="vfoot">
+          <button type="button" @click="openTask">
+            <AppIcon name="square-check-big" :size="15" />
+            查看关联任务
+          </button>
+          <button type="button" class="ghost" :disabled="taskId == null" @click="askAi">
+            <AppIcon name="message-square" :size="15" />
+            AI 对话
+          </button>
+          <span class="vfoot-hint muted">在任务上下文中继续核对修改依据</span>
+        </div>
+      </article>
+
+      <div v-else class="panel vempty">
+        <EmptyState
+          :title="filesStore.documents.length === 0 ? '当前任务暂无逻辑文档' : '未选择逻辑文档'"
+          :hint="
+            filesStore.documents.length === 0
+              ? '前往文件中心将材料归组为逻辑文档'
+              : '请在上方「逻辑文档」中选择一个文档，查看版本历史与对比'
+          "
+        >
+          <button v-if="filesStore.documents.length === 0" class="ghost" style="margin-top: 12px" @click="gotoFiles">
+            前往文件中心
+          </button>
+        </EmptyState>
+      </div>
+    </section>
   </div>
 
   <AppModal :open="markOpen" title="标记关键版本" @close="markOpen = false">
@@ -927,7 +1436,7 @@ async function refreshAfterDocChange(keepDocId: number) {
         版本说明
         <textarea v-model="markForm.note" rows="3" placeholder="描述本次版本的关键变化"></textarea>
       </label>
-      <div v-if="markError" class="wide notice" style="background:var(--danger-tint); color:var(--danger-bright)">{{ markError }}</div>
+      <div v-if="markError" class="wide notice" style="background: var(--danger-subtle); color: var(--danger-emphasis)">{{ markError }}</div>
     </div>
     <template #actions>
       <button type="button" class="primary" @click="submitMark">保存版本</button>
@@ -965,13 +1474,6 @@ async function refreshAfterDocChange(keepDocId: number) {
               @click="toggleKey"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <defs>
-                  <linearGradient id="jellyStarGrad" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0" stop-color="#fde68a" />
-                    <stop offset="0.45" stop-color="#fbbf24" />
-                    <stop offset="1" stop-color="#f59e0b" />
-                  </linearGradient>
-                </defs>
                 <path d="M12 2.6l2.86 5.9 6.5.9-4.73 4.57 1.16 6.47L12 17.36l-5.79 3.08 1.16-6.47L2.64 9.4l6.5-.9z" />
               </svg>
             </button>
@@ -1002,7 +1504,9 @@ async function refreshAfterDocChange(keepDocId: number) {
 
   <AppModal :open="restoreOpen" title="恢复历史版本" @close="restoreOpen = false">
     <template v-if="restoreVersion">
-      <p style="color:var(--text)">将版本 <b>{{ restoreVersion.label ?? `#${restoreVersion.id}` }}</b> 作为新的当前版本，保留现有版本及历史快照。</p>
+      <p style="color: var(--text)">
+        将版本 <b>{{ restoreVersion.label ?? `#${restoreVersion.id}` }}</b> 作为新的当前版本，保留现有版本及历史快照。
+      </p>
       <div class="field restore-field">
         <label for="versions-restore-mode">恢复方式</label>
         <AppSelect
@@ -1031,7 +1535,7 @@ async function refreshAfterDocChange(keepDocId: number) {
   </AppModal>
 
   <AppModal :open="mergeOpen" title="合并文档" @close="mergeOpen = false">
-    <p class="muted" style="margin-top:0">将源文档的文件与版本整体并入目标文档，形成一条版本链；旧关联与历史保留。</p>
+    <p class="muted" style="margin-top: 0">将源文档的文件与版本整体并入目标文档，形成一条版本链；旧关联与历史保留。</p>
     <div class="formgrid">
       <label>
         源文档（合并入目标后删除）
@@ -1071,15 +1575,19 @@ async function refreshAfterDocChange(keepDocId: number) {
   </AppModal>
 
   <AppModal :open="splitOpen" title="拆分文档" @close="splitOpen = false">
-    <p class="muted" style="margin-top:0">勾选要拆出的文件，其余文件与历史保留在原文档。</p>
+    <p class="muted" style="margin-top: 0">勾选要拆出的文件，其余文件与历史保留在原文档。</p>
     <div class="splitlist">
       <label v-for="f in docFiles" :key="f.id" class="splititem">
-        <input type="checkbox" :checked="splitForm.fileIds.includes(f.id)" @change="toggleSplitFile(f.id, ($event.target as HTMLInputElement).checked)" />
+        <input
+          type="checkbox"
+          :checked="splitForm.fileIds.includes(f.id)"
+          @change="toggleSplitFile(f.id, ($event.target as HTMLInputElement).checked)"
+        />
         <span>{{ f.name }}</span>
       </label>
       <div v-if="docFiles.length === 0" class="muted">该文档暂无文件</div>
     </div>
-    <div class="formgrid" style="margin-top:12px">
+    <div class="formgrid" style="margin-top: 12px">
       <label class="wide">
         新文档名称
         <input v-model="splitForm.title" placeholder="例如：评审意见汇编" />
@@ -1111,40 +1619,837 @@ async function refreshAfterDocChange(keepDocId: number) {
 </template>
 
 <style scoped>
-.heading-actions {
-  display: flex;
-  gap: 8px;
-  flex-shrink: 0;
+/* ============================================================================
+   版本中心 · 左右分栏（左：任务/文档上下文 + 文档 + 版本历史；右：AI 修改总结 + 红绿正文对比）
+   纯色深海青、白卡浅边、无渐变光晕；1024 可收窄、≤960 堆叠。
+   ============================================================================ */
+.vheading {
+  margin-bottom: 20px;
 }
-.comparebar {
+.vheading h1 {
+  margin-bottom: 2px;
+}
+.vsplit {
+  display: grid;
+  grid-template-columns: minmax(236px, 290px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.vside {
+  position: sticky;
+  top: 82px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-height: calc(100vh - 98px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.vmain {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.vempty {
+  padding: 4px;
+}
+
+/* —— 左栏：任务/文档上下文 —— */
+.vcontext {
+  display: grid;
+  gap: 9px;
+  padding: 13px 13px 14px;
+}
+.vside-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+  line-height: 1.4;
+}
+.vside-title > span {
+  white-space: nowrap;
+}
+.vside-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-family: var(--font-data);
+  font-size: 10px;
+  font-weight: 600;
+}
+.vside-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.vfield {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.vfield-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.vcontext .app-select {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+.vcontext-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.vcontext-actions button {
+  flex: 1 1 92px;
+  min-width: 92px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+/* —— 左栏：文档列表 —— */
+.vdocs,
+.vhistory {
+  padding: 11px 9px 10px;
+}
+.doclist,
+.histlist {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+}
+.docitem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+}
+.docitem:hover {
+  background: var(--surface-hover);
+  border-color: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+.docitem.on {
+  background: var(--primary-soft);
+  border-color: transparent;
+}
+.docico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.docitem.on .docico {
+  background: var(--accent-subtle-strong);
+}
+.docmain {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.docmain b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-head);
+  line-height: 1.5;
+}
+.docitem.on .docmain b {
+  color: var(--primary-strong);
+}
+.docmain small {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  font-family: var(--font-data);
+}
+
+/* —— 左栏：版本历史（可点版本对/行） —— */
+.vpair {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  padding: 8px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+}
+.vpair:hover {
+  background: var(--surface-hover);
+  border-color: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+.vpair.on {
+  background: var(--primary-soft);
+  border-color: transparent;
+}
+.pair-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--text-muted);
+}
+.vpair.on .pair-icon {
+  color: var(--primary);
+}
+.pair-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pair-line {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  padding: 10px 16px;
+  gap: 3px 4px;
+  font-family: var(--font-data);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pair-line b {
+  font-weight: 600;
+  color: var(--text-head);
+  white-space: nowrap;
+}
+.vpair.on .pair-line b {
+  color: var(--primary-strong);
+}
+.pair-arrow {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.pair-latest {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+.pair-cur {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+.pair-meta {
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.keytag {
+  padding: 0 5px;
+  font-size: 9.5px;
+  line-height: 1.7;
+}
+.vhist-empty {
+  padding: 10px 6px 4px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* —— 右栏：文档标题 / 关联任务 / 修改说明 / 版本操作 —— */
+.vcontent {
+  overflow: hidden;
+}
+.docheader {
+  padding: 17px 20px 13px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.vtitleline {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.vdoctitle {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-section);
+  font-weight: var(--fw-section);
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  color: var(--text-head);
+}
+.vbadges {
+  display: flex;
+  gap: 4px;
+  flex: none;
+  padding-top: 2px;
+}
+.vbadges .tag.key {
+  background: #fff3d6;
+  color: #8a5a10;
+}
+.docmeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.taskref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-muted);
+}
+.taskref b {
+  font-family: var(--font-data);
+  font-weight: 700;
+  color: var(--primary-strong);
+  flex: none;
+}
+.tasktitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 38ch;
+}
+.metasep {
+  color: var(--text-dim);
+}
+.verchip {
+  font-family: var(--font-data);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.metadate {
+  font-family: var(--font-data);
+  white-space: nowrap;
+}
+.vnote {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 9px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.vnote-label {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.8;
+}
+.vnote-text {
+  min-width: 0;
+  color: var(--text);
+}
+.vops {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.vops button {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.vops-hint {
+  margin-left: 2px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* —— 右栏：AI 修改总结卡片（teal 浅底） —— */
+.vai {
+  margin: 14px 20px 0;
+  padding: 12px 14px;
+  border: 1px solid #d2eee9;
+  border-radius: 10px;
+  background: var(--brand-soft);
+}
+.vai-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+.vai-spark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #d9f1ed;
+  color: var(--ai);
+}
+.vai-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ai-emphasis);
+  line-height: 1.5;
+}
+.vai-range {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #dcf3ee;
+  color: var(--ai-emphasis);
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.vai-status {
+  margin-left: auto;
+}
+.vai-body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text);
+}
+.vai-body :deep(.beam-card) {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.vai-overview {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.vai-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.vai-error {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.vai-link {
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--primary-strong);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.vai-link:hover {
+  background: var(--accent-subtle-strong);
+  border-color: transparent;
+  color: var(--primary-strong);
+  box-shadow: none;
+}
+
+/* —— 右栏：对比选择条（保留 .comparebar + button.primary） —— */
+.comparebar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border-faint);
   border-bottom: 1px solid var(--border-soft);
   background: var(--surface-2);
 }
 .comparebar b {
-  font-size: 13px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-head);
 }
 .comparebar .version-select {
-  width: 172px;
   flex: none;
+  width: 184px;
+  min-width: 0;
 }
-.comparebar .app-select {
+.comparebar .version-select :deep(.app-select) {
+  width: 100%;
+}
+.comparebar button.primary {
   flex: none;
+  padding: 6px 14px;
+  font-size: 12px;
 }
 .comparebar small {
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.compare-hint {
+  flex: 1 1 100%;
+}
+
+/* —— 右栏：正文对比（红 / 绿成对并排） —— */
+.vdiff {
+  padding: 14px 20px 16px;
+  min-width: 0;
+}
+.vdiff-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  margin-bottom: 8px;
+}
+.vdiff-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-head);
+  line-height: 1.5;
+}
+.vdiff-total {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-family: var(--font-data);
+}
+.vdiff-range {
+  font-family: var(--font-data);
   font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
 }
-.toolbar .task-select {
-  width: 270px;
+.vdiff-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
-.toolbar .doc-select {
-  width: 250px;
+.lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
+.swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--border-soft);
+}
+.swatch.old {
+  background: #fbe3e0;
+  border-color: #f3c7c2;
+}
+.swatch.new {
+  background: #d9f2ea;
+  border-color: #b6e4d8;
+}
+.vdiff-state {
+  padding: 14px 0 8px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.vdiff-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 11px;
+}
+.count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1.6;
+  font-family: var(--font-data);
+  white-space: nowrap;
+}
+.count.add {
+  background: #eff8f4;
+  color: #0b6e5f;
+}
+.count.del {
+  background: #fdf2f2;
+  color: #c94839;
+}
+.count.mod {
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
+}
+.count.muted {
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.diff-list {
+  display: grid;
+  gap: 12px;
+}
+.diff-pair {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.diff-loc {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.diff-loc small {
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.diff-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.diff-badge.added {
+  background: #e4f6f1;
+  color: #0b6e5f;
+}
+.diff-badge.deleted {
+  background: #fdeceb;
+  color: #a83a2d;
+}
+.diff-badge.modified {
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
+}
+.diff-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.diff-side {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.diff-side.old {
+  background: #fdf2f2;
+  border-color: #f6dbd8;
+}
+.diff-side.new {
+  background: #eff8f4;
+  border-color: #cfece4;
+}
+.diff-side.placeholder {
+  align-content: start;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.diff-side small {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-side.old small {
+  color: var(--danger-emphasis);
+}
+.diff-side.new small {
+  color: var(--success-emphasis);
+}
+.diff-text {
+  display: inline;
+  margin: 0;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.diff-text.old {
+  background: #fbe3e0;
+  color: var(--danger);
+  text-decoration: line-through;
+  text-decoration-color: rgba(201, 72, 57, 0.55);
+}
+.diff-text.new {
+  background: #d9f2ea;
+  color: var(--success-emphasis);
+  text-decoration: none;
+}
+.vdiff-binary {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.vdiff-binary p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.vdiff-binary-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.vdiff-binary-actions button {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+/* —— 右栏：底部动作 —— */
+.vfoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 20px 15px;
+  border-top: 1px solid var(--border-faint);
+}
+.vfoot button {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.vfoot-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+}
+
+/* —— 从文件「版本」跳转：文件定位标识（只标识，不恢复旧高亮） —— */
+.focus-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--holo-border);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.focus-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.focus-clear {
+  flex: none;
+  padding: 0 1px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* —— 弹窗内表单（标记 / 恢复 / 合并 / 拆分） —— */
 .formgrid label {
   min-width: 0;
 }
@@ -1181,14 +2486,6 @@ async function refreshAfterDocChange(keepDocId: number) {
   line-height: 1.5;
   color: var(--text-muted);
 }
-.docheader {
-  padding: 15px 16px;
-  border-bottom: 1px solid var(--border-soft);
-}
-.docheader b {
-  display: block;
-  color: var(--text-head);
-}
 .splitlist {
   display: grid;
   gap: 6px;
@@ -1203,7 +2500,7 @@ async function refreshAfterDocChange(keepDocId: number) {
   cursor: pointer;
 }
 
-/* —— 06 版本详情：星标果冻（42px 圆钮，留足上方空间，不裁切） —— */
+/* —— 版本详情：星标果冻（保留 WAAPI 960ms 弹跳，纯色无渐变） —— */
 .vdetail {
   display: grid;
   gap: 10px;
@@ -1215,9 +2512,9 @@ async function refreshAfterDocChange(keepDocId: number) {
   justify-content: space-between;
   gap: 14px;
   padding: 16px 16px 13px;
-  border-radius: 12px;
   border: 1px solid var(--holo-border);
-  background: linear-gradient(120deg, rgba(236, 254, 255, 0.62), rgba(238, 242, 255, 0.68));
+  border-radius: 12px;
+  background: var(--primary-softer);
   overflow: visible;
 }
 .vd-main {
@@ -1235,23 +2532,18 @@ async function refreshAfterDocChange(keepDocId: number) {
   font-weight: 800;
   line-height: 1.1;
   letter-spacing: 0.01em;
-  background: var(--holo-grad);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
+  color: var(--primary-strong);
 }
 .vd-cur {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--holo-grad);
-  color: #fff;
+  background: var(--primary);
+  color: #ffffff;
   font-family: var(--font-data);
   font-size: 9.5px;
   font-weight: 600;
-  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
 }
 .vd-keytag {
   display: inline-flex;
@@ -1319,11 +2611,11 @@ async function refreshAfterDocChange(keepDocId: number) {
   display: grid;
   place-items: center;
   padding: 0;
-  border-radius: 50%;
   border: 1px solid var(--border);
-  background: #fff;
+  border-radius: 50%;
+  background: #ffffff;
   color: #94a3b8;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 6px rgba(17, 42, 56, 0.08);
   transition: border-color 180ms ease, box-shadow 180ms ease, color 180ms ease, background-color 180ms ease;
   will-change: transform;
 }
@@ -1342,27 +2634,27 @@ async function refreshAfterDocChange(keepDocId: number) {
   border-color: #fcd34d;
   background: #fffbeb;
   color: #b45309;
-  box-shadow: 0 5px 14px rgba(245, 158, 11, 0.18);
+  box-shadow: 0 3px 8px rgba(17, 42, 56, 0.1);
 }
 .jelly-star:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35), 0 4px 12px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.3);
 }
 .jelly-star:active {
   transform: none;
 }
 .jelly-star.on {
   border-color: #fcd34d;
-  background: linear-gradient(180deg, #fffbeb, #fef3c7);
+  background: #fff7e0;
   color: #f59e0b;
-  box-shadow: 0 6px 18px rgba(245, 158, 11, 0.3);
+  box-shadow: 0 3px 8px rgba(17, 42, 56, 0.1);
 }
 .jelly-star.on svg {
-  fill: url(#jellyStarGrad);
+  fill: #f6b83a;
   stroke: #b45309;
 }
 .jelly-star.on:hover {
-  background: linear-gradient(180deg, #fffbeb, #fef3c7);
+  background: #fff7e0;
   color: #d97706;
 }
 .jelly-star:disabled {
@@ -1377,7 +2669,7 @@ async function refreshAfterDocChange(keepDocId: number) {
   height: 6px;
   margin-left: -14px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.22);
+  background: rgba(17, 42, 56, 0.22);
   filter: blur(2.5px);
   opacity: 0.55;
   z-index: 1;
@@ -1427,7 +2719,7 @@ async function refreshAfterDocChange(keepDocId: number) {
   flex: 1;
   font-family: var(--font-code);
   font-size: 11.5px;
-  color: #312e81;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -1442,38 +2734,49 @@ async function refreshAfterDocChange(keepDocId: number) {
   }
 }
 
-/* 从文件「版本」跳转：文件定位标识 */
-.docheader .focus-file {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 4px;
-  padding: 2px 8px;
-  font-size: 12px;
-  color: var(--primary, #4f46e5);
-  background: var(--holo-tint, rgba(79, 70, 229, 0.08));
-  border: 1px solid var(--holo-border, #c7d2fe);
-  border-radius: 999px;
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* —— 响应式：≤960 堆叠；≤680 对比两列改单列 —— */
+@media (max-width: 960px) {
+  .vsplit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vside {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    align-items: start;
+  }
+  .vcontext {
+    grid-column: 1 / -1;
+  }
 }
-.docheader .focus-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--primary, #4f46e5);
-  flex: none;
-}
-.docheader .focus-clear {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  padding: 0 1px;
-  font-size: 13px;
-  line-height: 1;
-  box-shadow: none;
+@media (max-width: 680px) {
+  .docheader,
+  .vdiff,
+  .vfoot,
+  .comparebar {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .vai {
+    margin-left: 14px;
+    margin-right: 14px;
+  }
+  .diff-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vdoctitle {
+    font-size: 16px;
+  }
+  .comparebar .version-select {
+    width: 100%;
+    flex: 1 1 130px;
+  }
+  .comparebar .compare-hint {
+    display: none;
+  }
+  .vfoot-hint {
+    display: none;
+  }
 }
 </style>

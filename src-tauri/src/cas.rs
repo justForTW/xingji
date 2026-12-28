@@ -59,7 +59,7 @@ pub fn blob_storage_path(conn: &Connection, hash: &str) -> Result<Option<String>
 
 /// 把 src 内容写入 CAS 目录（临时文件 + rename，不写 DB 记录），返回 blob 存储绝对路径。
 /// 已存在同哈希文件且内容校验一致时直接复用；不一致（上次失败遗留/损坏）则原子重写。
-/// 供 scan 在「DB 事务之前」落盘 blob：写盘失败时 physical_file.hash 不会被推进。
+/// 扫描会在此步骤成功后登记 blob，写入失败时回滚本次版本记录。
 pub fn stage_blob_file(snapshot_dir: &str, src_path: &Path, hash: &str) -> Result<String> {
     let abs = Path::new(snapshot_dir).join(blob_rel_path(hash));
     let abs_str = abs.to_string_lossy().into_owned();

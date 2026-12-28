@@ -32,7 +32,9 @@ async function mountPage() {
 type Wrapper = ReturnType<typeof mount>
 
 function rowByLabel(wrapper: Wrapper, label: string) {
-  return wrapper.findAll('tbody tr').find((r) => r.find('td .ver').text() === label)!
+  const row = wrapper.find(`.vpair[data-to-label="${label}"]`)
+  if (!row.exists()) throw new Error(`版本历史行未找到：${label}`)
+  return row
 }
 
 async function settle(times = 5) {
@@ -41,7 +43,12 @@ async function settle(times = 5) {
 
 async function openDetail(wrapper: Wrapper, label: string): Promise<HTMLButtonElement> {
   const row = rowByLabel(wrapper, label)
-  await row.findAll('button').find((b) => b.text() === '详情')!.trigger('click')
+  // 点选版本历史行（目标版本 = 该版本），再由右栏操作条打开版本详情
+  await row.trigger('click')
+  await settle(3)
+  const detailBtn = wrapper.findAll('.vops button').find((b) => b.text() === '详情')
+  if (!detailBtn) throw new Error('右栏「详情」按钮未找到')
+  await detailBtn.trigger('click')
   await settle(4)
   const star = document.querySelector('.jelly-star') as HTMLButtonElement | null
   expect(star).toBeTruthy()
@@ -83,7 +90,7 @@ afterEach(() => {
 })
 
 describe('VersionsPage 06 弹性果冻 —— 版本详情关键版本星标', () => {
-  it('已关键版本显示琥珀填色 + aria-pressed=true / aria-label「取消关键版本」；取消后详情与版本表同步移除「关键」', async () => {
+  it('已关键版本显示琥珀填色 + aria-pressed=true / aria-label「取消关键版本」；取消后详情与版本历史同步移除「关键」', async () => {
     const wrapper = await mountPage()
     const store = useVersionsStore()
     const star = await openDetail(wrapper, 'V0.2')

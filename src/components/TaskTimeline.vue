@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { TimelineTask } from '@/api/types'
-import { STATUS_DOT } from '@/lib/meta'
+import type { TaskStatus, TimelineTask } from '@/api/types'
 import { addDays, daysInclusive, todayStr, weekdayMon } from '@/lib/dates'
 import EmptyState from './EmptyState.vue'
+
+/** 任务状态语义色（tokens.css 新状态色；用于时间线填充/图例）。 */
+const STATUS_COLOR: Record<TaskStatus, string> = {
+  待办: 'var(--status-todo)',
+  进行中: 'var(--status-progress)',
+  待验收: 'var(--status-review)',
+  已完成: 'var(--status-done)',
+  已取消: 'var(--status-cancel)',
+}
 
 const props = withDefaults(
   defineProps<{
@@ -86,7 +94,7 @@ function missingLabel(t: TimelineTask): string {
 
     <template v-if="planned.length > 0">
       <div class="tllegend">
-        <span v-for="(color, st) in STATUS_DOT" :key="st" class="lg">
+        <span v-for="(color, st) in STATUS_COLOR" :key="st" class="lg">
           <i class="dot" :style="{ background:color }"></i>{{ st }}
         </span>
         <span class="lg"><i class="tllegend-today"></i>今天</span>
@@ -140,7 +148,7 @@ function missingLabel(t: TimelineTask): string {
             >
               <span
                 class="tlfill"
-                :style="{ width:Math.max(t.progress, 4) + '%', background: STATUS_DOT[t.status] }"
+                :style="{ width:Math.max(t.progress, 4) + '%', background: STATUS_COLOR[t.status] }"
               ></span>
               <span class="tllabel">{{ t.code }} · {{ t.status }} {{ t.progress }}%</span>
             </button>
@@ -180,17 +188,19 @@ function missingLabel(t: TimelineTask): string {
 
 <style scoped>
 .tlwrap {
-  padding: 14px 16px 16px;
+  padding: 16px 18px 18px;
 }
 .tlhead {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .tlhead b {
-  font-size: 16px;
+  font-size: var(--fs-section);
+  font-weight: var(--fw-section);
+  letter-spacing: -0.01em;
   color: var(--text-head);
 }
 .tlhead .range {
@@ -203,7 +213,7 @@ function missingLabel(t: TimelineTask): string {
   flex-wrap: wrap;
   font-size: 11px;
   color: var(--text-muted);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .lg {
   display: inline-flex;
@@ -223,20 +233,20 @@ function missingLabel(t: TimelineTask): string {
   background: var(--danger);
 }
 .tlgrid {
-  border: 1px solid var(--border-soft);
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--surface);
 }
 .tlaxis {
   display: flex;
   background: var(--surface-2);
-  border-bottom: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border);
   height: 34px;
 }
 .tlaxis-space {
   flex: 0 0 290px;
-  border-right: 1px solid var(--border-soft);
+  border-right: 1px solid var(--border);
 }
 .tlaxis-track {
   position: relative;
@@ -263,7 +273,7 @@ function missingLabel(t: TimelineTask): string {
 .tlrow {
   display: flex;
   border-bottom: 1px solid var(--border-faint);
-  min-height: 44px;
+  min-height: 46px;
 }
 .tlrow:last-child {
   border-bottom: none;
@@ -279,22 +289,27 @@ function missingLabel(t: TimelineTask): string {
   text-align: left;
   border: none;
   background: transparent;
-  padding: 7px 10px;
-  border-right: 1px solid var(--border-soft);
+  padding: 8px 10px;
+  border-right: 1px solid var(--border);
   color: var(--text);
   overflow: hidden;
+  box-shadow: none;
 }
 .tlinfo:hover {
-  background: var(--surface-2);
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: none;
 }
 .tlcode {
   font-size: 11px;
-  font-weight: 700;
-  color: var(--holo-bright);
+  font-weight: 600;
+  color: var(--primary);
   flex: none;
 }
 .tltitle {
-  font-size: 12px;
+  font-size: 12.5px;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -332,15 +347,17 @@ function missingLabel(t: TimelineTask): string {
   top: 11px;
   height: 22px;
   border-radius: 6px;
-  border: 1px solid var(--border-soft);
+  border: 1px solid var(--border);
   background: var(--surface-2);
   overflow: hidden;
   padding: 0;
   text-align: left;
   z-index: 2;
+  box-shadow: none;
 }
 .tlbar:hover {
-  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.28);
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px var(--focus-ring-soft);
 }
 .tlbar.done {
   opacity: 0.85;
@@ -350,7 +367,7 @@ function missingLabel(t: TimelineTask): string {
   left: 0;
   top: 0;
   bottom: 0;
-  opacity: 0.55;
+  opacity: 0.38;
 }
 .tllabel {
   position: relative;
@@ -366,10 +383,10 @@ function missingLabel(t: TimelineTask): string {
 }
 .unplanned {
   margin-top: 14px;
-  border: 1px solid #f0d58c;
-  background: var(--signal-tint);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: var(--radius-card);
+  padding: 12px 14px;
 }
 .uphead {
   display: flex;
@@ -378,8 +395,9 @@ function missingLabel(t: TimelineTask): string {
   margin-bottom: 8px;
 }
 .uphead b {
-  font-size: 13px;
-  color: var(--signal-bright);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-head);
 }
 .uplist {
   display: grid;
@@ -389,15 +407,18 @@ function missingLabel(t: TimelineTask): string {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 9px;
-  border: 1px solid #f0d58c;
-  border-radius: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
   background: var(--surface);
   text-align: left;
   color: var(--text);
+  box-shadow: none;
 }
 .upitem:hover {
-  background: var(--signal-tint);
+  background: var(--primary-softer);
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 .upitem .tltitle {
   flex: 1;

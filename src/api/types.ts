@@ -275,6 +275,12 @@ export interface GroupSuggestion {
   title: string
 }
 
+export interface GroupChange {
+  documentId: number
+  files: { fileId: number; previousDocumentId: number | null }[]
+}
+
+
 export interface JobInfo {
   jobId: string
   kind: string

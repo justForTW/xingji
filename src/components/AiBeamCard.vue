@@ -3,9 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { AiChangeSummary } from '@/api/types'
 
 /**
- * 05 流光边框：版本表「AI 变更总结」分析中卡片。
- * - 纯 CSS 两束光（蓝青 + 紫粉），相隔 180°，约 2.37s/圈，头亮尾渐隐，沿圆角边框顺时针绕行；
- *   @property --beam-angle + conic-gradient + mask；不支持时退化为静态渐变描边（--beam-angle 固定 0deg）。
+ * 05 流光边框：AI 修改总结「分析中」卡片（深海青）。
+ * - 纯 CSS 两束 teal 光，相隔 180°，约 2.37s/圈，头亮尾渐隐，沿圆角边框顺时针绕行；
+ *   @property --beam-angle + conic-gradient + mask；不支持时退化为静态描边（--beam-angle 固定 0deg）。
  * - 取消：emit('cancel-summary', summary)；可读文案「AI 分析中…」+ role="status" / aria-live。
  * - 当 props.summary 由「分析中」变为「已完成」：光束 0.38s 淡出后显示概览 + 查看变更，并 emit('done')
  *   通知父级（VersionTable 在淡出期间保持本卡挂载，淡出结束后切回原已完成分支）。
@@ -149,10 +149,10 @@ onUnmounted(clearFadeTimer)
 .beam-card {
   position: relative;
   border-radius: 10px;
-  padding: 6px 9px 7px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(246, 248, 255, 0.98));
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.1), inset 0 1px 0 #fff;
-  min-height: 64px;
+  padding: 8px 11px 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  min-height: 62px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -160,7 +160,7 @@ onUnmounted(clearFadeTimer)
   --beam-angle: 0deg;
   transition: box-shadow 0.38s ease;
 }
-/* 两束光：蓝青（约 18–105°）+ 紫粉（约 198–285°），相隔 180°，头亮尾渐隐 */
+/* 两束光：teal 深 / 浅（约 18–105° + 198–285°），相隔 180°，头亮尾渐隐 */
 .beam-card::before {
   content: '';
   position: absolute;
@@ -171,16 +171,16 @@ onUnmounted(clearFadeTimer)
     from var(--beam-angle),
     transparent 0deg,
     transparent 14deg,
-    rgba(6, 182, 212, 0) 18deg,
-    rgba(6, 182, 212, 0.95) 80deg,
-    #67e8f9 91deg,
-    #e0f2fe 96deg,
+    rgba(8, 121, 111, 0) 18deg,
+    rgba(8, 121, 111, 0.95) 80deg,
+    #63dfcb 91deg,
+    #e8f5f2 96deg,
     transparent 105deg,
     transparent 194deg,
-    rgba(217, 70, 239, 0) 198deg,
-    rgba(217, 70, 239, 0.95) 260deg,
-    #e879f9 271deg,
-    #fdf4ff 276deg,
+    rgba(19, 151, 127, 0) 198deg,
+    rgba(19, 151, 127, 0.9) 260deg,
+    #2cc4b0 271deg,
+    #e8f5f2 276deg,
     transparent 285deg,
     transparent 360deg
   );
@@ -190,7 +190,7 @@ onUnmounted(clearFadeTimer)
   mask-composite: exclude;
   animation: beam-spin 2.37s linear infinite;
   pointer-events: none;
-  filter: drop-shadow(0 0 5px rgba(6, 182, 212, 0.8)) drop-shadow(0 0 9px rgba(217, 70, 239, 0.55));
+  filter: drop-shadow(0 0 2px rgba(8, 121, 111, 0.35));
   opacity: 1;
   transition: opacity 0.38s ease;
 }
@@ -200,7 +200,7 @@ onUnmounted(clearFadeTimer)
 }
 .beam-card.fading,
 .beam-card.done {
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.06);
+  box-shadow: var(--shadow-card);
 }
 
 .bc-head {
@@ -259,7 +259,7 @@ onUnmounted(clearFadeTimer)
   white-space: nowrap;
 }
 .bc-cancel:hover {
-  background: var(--holo-tint);
+  background: var(--primary-soft);
   color: var(--primary-hover);
   box-shadow: none;
 }
@@ -281,7 +281,7 @@ onUnmounted(clearFadeTimer)
 .ai-progress {
   height: 2px;
   border-radius: 2px;
-  background: #eef2ff;
+  background: #d9f1ed;
   overflow: hidden;
   margin-top: 2px;
 }
@@ -290,7 +290,7 @@ onUnmounted(clearFadeTimer)
   height: 100%;
   width: 42%;
   border-radius: 2px;
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.2), #06b6d4, #a78bfa, rgba(217, 70, 239, 0.2));
+  background: var(--primary);
   animation: beam-slide 1.4s ease-in-out infinite;
 }
 
@@ -318,7 +318,7 @@ onUnmounted(clearFadeTimer)
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 .beam-op:hover {
-  background: var(--holo-tint);
+  background: var(--primary-soft);
   color: var(--primary-hover);
   box-shadow: none;
 }

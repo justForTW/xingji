@@ -120,9 +120,12 @@ fn ac12_permission_traversal_symlink_revoke_and_injection() {
     let trav = root.path().join("..").join(outside.path().file_name().unwrap()).join("secret.txt");
     assert!(permission::check_path(&conn, &trav.to_string_lossy()).is_err(), "路径穿越应拒绝");
 
-    let link = root.path().join("link.txt");
-    std::os::unix::fs::symlink(&outside_file, &link).unwrap();
-    assert!(permission::check_path(&conn, &link.to_string_lossy()).is_err(), "符号链接逃逸应拒绝");
+    #[cfg(unix)]
+    {
+        let link = root.path().join("link.txt");
+        std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+        assert!(permission::check_path(&conn, &link.to_string_lossy()).is_err(), "符号链接逃逸应拒绝");
+    }
 
     permission::revoke_root(&conn, g.id).unwrap();
     assert!(permission::check_path(&conn, &inside_file.to_string_lossy()).is_err(), "撤销后即时拒绝");
@@ -341,5 +344,30 @@ fn protocol_frame_parsing_canonical_and_dsh() {
     match harness::parse_dsh_frame(&idle).unwrap() {
         Some(harness::CarrierEvent::Status(s)) => assert_eq!(s, "idle"),
         _ => panic!("应解析为 Status"),
+    }
+}
+
+#[test]
+fn chat_job_records_cancel_or_failure_instead_of_success() {
+    use xingji_lib::services::ai_job;
+
+    let conn = setup();
+    setup_chat_model(&conn);
+    let session = chat::create_session(&conn, None, None, None).unwrap();
+    let cases = [
+        (MockCarrier::new(vec![frame(json!({ "type": "done", "finalResponse": "完成" }))]), false, "completed"),
+        (MockCarrier::new(vec![]), true, "cancelled"),
+        (MockCarrier::new(vec![]), false, "failed"),
+        (MockCarrier::failing(), false, "failed"),
+    ];
+    for (mut carrier, cancel, expected) in cases {
+        let job = ai_job::create(&conn, "chat_turn", session.id, "").unwrap();
+        ai_job::set_status(&conn, job, "running", None).unwrap();
+        let outcome = chat::execute_turn(
+            &conn, session.id, "问题", &mut carrier, &|_, _| {},
+            &AtomicBool::new(cancel), false, None,
+        ).unwrap();
+        chat::finish_turn(&conn, job, session.id, &outcome).unwrap();
+        assert_eq!(ai_job::job_by_id(&conn, job).unwrap().2, expected);
     }
 }

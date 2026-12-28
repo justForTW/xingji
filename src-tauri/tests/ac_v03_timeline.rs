@@ -807,3 +807,25 @@ fn normalizes_date_only_timestamps_to_full_seconds() {
     assert_eq!((r1.document_id, r1.file_id, r1.version_id), (Some(1), None, Some(1)));
     assert_eq!(item(&res, "version:1").title, "版本 v1");
 }
+
+#[test]
+fn desktop_timeline_filters_by_local_display_date() {
+    let conn = db::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO task(id, code, title, created_at) VALUES (1, 'TZ-1', '跨日活动', '2026-01-01 00:00:00')",
+        [],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO activity(task_id, actor, kind, action, occurred_at)
+         VALUES (1, 'human', 'work', '跨日', '2026-06-30 23:45:00')",
+        [],
+    ).unwrap();
+    let expected = chrono::NaiveDate::from_ymd_opt(2026, 6, 30).unwrap()
+        .and_hms_opt(23, 45, 0).unwrap().and_utc().with_timezone(&chrono::Local);
+    let date = expected.format("%Y-%m-%d").to_string();
+    let timeline = xingji_lib::services::timeline::get_local_work_timeline(
+        &conn, Some(&date), Some(&date), Some(1), Some(&["activity".into()]),
+    ).unwrap();
+    assert_eq!(timeline.items.len(), 1);
+    assert_eq!(timeline.items[0].at, expected.format("%Y-%m-%d %H:%M:%S").to_string());
+}

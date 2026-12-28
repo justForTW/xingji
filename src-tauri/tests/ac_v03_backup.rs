@@ -501,3 +501,38 @@ fn ac_v03_restore_mixed_workspaces_remaps_only_backed_up_originals() {
     assert_eq!(report["ftsRebuilt"], true);
     assert_eq!(report["ftsIndexed"], report["ftsExpected"]);
 }
+
+#[test]
+fn restored_workspace_keeps_old_and_new_versions_after_reopening() {
+    let (conn, _) = setup_app();
+    let (task_id, ws_id, old_root) = prepare_task(&conn);
+    seed_files(&old_root);
+    scan(&conn, task_id);
+    let source = export(&conn, true);
+    let dest = tempdir().unwrap();
+    let mut progress = |_: Progress| {};
+    let restored = backup::restore_backup_sync(&source, &dest.path().to_string_lossy(), &mut progress, &|| false).unwrap();
+    let second = backup::restore_backup_sync(&source, &dest.path().to_string_lossy(), &mut progress, &|| false).unwrap();
+    assert_ne!(restored, second);
+
+    let restored = Path::new(&restored);
+    let metadata = backup::restored_database(restored).unwrap();
+    let reopened = db::open(&metadata).unwrap();
+    let workspace = db_root(&reopened, ws_id);
+    let edited = Path::new(&workspace).join(TXT_REL);
+    std::fs::write(&edited, "换机后的新版本").unwrap();
+    scan(&reopened, task_id);
+    drop(reopened);
+
+    let reopened = db::open(&metadata).unwrap();
+    let paths = reopened.prepare("SELECT storage_path FROM snapshot_blob").unwrap()
+        .query_map([], |row| row.get::<_, String>(0)).unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    assert_eq!(paths.len(), 3);
+    let expected = std::fs::canonicalize(restored.join("snapshots")).unwrap();
+    for stored in paths {
+        let path = std::fs::canonicalize(stored).unwrap();
+        assert!(path.starts_with(&expected));
+    }
+    assert_eq!(std::fs::read_to_string(Path::new(&old_root).join(TXT_REL)).unwrap(), TXT_BODY);
+}

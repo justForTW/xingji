@@ -1,6 +1,4 @@
-//! 统一文档正文读取（V1.1 P0 #5）：文本原样、Office（DOCX/XLSX/PPTX）正文复用
-//! `diff::extract_text`，PDF 无解析依赖时明确说明“暂不支持”，而非含糊地当二进制返回。
-//! 只读、无网络、无新增依赖；正文按字符数上限截断（不切断多字节字符）。
+//! 统一读取文本、Office 和文本型 PDF 正文。
 
 use crate::services::diff;
 use std::path::Path;
@@ -10,8 +8,9 @@ pub const MAX_CONTENT_CHARS: usize = 100 * 1024;
 
 /// Office 文档：正文由 `diff::extract_text` 提取（DOCX 段落/表格、XLSX 单元格、PPTX 幻灯片文本）。
 const OFFICE_EXTS: &[&str] = &["docx", "xlsx", "pptx"];
-/// PDF：当前无解析依赖，明确提示暂不支持正文提取（仍返回大小/格式，便于上层判断）。
-const PDF_EXTS: &[&str] = &["pdf"];
+/// 本地索引的单文件输入与输出上限。
+pub const MAX_INDEX_BYTES: u64 = 20 * 1024 * 1024;
+pub const MAX_INDEX_CHARS: usize = 1024 * 1024;
 
 /// 统一解析结果：`content=None` 时由 `binary` / `note` 说明原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,20 +37,25 @@ pub fn extension_of(path: &Path) -> String {
 
 /// 统一文档解析入口（read_file 与测试均走这里）：
 /// - docx/xlsx/pptx → `diff::extract_text`（既有 OOXML 解析能力，不改 diff.rs）
-/// - pdf → 明确 note「PDF 正文提取暂不支持」（binary=false，不误报二进制）
+/// - pdf → 提取文本层，图片型 PDF 返回原因。
 /// - 其余 → 严格 UTF-8 文本原样返回（txt/md/csv/json 及源码等）；解码失败/含 NUL → binary
 pub fn read_document(bytes: &[u8], ext: &str, max_chars: usize) -> DocumentRead {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     let format = if ext.is_empty() { "text".to_string() } else { ext.clone() };
 
-    if PDF_EXTS.contains(&ext.as_str()) {
-        return DocumentRead {
-            format,
-            content: None,
-            truncated: false,
-            binary: false,
-            note: Some("PDF 正文提取暂不支持".into()),
+    if ext == "pdf" {
+        let extracted = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes))
+            .ok()
+            .and_then(std::result::Result::ok)
+            .filter(|text| !text.trim().is_empty());
+        let (content, truncated, note) = match extracted {
+            Some(text) => {
+                let (content, truncated) = truncate_chars(text, max_chars);
+                (Some(content), truncated, None)
+            }
+            None => (None, false, Some("未能从 PDF 提取正文。文件可能没有文本层、受密码保护或已损坏。".into())),
         };
+        return DocumentRead { format, content, truncated, binary: false, note };
     }
 
     if OFFICE_EXTS.contains(&ext.as_str()) {

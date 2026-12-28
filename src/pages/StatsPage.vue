@@ -4,7 +4,6 @@ import type { Stats, TaskStatus } from '@/api/types'
 import { TASK_STATUSES } from '@/api/types'
 import { client, errorMessage } from '@/api/client'
 import { useTopicsStore } from '@/stores/topics'
-import { STATUS_DOT } from '@/lib/meta'
 import { currentMonth, monthRange, todayStr } from '@/lib/dates'
 import { toast } from '@/components/toast'
 import ExportTasksModal from '@/components/ExportTasksModal.vue'
@@ -12,6 +11,15 @@ import AppDatePicker from '@/components/AppDatePicker.vue'
 import AppSelect from '@/components/AppSelect.vue'
 
 const topics = useTopicsStore()
+
+/** 任务状态语义色（映射 tokens.css 的新状态色，避免旧蓝紫色值）。 */
+const STATUS_COLOR: Record<TaskStatus, string> = {
+  待办: 'var(--status-todo)',
+  进行中: 'var(--status-progress)',
+  待验收: 'var(--status-review)',
+  已完成: 'var(--status-done)',
+  已取消: 'var(--status-cancel)',
+}
 
 const from = ref('')
 const to = ref('')
@@ -104,7 +112,7 @@ const statusRows = computed(() => {
   const rows: Array<{ status: TaskStatus; count: number; color: string }> = TASK_STATUSES.map((status) => ({
     status,
     count: s?.byStatus[status] ?? 0,
-    color: STATUS_DOT[status],
+    color: STATUS_COLOR[status],
   }))
   const max = Math.max(1, ...rows.map((r) => r.count))
   return rows.map((r) => ({ ...r, percent: (r.count / max) * 100 }))
@@ -279,106 +287,81 @@ const exportPreset = computed(() => ({
 </template>
 
 <style scoped>
-.panel.info,
 .info {
-  padding: 16px 18px 18px;
+  padding: 18px 20px 20px;
 }
 .statfilter {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .topic-select {
   min-width: 170px;
 }
 .statscope {
   font-size: 12px;
-  margin-bottom: 12px;
+  margin: 0 0 12px;
 }
 .kpis {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .kpi {
-  position: relative;
-  background: linear-gradient(rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.88)) padding-box,
-    linear-gradient(
-        135deg,
-        rgba(6, 182, 212, 0.5) 0%,
-        rgba(99, 102, 241, 0.28) 38%,
-        rgba(208, 215, 222, 0.7) 66%,
-        rgba(124, 58, 237, 0.42) 100%
-      )
-      border-box;
-  border: 1px solid transparent;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-card);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  padding: 14px 16px;
+  padding: 15px 16px;
   display: grid;
   gap: 4px;
-  transition: transform var(--dur-base) ease, box-shadow var(--dur-base) ease;
+  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
 }
 .kpi:hover {
-  transform: translateY(-2px);
   box-shadow: var(--shadow-card-hover);
+  border-color: var(--border-strong);
 }
 .kpi.accent {
-  background: linear-gradient(135deg, rgba(236, 254, 255, 0.96), rgba(238, 242, 255, 0.96) 55%, rgba(245, 243, 255, 0.96))
-      padding-box,
-    var(--holo-grad-soft) border-box;
-  border: 1px solid transparent;
+  background: var(--primary-softer);
+  border-color: var(--primary-soft);
 }
 .kpi small {
   font-size: 11.5px;
   color: var(--text-muted);
+  line-height: 1.5;
 }
 .kpi b {
   font-family: var(--font-data);
-  font-size: 30px;
+  font-size: 28px;
   line-height: 1.1;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.01em;
-  background: var(--holo-grad);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 2px 8px rgba(99, 102, 241, 0.16));
+  color: var(--text-head);
+}
+.kpi.accent b {
+  color: var(--primary);
 }
 .kpi b .unit {
   font-size: 14px;
   font-weight: 600;
   margin-left: 2px;
-  background: none;
   color: var(--text-muted);
-  -webkit-text-fill-color: var(--text-muted);
-  filter: none;
 }
 .kpi b.ok {
-  background: linear-gradient(120deg, #0e7490, #1a7f37);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
+  color: var(--success-emphasis);
 }
 .kpi b.danger {
-  background: none;
   color: var(--danger);
-  -webkit-text-fill-color: var(--danger);
-  filter: none;
 }
 .statgrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 14px;
-  margin-bottom: 14px;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 .statuscards {
   display: grid;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 .statuscard {
   display: grid;
@@ -386,18 +369,22 @@ const exportPreset = computed(() => ({
 }
 .sc-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 .sc-name {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
+  font-weight: 500;
   color: var(--text);
 }
 .sc-head b {
+  font-family: var(--font-data);
   font-size: 18px;
+  font-weight: 700;
   color: var(--text-head);
 }
 .dot {
@@ -405,9 +392,10 @@ const exportPreset = computed(() => ({
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  flex: none;
 }
 .sc-track {
-  height: 8px;
+  height: 6px;
   background: var(--surface-3);
   border-radius: 6px;
   overflow: hidden;
@@ -419,54 +407,45 @@ const exportPreset = computed(() => ({
 }
 .topiclist {
   display: grid;
-  gap: 4px;
+  gap: 2px;
 }
 .topicrow {
   display: grid;
-  grid-template-columns: 110px minmax(0, 1fr) 48px 44px;
+  grid-template-columns: 112px minmax(0, 1fr) 48px 46px;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   border: 1px solid transparent;
   background: transparent;
-  padding: 6px 6px;
-  border-radius: 8px;
+  padding: 8px 8px;
+  border-radius: var(--radius-btn);
   text-align: left;
   color: var(--text);
-}
-.topicrow {
-  position: relative;
+  box-shadow: none;
 }
 .topicrow:hover:not(:disabled) {
-  background: var(--holo-tint);
+  background: var(--surface-hover);
+  border-color: transparent;
+  color: var(--text);
 }
 .topicrow.active {
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.12), rgba(99, 102, 241, 0.12) 60%, rgba(124, 58, 237, 0.08));
-  border-color: var(--holo-border-strong);
-  box-shadow: inset 0 0 0 1px var(--holo-border);
-}
-.topicrow.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--holo-grad);
-  box-shadow: 0 0 8px rgba(99, 102, 241, 0.45);
+  background: var(--primary-softer);
+  border-color: var(--primary-soft);
+  box-shadow: inset 3px 0 0 var(--primary);
+  padding-left: 10px;
 }
 .topicrow:disabled {
   cursor: default;
+  opacity: 0.85;
 }
 .tname {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tbar {
-  height: 9px;
+  height: 6px;
   background: var(--surface-3);
   border-radius: 6px;
   overflow: hidden;
@@ -474,25 +453,32 @@ const exportPreset = computed(() => ({
 .tbar i {
   display: block;
   height: 100%;
-  background: var(--holo-grad);
+  background: var(--primary);
   border-radius: 6px;
-  box-shadow: 0 0 10px rgba(99, 102, 241, 0.35);
 }
 .tcount {
   font-family: var(--font-data);
   font-size: 12px;
   font-weight: 700;
-  color: var(--holo-emphasis);
+  color: var(--primary-strong);
+  text-align: right;
+}
+.topicrow small {
+  font-family: var(--font-data);
   text-align: right;
 }
 .rules {
   margin: 0;
   padding-left: 18px;
   display: grid;
-  gap: 6px;
+  gap: 7px;
   color: var(--text);
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.rules b {
+  color: var(--text-head);
+  font-weight: 600;
 }
 @media (max-width: 1100px) {
   .kpis {
@@ -500,6 +486,11 @@ const exportPreset = computed(() => ({
   }
   .statgrid {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 650px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

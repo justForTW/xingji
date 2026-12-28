@@ -294,13 +294,13 @@ const rows = computed(() =>
   overflow-wrap: anywhere;
   max-width: 100%;
 }
-/* 「当前」徽标：全息渐变胶囊（完整展示，不裁切） */
+/* 「当前」徽标：纯色 teal 胶囊（完整展示，不裁切） */
 .version-stamp {
   display: inline-flex;
   align-items: center;
   flex: none;
   color: #ffffff;
-  background: var(--holo-grad);
+  background: var(--primary);
   border-radius: 999px;
   padding: 2px 8px;
   font-family: var(--font-data);
@@ -309,7 +309,7 @@ const rows = computed(() =>
   line-height: 1.5;
   letter-spacing: 0.02em;
   white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+  box-shadow: none;
 }
 .keytag {
   flex: none;

@@ -5,8 +5,8 @@ import type { CalendarTask, CreateTaskInput, Priority, Task, TaskStatus, Timelin
 import { client, errorMessage } from '@/api/client'
 import { useTasksStore } from '@/stores/tasks'
 import { useTopicsStore } from '@/stores/topics'
-import { STATUS_DOT } from '@/lib/meta'
-import { currentMonth, monthRange, shiftMonth, todayStr } from '@/lib/dates'
+import { PRIORITY_CLASS } from '@/lib/meta'
+import { currentMonth, monthRange, parseDateStr, todayStr } from '@/lib/dates'
 import { toast } from '@/components/toast'
 import KanbanBoard from '@/components/KanbanBoard.vue'
 import TaskFormModal from '@/components/TaskFormModal.vue'
@@ -19,10 +19,33 @@ import UndoToast from '@/components/UndoToast.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { dissolveCard } from '@/lib/particleDissolve'
 import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import type { DissolveHandle } from '@/lib/particleDissolve'
 
 type ViewMode = '看板' | '列表' | '日历' | '时间线'
 const VIEW_MODES: ViewMode[] = ['看板', '列表', '日历', '时间线']
+const VIEW_ICONS: Record<ViewMode, string> = {
+  看板: 'columns-3',
+  列表: 'list',
+  日历: 'calendar-days',
+  时间线: 'route',
+}
+
+/** 新状态色（与 tokens.css 的 --status-* / 原型一致）；列表用。 */
+const STATUS_COLOR: Record<TaskStatus, string> = {
+  待办: 'var(--status-todo)',
+  进行中: 'var(--status-progress)',
+  待验收: 'var(--status-review)',
+  已完成: 'var(--status-done)',
+  已取消: 'var(--status-cancel)',
+}
+const STATUS_ICON: Record<TaskStatus, string> = {
+  待办: 'circle-dashed',
+  进行中: 'circle-dot',
+  待验收: 'clock-3',
+  已完成: 'circle-check',
+  已取消: 'circle-x',
+}
 
 const router = useRouter()
 const route = useRoute()
@@ -36,12 +59,27 @@ const priority = ref<Priority | ''>('')
 
 const PRIORITY_OPTIONS: SelectOption[] = [
   { value: '', label: '全部优先级' },
-  { value: '紧急', label: '紧急', dot: '#cf222e' },
-  { value: '高', label: '高', dot: '#d97706' },
-  { value: '普通', label: '普通', dot: '#64748b' },
+  { value: '紧急', label: '紧急', dot: 'var(--prio-urgent)' },
+  { value: '高', label: '高', dot: 'var(--prio-high)' },
+  { value: '普通', label: '普通', dot: 'var(--prio-normal)' },
 ]
 const showNew = ref(false)
 const presetStatus = ref<TaskStatus>('待办')
+
+// 今日日期 + 到期概览（页头副标题）
+const today = todayStr()
+const WEEKDAY_FULL = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+const todayLabel = computed(() => {
+  const d = parseDateStr(today)
+  if (!d) return today
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${WEEKDAY_FULL[d.getDay()]}`
+})
+const dueTodayCount = computed(
+  () =>
+    tasks.tasks.filter(
+      (t) => t.dueAt === today && t.status !== '已完成' && t.status !== '已取消',
+    ).length,
+)
 
 const topicNames = computed(() => {
   const map: Record<number, string> = {}
@@ -52,7 +90,6 @@ const topicNames = computed(() => {
 const listTasks = computed(() => tasks.tasks)
 
 // S5：日历 / 时间线 / 导出
-const today = todayStr()
 const calMonth = ref(currentMonth())
 const calTasks = ref<CalendarTask[]>([])
 const calLoading = ref(false)
@@ -156,6 +193,15 @@ onBeforeUnmount(() => {
 
 function topicNameOf(id: number | null): string {
   return id == null ? '未分类' : (topicNames.value[id] ?? '未分类')
+}
+
+/** 列表视图截止日强调：今天 / 逾期（已完成、已取消不标逾期）。 */
+function listDueState(t: Task): 'today' | 'overdue' | '' {
+  if (!t.dueAt) return ''
+  if (t.status === '已完成' || t.status === '已取消') return ''
+  if (t.dueAt === today) return 'today'
+  if (t.dueAt < today) return 'overdue'
+  return ''
 }
 
 function openTask(task: { id: number }) {
@@ -406,25 +452,58 @@ function clearFilters() {
 </script>
 
 <template>
-  <div class="heading">
-    <div>
+  <div class="heading board-head">
+    <div class="headcopy">
       <h1>任务工作台</h1>
-      <p>管理工作安排、办理进度与过程成果</p>
+      <p class="subline">
+        <span class="today-chip">
+          <AppIcon name="calendar-days" :size="14" />{{ todayLabel }}
+        </span>
+        <span class="subsep" aria-hidden="true">·</span>
+        <span v-if="dueTodayCount > 0" class="duetoday">
+          <AppIcon name="flag" :size="13" />今天有 {{ dueTodayCount }} 项任务到期
+        </span>
+        <span v-else>今日无到期任务</span>
+        <span class="slogan-wrap">
+          <span class="subsep" aria-hidden="true">·</span>
+          <span class="slogan">管理工作安排、办理进度与过程成果</span>
+        </span>
+      </p>
     </div>
     <div class="heading-actions">
-      <button type="button" @click="exportOpen = true">导出</button>
-      <button class="primary" @click="openNew('待办')">＋ 新建任务</button>
+      <button type="button" class="ghost exportbtn" @click="exportOpen = true">
+        <AppIcon name="download" :size="15" />导出
+      </button>
+      <button type="button" class="primary newtask" @click="openNew('待办')">
+        <AppIcon name="plus" :size="16" />新建任务
+      </button>
     </div>
   </div>
 
-  <div ref="boardPanel" class="panel">
-    <div class="toolbar">
-      <input
-        v-model="query"
-        class="search"
-        aria-label="搜索"
-        placeholder="搜索任务名称、编号或专题"
-      />
+  <div ref="boardPanel" class="workspace">
+    <div class="boardbar">
+      <div class="seg viewseg" role="group" aria-label="视图切换">
+        <button
+          v-for="m in VIEW_MODES"
+          :key="m"
+          type="button"
+          :class="{ active: view === m }"
+          :aria-pressed="view === m"
+          @click="setView(m)"
+        >
+          <AppIcon :name="VIEW_ICONS[m]" :size="15" />{{ m }}
+        </button>
+      </div>
+      <div class="spacer"></div>
+      <label class="searchbox">
+        <AppIcon name="search" :size="15" />
+        <input
+          v-model="query"
+          class="search"
+          aria-label="搜索"
+          placeholder="搜索任务名称、编号或专题"
+        />
+      </label>
       <AppSelect
         v-model="priority"
         class="priority-select"
@@ -434,75 +513,95 @@ function clearFilters() {
         empty-value=""
         :panel-width="190"
       />
-      <button @click="clearFilters">清空</button>
-      <div class="spacer"></div>
-      <div class="seg">
-        <button :class="{ active: view === '看板' }" @click="setView('看板')">看板</button>
-        <button :class="{ active: view === '列表' }" @click="setView('列表')">列表</button>
-        <button :class="{ active: view === '日历' }" @click="setView('日历')">日历</button>
-        <button :class="{ active: view === '时间线' }" @click="setView('时间线')">时间线</button>
-      </div>
+      <button type="button" class="ghost clearbtn" @click="clearFilters">清空</button>
     </div>
 
     <KanbanBoard
       v-if="view === '看板'"
       :tasks="tasks.tasks"
       :topic-names="topicNames"
+      :today="today"
       @move="onMove"
       @open="openTask"
       @create="openNew"
       @delete="openDeleteTask"
     />
 
-    <div v-else-if="view === '列表'" class="tablewrap listview">
-      <table>
-        <thead>
-          <tr>
-            <th>任务编号</th>
-            <th>任务名称</th>
-            <th>专题</th>
-            <th>状态</th>
-            <th>优先级</th>
-            <th>截止日期</th>
-            <th>文件 / 版本</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="t in listTasks"
-            :key="t.id"
-            :data-task-id="t.id"
-            :class="{ 'row-pending': isPendingTask(t.id) }"
-          >
-            <td>
-              <small>{{ t.code }}</small>
-              <span v-if="isPendingTask(t.id)" class="pending-cap">待删除</span>
-            </td>
-            <td class="link" @click="openTask(t)">{{ t.title }}</td>
-            <td>{{ topicNameOf(t.topicId) }}</td>
-            <td>
-              <span class="statuscell">
-                <i class="dot" :style="{ background:STATUS_DOT[t.status] }"></i>{{ t.status }}
-              </span>
-            </td>
-            <td>{{ t.priority }}</td>
-            <td>{{ t.dueAt ?? '—' }}</td>
-            <td>{{ t.fileCount ?? '—' }} / {{ t.versionCount ?? '—' }}</td>
-            <td class="listops">
-              <button type="button" class="ghost op" :disabled="isPendingTask(t.id)" @click.stop="openTask(t)">查看</button>
-              <button
-                type="button"
-                class="ghost op danger-text"
-                :disabled="isPendingTask(t.id)"
-                @click.stop="openDeleteTask(t)"
-              >
-                删除
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-else-if="view === '列表'" class="panel listview">
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th>任务编号</th>
+              <th>任务名称</th>
+              <th>专题</th>
+              <th>状态</th>
+              <th>优先级</th>
+              <th>截止日期</th>
+              <th>文件 / 版本</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="t in listTasks"
+              :key="t.id"
+              :data-task-id="t.id"
+              :class="{ 'row-pending': isPendingTask(t.id) }"
+            >
+              <td>
+                <small class="rowcode">{{ t.code }}</small>
+                <span v-if="isPendingTask(t.id)" class="pending-cap">待删除</span>
+              </td>
+              <td class="link titlecell" @click="openTask(t)">{{ t.title }}</td>
+              <td>{{ topicNameOf(t.topicId) }}</td>
+              <td>
+                <span class="statuscell">
+                  <AppIcon
+                    :name="STATUS_ICON[t.status]"
+                    :size="14"
+                    :style="{ color: STATUS_COLOR[t.status] }"
+                  />{{ t.status }}
+                </span>
+              </td>
+              <td>
+                <span class="tag" :class="PRIORITY_CLASS[t.priority]">{{ t.priority }}</span>
+              </td>
+              <td>
+                <span class="listdue" :class="listDueState(t)">{{ t.dueAt ?? '—' }}</span>
+              </td>
+              <td>
+                <span class="listmeta">
+                  <span class="lm" :title="`文件 ${t.fileCount ?? '—'} 个`">
+                    <AppIcon name="paperclip" :size="13" />{{ t.fileCount ?? '—' }}
+                  </span>
+                  <span class="lm" :title="`版本 ${t.versionCount ?? '—'} 个`">
+                    <AppIcon name="history" :size="13" />{{ t.versionCount ?? '—' }}
+                  </span>
+                </span>
+              </td>
+              <td class="listops">
+                <button
+                  type="button"
+                  class="ghost op"
+                  :disabled="isPendingTask(t.id)"
+                  @click.stop="openTask(t)"
+                >
+                  查看
+                </button>
+                <button
+                  type="button"
+                  class="ghost op danger-text"
+                  :disabled="isPendingTask(t.id)"
+                  @click.stop="openDeleteTask(t)"
+                >
+                  删除
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <EmptyState
         v-if="listTasks.length === 0"
         title="没有匹配的任务"
@@ -510,7 +609,7 @@ function clearFilters() {
       />
     </div>
 
-    <div v-else-if="view === '日历'" class="calview">
+    <div v-else-if="view === '日历'" class="panel calview">
       <div class="viewhint muted">日历视图按任务实际截止日期（due_at）展示，不受上方搜索 / 优先级筛选影响；可在月历中点击任务查看详情。</div>
       <TaskCalendar
         :tasks="calTasks"
@@ -524,7 +623,7 @@ function clearFilters() {
       />
     </div>
 
-    <div v-else class="tlview">
+    <div v-else class="panel tlview">
       <div class="viewhint muted">时间线按任务开始日期到截止日期的区间展示，缺开始或截止日期的任务进入「未计划」；不受上方搜索 / 优先级筛选影响。</div>
       <TaskTimeline :tasks="tlTasks" :today="today" :topic-names="topicNames" :loading="tlLoading" @open="openTask" />
     </div>
@@ -573,37 +672,219 @@ function clearFilters() {
 </template>
 
 <style scoped>
-.heading-actions {
+/* —— 页头：26/700 由全局 .heading 提供；副标题保留日期 / 到期信息 —— */
+.board-head {
+  margin-bottom: 18px;
+}
+.headcopy {
+  min-width: 0;
+}
+.subline {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.today-chip,
+.duetoday {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.today-chip {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.today-chip .app-icon {
+  color: var(--text-dim);
+}
+.duetoday {
+  color: var(--warning-emphasis);
+  font-weight: 500;
+}
+.duetoday .app-icon {
+  color: var(--warning);
+}
+.subsep {
+  color: var(--text-dim);
+}
+.slogan-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.slogan {
+  color: var(--text-muted);
+}
+.heading-actions {
+  align-items: center;
+}
+.exportbtn {
+  padding: 8px 11px;
+  color: var(--text-muted);
+}
+.exportbtn:hover {
+  color: var(--primary-strong);
+}
+.newtask {
+  height: var(--btn-height);
+  padding: 8px 15px;
+}
+
+.workspace {
+  min-width: 0;
+}
+
+/* —— 轻量工具条：视图分段 + 搜索 + 优先级 + 清空 —— */
+.boardbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  flex-shrink: 0;
+  margin: 0 0 12px;
 }
+.viewseg {
+  flex: none;
+}
+.viewseg button {
+  height: 31px;
+  padding: 0 12px;
+  gap: 5px;
+}
+.searchbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: clamp(196px, 20vw, 286px);
+  height: 36px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  color: var(--text-muted);
+  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+}
+.searchbox:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-focus);
+}
+.searchbox .search {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 13px;
+}
+.searchbox .search:hover,
+.searchbox .search:focus {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.searchbox .search:focus-visible {
+  outline: none;
+}
+.priority-select {
+  flex: none;
+  width: 136px;
+  min-width: 136px;
+}
+.clearbtn {
+  flex: none;
+  padding: 8px 10px;
+  color: var(--text-muted);
+}
+
+/* —— 列表视图：52px 行高 + 浅灰表头 + 新状态色 —— */
 .listview {
-  padding: 0 16px 18px;
+  overflow: hidden;
 }
-.calview,
-.tlview {
-  padding-top: 6px;
+.listview .tablewrap {
+  overflow-x: auto;
 }
-.viewhint {
-  padding: 10px 16px 0;
+.listview th {
+  height: 42px;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+.listview td {
+  height: 52px;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-left: 12px;
+  padding-right: 12px;
+  white-space: nowrap;
+}
+.listview tbody tr {
+  height: 52px;
+}
+.listview td.titlecell {
+  white-space: normal;
+  line-height: 1.5;
+  max-width: 320px;
+}
+.listview .rowcode {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
   font-size: 11.5px;
+  color: var(--text-muted);
+}
+.listview .titlecell {
+  font-weight: 500;
 }
 .statuscell {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.listdue.today {
+  color: var(--warning-emphasis);
+  font-weight: 600;
+}
+.listdue.overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+.listmeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.listmeta .lm {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.listmeta .app-icon {
+  color: var(--text-dim);
 }
 .listops {
   white-space: nowrap;
 }
 .listops .op {
   padding: 4px 8px;
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 .listops .op.danger-text,
 .danger-text {
-  color: var(--danger-bright);
+  color: var(--danger);
 }
 .row-pending {
   opacity: 0.42;
@@ -614,7 +895,6 @@ function clearFilters() {
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 999px;
-  border: 1px solid var(--holo-border);
   background: var(--warning-subtle);
   color: var(--warning-emphasis);
   font-size: 10.5px;
@@ -623,7 +903,34 @@ function clearFilters() {
   vertical-align: 1px;
 }
 
-.priority-select {
-  min-width: 136px;
+.calview,
+.tlview {
+  overflow: hidden;
+}
+.viewhint {
+  padding: 14px 16px 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 1024px) {
+  .searchbox {
+    width: 200px;
+  }
+}
+@media (max-width: 900px) {
+  .slogan-wrap {
+    display: none;
+  }
+  .boardbar .spacer {
+    display: none;
+  }
+  .searchbox {
+    order: 10;
+    width: 100%;
+  }
+  .clearbtn {
+    margin-left: auto;
+  }
 }
 </style>

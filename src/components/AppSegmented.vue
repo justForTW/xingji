@@ -95,8 +95,11 @@ function move(dir: -1 | 1 | 'home' | 'end', e: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* 浅灰轨道 + 白/teal active 胶囊（与 base.css .seg 一致，扁平无渐变/无发光） */
 .appseg {
   flex-wrap: wrap;
+  background: #f0f3f5;
+  border-radius: var(--radius-seg);
 }
 .appseg-sm button {
   padding: 3px 9px;
@@ -106,13 +109,37 @@ function move(dir: -1 | 1 | 'home' | 'end', e: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  border-radius: 7px;
+  color: #596b7b;
+  font-weight: 500;
+  box-shadow: none;
+  transition: background-color var(--dur-base) ease, color var(--dur-base) ease,
+    box-shadow var(--dur-base) ease;
+}
+.appseg button:hover {
+  background: transparent;
+  color: var(--primary);
+}
+.appseg button.active {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(24, 38, 60, 0.12);
+}
+.appseg button.active:hover {
+  background: var(--surface);
+  color: var(--primary);
+}
+.appseg button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .appseg-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   flex: none;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.65);
+  box-shadow: none;
 }
 .appseg-ico {
   font-size: 12px;

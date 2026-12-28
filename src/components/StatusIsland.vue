@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { client } from '@/api/client'
 import type { Diagnostics, WatchStatus } from '@/api/types'
+import AppIcon from '@/components/AppIcon.vue'
 
 /**
  * 03 动态岛变形：顶栏状态胶囊。
@@ -175,16 +176,7 @@ onUnmounted(() => {
       </span>
       <span class="statline"><i class="lamp on pulse" aria-hidden="true"></i>链路 在线</span>
       <span class="island-more" aria-hidden="true">
-        <svg viewBox="0 0 10 10" width="9" height="9" focusable="false">
-          <path
-            d="M1.5 3.2 5 6.8l3.5-3.6"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
+        <AppIcon name="chevron-down" :size="12" />
       </span>
     </button>
 
@@ -206,7 +198,9 @@ onUnmounted(() => {
         </div>
         <div class="ip-head-right">
           <span class="ip-live" :class="{ off: !running }"><i aria-hidden="true"></i>{{ running ? '监听中' : '未监听' }}</span>
-          <button type="button" class="ip-close" aria-label="收起运行状态" @click="closeIsland()">×</button>
+          <button type="button" class="ip-close" aria-label="收起运行状态" @click="closeIsland()">
+            <AppIcon name="x" :size="15" />
+          </button>
         </div>
       </div>
 
@@ -270,44 +264,50 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 运行状态胶囊：浅薄荷底 + 深海青文字（无渐变/无发光）；展开面板为白卡 + 轻投影 */
 .island-wrap {
   position: relative;
   flex: none;
 }
 
-/* 未展开：与旧 .sysstat 一致的玻璃渐变胶囊 + 状态灯；展开：宽度 184 → 296px（220ms） */
+/* 未展开：胶囊；展开：宽度 184 → 296px（220ms） */
 .island {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
   width: 184px;
-  height: 31px;
+  height: 34px;
   padding: 0 11px;
-  border: 1px solid var(--holo-border);
+  border: 1px solid #cfe7e3;
   border-radius: 8px;
-  background: linear-gradient(120deg, rgba(236, 254, 255, 0.9), rgba(238, 242, 255, 0.9));
+  background: #eef9f7;
   font-size: 11.5px;
-  color: #3730a3;
+  font-weight: 500;
+  color: #0b6a61;
   white-space: nowrap;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  box-shadow: none;
   overflow: hidden;
   flex: none;
   cursor: pointer;
-  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 180ms ease, box-shadow 180ms ease;
+  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 180ms ease,
+    background-color 180ms ease;
 }
 .island:hover {
-  border-color: var(--holo-border-strong);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 5px 14px rgba(99, 102, 241, 0.16);
+  border-color: #9ed4cb;
+  background: #e6f6f3;
+  color: var(--primary-strong);
+  box-shadow: none;
 }
 .island:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 4px var(--holo-ring), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .island.open {
   width: 296px;
-  border-color: var(--holo-border-strong);
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  border-color: var(--primary);
+  box-shadow: none;
 }
 .statline {
   display: inline-flex;
@@ -323,12 +323,12 @@ onUnmounted(() => {
   flex: none;
 }
 .lamp.on {
-  background: #10b981;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
+  background: var(--success);
+  box-shadow: 0 0 0 2px rgba(19, 151, 127, 0.16);
 }
 .lamp.off {
   background: var(--warning);
-  box-shadow: 0 0 0 2px rgba(154, 103, 0, 0.14);
+  box-shadow: 0 0 0 2px rgba(176, 122, 28, 0.14);
 }
 .lamp.pulse {
   animation: island-lamp-pulse 2.6s ease-in-out infinite;
@@ -336,10 +336,10 @@ onUnmounted(() => {
 @keyframes island-lamp-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16), 0 0 0 rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 2px rgba(19, 151, 127, 0.16);
   }
   50% {
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2), 0 0 10px rgba(16, 185, 129, 0.55);
+    box-shadow: 0 0 0 3px rgba(19, 151, 127, 0.08);
   }
 }
 .island-more {
@@ -375,12 +375,10 @@ onUnmounted(() => {
   transform-origin: top right;
   overflow: hidden;
   z-index: 80;
-  border-radius: 14px;
-  border: 1px solid transparent;
-  background:
-    linear-gradient(#ffffff, #ffffff) padding-box,
-    linear-gradient(135deg, rgba(6, 182, 212, 0.6), rgba(99, 102, 241, 0.32) 45%, rgba(124, 58, 237, 0.5)) border-box;
-  box-shadow: 0 22px 50px rgba(30, 41, 59, 0.18), 0 0 0 1px rgba(99, 102, 241, 0.06);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-dialog);
   pointer-events: none;
   transition: max-height 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 160ms ease, transform 220ms ease;
 }
@@ -397,7 +395,9 @@ onUnmounted(() => {
   outline: none;
 }
 .island-panel:focus-visible {
-  box-shadow: 0 0 0 4px var(--holo-ring), 0 22px 50px rgba(30, 41, 59, 0.18);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: var(--shadow-dialog);
 }
 .ip-head {
   display: flex;
@@ -409,7 +409,7 @@ onUnmounted(() => {
 .ip-title b {
   display: block;
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-head);
 }
 .ip-title small {
@@ -430,9 +430,9 @@ onUnmounted(() => {
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid #a5f3fc;
-  background: #ecfeff;
-  color: #0e7490;
+  border: 1px solid #cfe7e3;
+  background: #eef9f7;
+  color: #0b6a61;
   font-size: 9.5px;
   font-weight: 700;
   white-space: nowrap;
@@ -441,11 +441,11 @@ onUnmounted(() => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #06b6d4;
+  background: var(--success);
   animation: island-lamp-pulse 1.8s ease-in-out infinite;
 }
 .ip-live.off {
-  border-color: #f0d58c;
+  border-color: #f3ddb4;
   background: var(--warning-subtle);
   color: var(--warning-emphasis);
 }
@@ -457,6 +457,7 @@ onUnmounted(() => {
   height: 24px;
   display: grid;
   place-items: center;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -466,16 +467,17 @@ onUnmounted(() => {
   box-shadow: none;
 }
 .ip-close:hover {
-  background: #eef2ff;
-  color: var(--text-head);
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary-strong);
   box-shadow: none;
 }
 .ip-close:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--holo-ring);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
-/* 脉冲条：7 根以 85ms 错峰铺开（面板打开时 running） */
+/* 脉冲条：7 根以 85ms 错峰铺开（面板打开时 running；纯 teal，无渐变） */
 .ip-wave {
   display: flex;
   align-items: center;
@@ -483,8 +485,8 @@ onUnmounted(() => {
   margin: 0 12px 8px;
   padding: 9px 11px;
   border-radius: 10px;
-  border: 1px solid var(--holo-border);
-  background: linear-gradient(120deg, rgba(236, 254, 255, 0.85), rgba(238, 242, 255, 0.85));
+  border: 1px solid #d2eee9;
+  background: var(--brand-soft);
 }
 .ip-waveinfo {
   flex: 1;
@@ -495,7 +497,7 @@ onUnmounted(() => {
 .ip-scan {
   font-size: 11.5px;
   font-weight: 600;
-  color: #3730a3;
+  color: #086a60;
 }
 .ip-waveinfo small {
   font-size: 9.5px;
@@ -514,7 +516,7 @@ onUnmounted(() => {
   width: 4px;
   height: calc(var(--h, 24) * 1px);
   border-radius: 3px;
-  background: linear-gradient(180deg, #22d3ee, #6366f1);
+  background: var(--primary);
   transform-origin: bottom center;
   transform: scaleY(0.22);
   opacity: 0.55;
@@ -593,7 +595,7 @@ onUnmounted(() => {
   display: block;
   font-family: var(--font-code);
   font-size: 10px;
-  color: #312e81;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -96,6 +96,7 @@ function submit() {
 .delmsg {
   margin: 0 0 14px;
   color: var(--text-strong);
+  font-size: 14px;
   line-height: 1.65;
 }
 .choices {
@@ -106,9 +107,9 @@ function submit() {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 11px 12px;
+  padding: 12px 13px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   cursor: pointer;
   background: var(--surface);
   transition: border-color var(--dur-base) ease, background-color var(--dur-base) ease,
@@ -116,12 +117,19 @@ function submit() {
 }
 .choice:hover {
   border-color: var(--border-strong);
-  background: var(--bg-subtle);
+  background: var(--surface-2);
 }
 .choice.active {
   border-color: var(--primary);
-  background: var(--accent-subtle);
+  background: var(--primary-soft);
   box-shadow: 0 0 0 1px var(--primary);
+}
+.choice:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--focus-ring-soft);
+}
+.choice.active:focus-within {
+  box-shadow: 0 0 0 1px var(--primary), 0 0 0 3px var(--focus-ring-soft);
 }
 .choice input {
   margin-top: 3px;
@@ -133,7 +141,7 @@ function submit() {
   min-width: 0;
 }
 .choicebody b {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-head);
 }

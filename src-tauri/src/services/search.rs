@@ -4,7 +4,8 @@
 
 use crate::error::Result;
 use crate::models::SearchHit;
-use crate::services::{diff, permission, version};
+use crate::services::{document, permission, version};
+use sha2::{Digest, Sha256};
 use crate::cas;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
@@ -44,27 +45,81 @@ pub fn index_topic(conn: &Connection, topic_id: i64) -> Result<()> {
 
 pub fn index_file(conn: &Connection, file_id: i64) -> Result<()> {
     let row = conn.query_row(
-        "SELECT pf.relative_path, w.root_path, w.task_id FROM physical_file pf JOIN workspace w ON w.id=pf.workspace_id WHERE pf.id=?1",
+        "SELECT pf.relative_path, w.root_path, w.task_id, pf.hash, pf.state
+         FROM physical_file pf JOIN workspace w ON w.id=pf.workspace_id WHERE pf.id=?1",
         [file_id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?)),
+        |r| Ok((
+            r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?,
+            r.get::<_, Option<String>>(3)?, r.get::<_, String>(4)?,
+        )),
     ).optional()?;
-    let Some((rel, root, task_id)) = row else { return Ok(()); };
+    let Some((rel, root, task_id, hash, state)) = row else { return Ok(()); };
     let abs = Path::new(&root).join(&rel);
     let title = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| rel.clone());
-    let body = if abs.exists() {
-        let ext = abs.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-        if diff::is_text_ext(&ext) {
-            std::fs::read(&abs).ok().and_then(|b| diff::extract_text(&b, &ext)).unwrap_or_default()
-        } else { String::new() }
-    } else {
-        // 文件缺失：保留最后已知内容，使其仍可检索（access_state 标记「缺失」，FR-17 历史保留）
-        conn.query_row(
+    if state == "missing" || abs.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        // 全局检索保留最后已知内容并标记缺失。AI 正文检索只查询仍可访问的文件。
+        let body = conn.query_row(
             "SELECT body FROM search_index WHERE kind='file' AND ref_id=?1",
-            params![file_id.to_string()],
+            [file_id.to_string()],
             |r| r.get::<_, String>(0),
-        ).optional()?.unwrap_or_default()
+        ).optional()?.unwrap_or_default();
+        return upsert(conn, "file", file_id, &title, &body, Some(&abs.to_string_lossy()), task_id, &rel);
+    }
+
+    let read = std::fs::canonicalize(&root).ok().zip(std::fs::canonicalize(&abs).ok())
+        .filter(|(root, path)| path.starts_with(root))
+        .and_then(|(_, path)| {
+            let metadata = std::fs::metadata(&path).ok()?;
+            if !metadata.is_file() || metadata.len() > document::MAX_INDEX_BYTES {
+                return None;
+            }
+            std::fs::read(path).ok()
+        });
+    let (body, incomplete) = match read {
+        Some(bytes) => {
+            if hash.as_ref().is_some_and(|expected| format!("{:x}", Sha256::digest(&bytes)) != *expected) {
+                // 文件在扫描后又变化了，等下一次扫描确认内容和快照的对应关系。
+                return Ok(());
+            }
+            let parsed = document::read_document(&bytes, &document::extension_of(&abs), document::MAX_INDEX_CHARS);
+            (parsed.content.unwrap_or_default(), parsed.truncated || parsed.note.is_some())
+        }
+        None => (String::new(), true),
     };
-    upsert(conn, "file", file_id, &title, &body, Some(&abs.to_string_lossy()), task_id, &rel)
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let revision_is_current: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id
+         WHERE pf.id = ?1 AND pf.hash IS ?2 AND pf.relative_path = ?3 AND w.root_path = ?4 AND pf.state = 'active')",
+        params![file_id, hash, rel, root],
+        |r| r.get(0),
+    )?;
+    if revision_is_current {
+        upsert(&tx, "file", file_id, &title, &body, Some(&abs.to_string_lossy()), task_id, &rel)?;
+        tx.execute(
+            "INSERT INTO file_content_state(file_id, indexed_hash, incomplete) VALUES (?1, ?2, ?3)
+             ON CONFLICT(file_id) DO UPDATE SET indexed_hash = excluded.indexed_hash, incomplete = excluded.incomplete",
+            params![file_id, hash, incomplete],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn index_pending_files(conn: &Connection, workspace_id: Option<i64>) -> Result<()> {
+    let ids = {
+        let mut stmt = conn.prepare(
+            "SELECT pf.id FROM physical_file pf
+             LEFT JOIN file_content_state cs ON cs.file_id = pf.id
+             WHERE pf.state = 'active' AND (?1 IS NULL OR pf.workspace_id = ?1)
+               AND (cs.file_id IS NULL OR cs.indexed_hash IS NOT pf.hash)",
+        )?;
+        let rows = stmt.query_map([workspace_id], |r| r.get::<_, i64>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for id in ids {
+        index_file(conn, id)?;
+    }
+    Ok(())
 }
 
 pub fn index_version(conn: &Connection, version_id: i64) -> Result<()> {
@@ -75,7 +130,7 @@ pub fn index_version(conn: &Connection, version_id: i64) -> Result<()> {
         if let Some(p) = storage {
             if let Ok(bytes) = std::fs::read(&p) {
                 let ext = v.source_path.as_deref().and_then(|s| Path::new(s).extension()).map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-                if let Some(text) = diff::extract_text(&bytes, &ext) {
+                if let Some(text) = document::read_document(&bytes, &ext, document::MAX_INDEX_CHARS).content {
                     if !body.is_empty() { body.push('\n'); }
                     body.push_str(&text);
                 }
@@ -90,9 +145,10 @@ pub fn index_version(conn: &Connection, version_id: i64) -> Result<()> {
 /// 全量重建（兜底/初始化）。
 pub fn reindex_all(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM search_index", [])?;
+    conn.execute("DELETE FROM file_content_state", [])?;
     for id in select_ids(conn, "SELECT id FROM task")? { let _ = index_task(conn, id); }
     for id in select_ids(conn, "SELECT id FROM topic")? { let _ = index_topic(conn, id); }
-    for id in select_ids(conn, "SELECT id FROM physical_file WHERE state='active'")? { let _ = index_file(conn, id); }
+    index_pending_files(conn, None)?;
     for id in select_ids(conn, "SELECT id FROM version")? { let _ = index_version(conn, id); }
     Ok(())
 }

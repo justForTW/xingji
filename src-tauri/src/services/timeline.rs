@@ -73,6 +73,62 @@ fn normalize_at(raw: &str) -> String {
     format!("{date} {time}")
 }
 
+pub fn local_timestamp(raw: &str) -> String {
+    if raw.trim().len() > 10 {
+        let at = chrono::DateTime::parse_from_rfc3339(&raw.trim().replacen(' ', "T", 1))
+            .map(|at| at.to_utc())
+            .ok()
+            .or_else(|| {
+                chrono::NaiveDateTime::parse_from_str(&normalize_at(raw), "%Y-%m-%d %H:%M:%S")
+                    .ok()
+                    .map(|at| at.and_utc())
+            });
+        if let Some(at) = at {
+            return at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string();
+        }
+    }
+    normalize_at(raw)
+}
+
+struct TimelineWindow<'a> {
+    from: Option<&'a str>,
+    to: Option<&'a str>,
+    task_id: Option<i64>,
+    local: bool,
+}
+
+impl<'range> TimelineWindow<'range> {
+    fn display_time(&self, raw: &str, wall_time: bool) -> String {
+        if self.local && !wall_time {
+            local_timestamp(raw)
+        } else {
+            normalize_at(raw)
+        }
+    }
+
+    fn day_sql(&self, time: &str) -> String {
+        if self.local {
+            format!("CASE WHEN length(trim({time})) = 10 THEN trim({time})
+                         ELSE COALESCE(date({time}, 'localtime'), substr(trim({time}), 1, 10)) END")
+        } else {
+            format!("substr(trim({time}), 1, 10)")
+        }
+    }
+
+    fn prepare<'a>(
+        &self, conn: &'a Connection, sql: &str, day: &str, task: &str,
+    ) -> Result<rusqlite::Statement<'a>> {
+        Ok(conn.prepare(&format!(
+            "{sql} AND (?1 IS NULL OR ({day}) >= ?1) AND (?2 IS NULL OR ({day}) <= ?2)
+             AND (?3 IS NULL OR ({task}) = ?3)"
+        ))?)
+    }
+
+    fn params(&self) -> (Option<&'range str>, Option<&'range str>, Option<i64>) {
+        (self.from, self.to, self.task_id)
+    }
+}
+
 /// 折叠空白并截断为至多 `max_chars` 个字符（超长时以 … 结尾，总长仍 ≤ max_chars）。
 fn excerpt(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -145,14 +201,18 @@ fn load_tasks(conn: &Connection) -> Result<HashMap<i64, TaskBrief>> {
 
 /// version：排除 trigger='before-restore' 的自动快照噪声。
 /// title = `版本 {label 或 v{id}}：{note 或 biz_kind}`；detail = 文档标题。
-fn version_items(conn: &Connection) -> Result<Vec<RawItem>> {
-    let mut stmt = conn.prepare(
+fn version_items(conn: &Connection, window: &TimelineWindow<'_>) -> Result<Vec<RawItem>> {
+    let day = window.day_sql("v.created_at");
+    let mut stmt = window.prepare(
+        conn,
         "SELECT v.id, v.created_at, v.label, v.note, v.biz_kind, v.document_id, v.file_id, \
                 d.title, d.task_id \
          FROM version v JOIN document d ON d.id = v.document_id \
          WHERE COALESCE(v.trigger, '') <> 'before-restore'",
+        &day,
+        "d.task_id",
     )?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map(window.params(), |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
@@ -179,7 +239,7 @@ fn version_items(conn: &Connection) -> Result<Vec<RawItem>> {
         out.push(RawItem {
             id: format!("version:{id}"),
             kind: "version",
-            at: normalize_at(&created_at),
+            at: window.display_time(&created_at, false),
             title,
             detail: opt_trim(Some(&doc_title)),
             task_id,
@@ -193,12 +253,16 @@ fn version_items(conn: &Connection) -> Result<Vec<RawItem>> {
 }
 
 /// file：physical_file.created_at 记「新增文件」；title = `新增文件：{name}`；detail = relative_path。
-fn file_items(conn: &Connection) -> Result<Vec<RawItem>> {
-    let mut stmt = conn.prepare(
+fn file_items(conn: &Connection, window: &TimelineWindow<'_>) -> Result<Vec<RawItem>> {
+    let day = window.day_sql("pf.created_at");
+    let mut stmt = window.prepare(
+        conn,
         "SELECT pf.id, pf.created_at, pf.relative_path, pf.document_id, w.task_id \
-         FROM physical_file pf LEFT JOIN workspace w ON w.id = pf.workspace_id",
+         FROM physical_file pf LEFT JOIN workspace w ON w.id = pf.workspace_id WHERE 1=1",
+        &day,
+        "w.task_id",
     )?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map(window.params(), |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
@@ -218,7 +282,7 @@ fn file_items(conn: &Connection) -> Result<Vec<RawItem>> {
         out.push(RawItem {
             id: format!("file:{id}"),
             kind: "file",
-            at: normalize_at(&created_at),
+            at: window.display_time(&created_at, false),
             title: format!("新增文件：{name}"),
             detail: opt_trim(Some(rel)),
             task_id,
@@ -232,10 +296,15 @@ fn file_items(conn: &Connection) -> Result<Vec<RawItem>> {
 }
 
 /// activity：title = action；detail = summary（summary 缺失时回退 content，避免手动记录丢失正文）。
-fn activity_items(conn: &Connection) -> Result<Vec<RawItem>> {
-    let mut stmt =
-        conn.prepare("SELECT id, task_id, action, summary, content, occurred_at FROM activity")?;
-    let rows = stmt.query_map([], |r| {
+fn activity_items(conn: &Connection, window: &TimelineWindow<'_>) -> Result<Vec<RawItem>> {
+    let day = window.day_sql("occurred_at");
+    let mut stmt = window.prepare(
+        conn,
+        "SELECT id, task_id, action, summary, content, occurred_at FROM activity WHERE 1=1",
+        &day,
+        "task_id",
+    )?;
+    let rows = stmt.query_map(window.params(), |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, Option<i64>>(1)?,
@@ -253,7 +322,7 @@ fn activity_items(conn: &Connection) -> Result<Vec<RawItem>> {
         out.push(RawItem {
             id: format!("activity:{id}"),
             kind: "activity",
-            at: normalize_at(&occurred_at),
+            at: window.display_time(&occurred_at, false),
             title,
             detail,
             task_id,
@@ -270,8 +339,11 @@ fn activity_items(conn: &Connection) -> Result<Vec<RawItem>> {
 /// title = `AI 对话：{会话标题 或 首条用户消息摘要}`；detail = 首条 user 消息摘要（≤100 字）；
 /// at = 最后一条消息时间（无则 session.created_at）。
 /// 任务关联：单任务 scope 优先；否则取引用中最常见的 task_id；再否则 scope 的首个有效任务。
-fn chat_items(conn: &Connection, tasks: &HashMap<i64, TaskBrief>) -> Result<Vec<RawItem>> {
-    let mut stmt = conn.prepare(
+fn chat_items(conn: &Connection, tasks: &HashMap<i64, TaskBrief>, window: &TimelineWindow<'_>) -> Result<Vec<RawItem>> {
+    let day = window.day_sql(
+        "COALESCE((SELECT MAX(m.created_at) FROM ai_message m WHERE m.session_id = s.id), s.created_at)"
+    );
+    let mut stmt = conn.prepare(&format!(
         "SELECT s.id, s.title, s.scope_json, s.created_at, \
                 (SELECT m.content FROM ai_message m WHERE m.session_id = s.id AND m.role = 'user' \
                   ORDER BY m.created_at ASC, m.id ASC LIMIT 1), \
@@ -280,9 +352,10 @@ fn chat_items(conn: &Connection, tasks: &HashMap<i64, TaskBrief>) -> Result<Vec<
                   WHERE m.session_id = s.id AND a.task_id IS NOT NULL \
                   GROUP BY a.task_id ORDER BY COUNT(*) DESC, a.task_id ASC LIMIT 1) \
          FROM ai_session s \
-         WHERE EXISTS (SELECT 1 FROM ai_message m WHERE m.session_id = s.id)",
-    )?;
-    let rows = stmt.query_map([], |r| {
+         WHERE EXISTS (SELECT 1 FROM ai_message m WHERE m.session_id = s.id)
+           AND (?1 IS NULL OR ({day}) >= ?1) AND (?2 IS NULL OR ({day}) <= ?2)"
+    ))?;
+    let rows = stmt.query_map((window.from, window.to), |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, Option<String>>(1)?,
@@ -337,7 +410,7 @@ fn chat_items(conn: &Connection, tasks: &HashMap<i64, TaskBrief>) -> Result<Vec<
         out.push(RawItem {
             id: format!("chat:{id}"),
             kind: "chat",
-            at: normalize_at(&at),
+            at: window.display_time(&at, false),
             title: format!("AI 对话：{name}"),
             detail: user_excerpt,
             task_id,
@@ -351,13 +424,17 @@ fn chat_items(conn: &Connection, tasks: &HashMap<i64, TaskBrief>) -> Result<Vec<
 }
 
 /// result：title = `成果归档：{name}`；detail = result_type（+ 用途）；at = formed_at 或 created_at。
-fn result_items(conn: &Connection) -> Result<Vec<RawItem>> {
-    let mut stmt = conn.prepare(
+fn result_items(conn: &Connection, window: &TimelineWindow<'_>) -> Result<Vec<RawItem>> {
+    let day = format!("COALESCE(substr(NULLIF(trim(r.formed_at), ''), 1, 10), {})", window.day_sql("r.created_at"));
+    let mut stmt = window.prepare(
+        conn,
         "SELECT r.id, r.task_id, r.version_id, r.name, r.result_type, r.purpose, r.formed_at, \
                 r.created_at, v.document_id, v.file_id, v.label \
-         FROM result r LEFT JOIN version v ON v.id = r.version_id",
+         FROM result r LEFT JOIN version v ON v.id = r.version_id WHERE 1=1",
+        &day,
+        "r.task_id",
     )?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map(window.params(), |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, i64>(1)?,
@@ -388,7 +465,8 @@ fn result_items(conn: &Connection) -> Result<Vec<RawItem>> {
             label,
         ) = row?;
         let name = opt_trim(Some(&name)).unwrap_or_else(|| "未命名成果".to_string());
-        let at = opt_trim(formed_at.as_deref()).unwrap_or_else(|| created_at.clone());
+        let formed_at = opt_trim(formed_at.as_deref());
+        let at = formed_at.as_deref().unwrap_or(&created_at);
         let mut parts: Vec<String> = Vec::new();
         if let Some(rt) = opt_trim(result_type.as_deref()) {
             parts.push(rt);
@@ -404,7 +482,7 @@ fn result_items(conn: &Connection) -> Result<Vec<RawItem>> {
         out.push(RawItem {
             id: format!("result:{id}"),
             kind: "result",
-            at: normalize_at(&at),
+            at: window.display_time(at, formed_at.is_some()),
             title: format!("成果归档：{name}"),
             detail,
             task_id: Some(task_id),
@@ -418,13 +496,17 @@ fn result_items(conn: &Connection) -> Result<Vec<RawItem>> {
 }
 
 /// task：task.created_at 记「创建任务」；已有创建类 activity 的任务不重复生成。
-fn task_items(conn: &Connection) -> Result<Vec<RawItem>> {
-    let mut stmt = conn.prepare(
+fn task_items(conn: &Connection, window: &TimelineWindow<'_>) -> Result<Vec<RawItem>> {
+    let day = window.day_sql("t.created_at");
+    let mut stmt = window.prepare(
+        conn,
         "SELECT t.id, t.created_at, t.title FROM task t \
          WHERE NOT EXISTS (SELECT 1 FROM activity a WHERE a.task_id = t.id \
              AND (a.action = '创建' OR a.action LIKE '%创建任务%'))",
+        &day,
+        "t.id",
     )?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map(window.params(), |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
@@ -437,7 +519,7 @@ fn task_items(conn: &Connection) -> Result<Vec<RawItem>> {
         out.push(RawItem {
             id: format!("task:{id}"),
             kind: "task",
-            at: normalize_at(&created_at),
+            at: window.display_time(&created_at, false),
             title: "创建任务".to_string(),
             detail: opt_trim(Some(&title)),
             task_id: Some(id),
@@ -466,16 +548,38 @@ pub fn get_work_timeline(
     task_id: Option<i64>,
     kinds: Option<&[String]>,
 ) -> Result<TimelineResult> {
+    timeline(conn, from, to, task_id, kinds, false)
+}
+
+pub fn get_local_work_timeline(
+    conn: &Connection,
+    from: Option<&str>,
+    to: Option<&str>,
+    task_id: Option<i64>,
+    kinds: Option<&[String]>,
+) -> Result<TimelineResult> {
+    timeline(conn, from, to, task_id, kinds, true)
+}
+
+fn timeline(
+    conn: &Connection,
+    from: Option<&str>,
+    to: Option<&str>,
+    task_id: Option<i64>,
+    kinds: Option<&[String]>,
+    local: bool,
+) -> Result<TimelineResult> {
     let (from, to) = validate_range(from, to)?;
     let tasks = load_tasks(conn)?;
+    let window = TimelineWindow { from: from.as_deref(), to: to.as_deref(), task_id, local };
 
     let mut raw: Vec<RawItem> = Vec::new();
-    raw.extend(version_items(conn)?);
-    raw.extend(file_items(conn)?);
-    raw.extend(activity_items(conn)?);
-    raw.extend(chat_items(conn, &tasks)?);
-    raw.extend(result_items(conn)?);
-    raw.extend(task_items(conn)?);
+    raw.extend(version_items(conn, &window)?);
+    raw.extend(file_items(conn, &window)?);
+    raw.extend(activity_items(conn, &window)?);
+    raw.extend(chat_items(conn, &tasks, &window)?);
+    raw.extend(result_items(conn, &window)?);
+    raw.extend(task_items(conn, &window)?);
 
     // from/to/taskId 过滤：counts 的统计口径（kinds 过滤前）。
     let scoped: Vec<RawItem> = raw

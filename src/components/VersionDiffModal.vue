@@ -211,12 +211,12 @@ function prefix(t: DiffBlock['type']): string {
   border: 1px solid var(--border-soft);
 }
 .swatch.added {
-  background: var(--success-subtle);
-  border-color: #aceebb;
+  background: #eff8f4;
+  border-color: #b6e4d8;
 }
 .swatch.deleted {
-  background: var(--danger-subtle);
-  border-color: #ffcecb;
+  background: #fdf2f2;
+  border-color: #f3c7c2;
 }
 .swatch.modified {
   background: var(--warning-subtle);
@@ -285,8 +285,8 @@ function prefix(t: DiffBlock['type']): string {
   color: var(--text-muted);
 }
 .line.old {
-  color: var(--danger-emphasis);
-  background: var(--danger-subtle);
+  color: var(--danger);
+  background: #fdf2f2;
   border-radius: 4px;
   padding: 2px 5px;
 }
@@ -295,7 +295,7 @@ function prefix(t: DiffBlock['type']): string {
 }
 .line.new {
   color: var(--success-emphasis);
-  background: var(--success-subtle);
+  background: #eff8f4;
   border-radius: 4px;
   padding: 2px 5px;
 }

@@ -400,3 +400,50 @@ fn incremental_honors_cancel_and_requires_workspace() {
     let res = file::scan_paths_sync(&conn, no_ws, &abs, &mut p, &|| false);
     assert!(res.is_err(), "未绑定工作目录的增量扫描应返回 Err");
 }
+
+#[test]
+fn autosave_off_tracks_changes_and_resume_captures_one_baseline() {
+    let (conn, _) = setup();
+    let tid = mk(&conn, "快照策略");
+    let abs = ws_path(&conn, tid).join("方案_V1.1.txt");
+    std::fs::write(&abs, "初稿").unwrap();
+    assert_eq!(full_scan(&conn, tid).snapshotted, 1);
+    let doc = pf(&conn, tid, "方案_V1.1.txt").unwrap().document_id.unwrap();
+
+    config::set_version_config(&conn, Some(false), None, None, None).unwrap();
+    std::fs::write(&abs, "修订一").unwrap();
+    assert_eq!(inc_scan(&conn, tid, &[&abs]).unwrap().snapshotted, 0);
+    std::fs::write(&abs, "修订二").unwrap();
+    assert_eq!(full_scan(&conn, tid).snapshotted, 0);
+    assert_eq!(doc_version_count(&conn, doc), 1);
+
+    config::set_version_config(&conn, Some(true), None, None, None).unwrap();
+    assert_eq!(full_scan(&conn, tid).snapshotted, 1);
+    assert_eq!(full_scan(&conn, tid).snapshotted, 0);
+    assert_eq!(doc_version_count(&conn, doc), 2);
+}
+
+#[test]
+fn suggested_group_can_be_undone_without_changing_original_files() {
+    let (conn, _) = setup();
+    let tid = mk(&conn, "方案");
+    let root = ws_path(&conn, tid);
+    std::fs::write(root.join("推广方案.txt"), "初稿").unwrap();
+    std::fs::write(root.join("推广方案_最终版2.txt"), "正式稿").unwrap();
+    full_scan(&conn, tid);
+    let suggestions = file::suggest_groups(&conn, tid).unwrap();
+    assert_eq!(suggestions.len(), 1);
+    let proposal = &suggestions[0];
+    let change = file::apply_group_suggestion(&conn, &proposal.file_ids, &proposal.title).unwrap();
+    for membership in &change.files {
+        assert!(membership.previous_document_id.is_some());
+        assert_eq!(file::list_files(&conn, tid, None, None, true).unwrap().into_iter()
+            .find(|f| f.id == membership.file_id).unwrap().document_id, Some(change.document_id));
+    }
+    file::undo_group_suggestion(&conn, &change).unwrap();
+    for membership in &change.files {
+        assert_eq!(file::list_files(&conn, tid, None, None, true).unwrap().into_iter()
+            .find(|f| f.id == membership.file_id).unwrap().document_id, membership.previous_document_id);
+    }
+    assert_eq!(std::fs::read_to_string(root.join("推广方案_最终版2.txt")).unwrap(), "正式稿");
+}

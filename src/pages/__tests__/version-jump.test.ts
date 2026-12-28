@@ -56,6 +56,11 @@ function versionRows(wrapper: any) {
   return wrapper.findAll('.vtable tbody tr')
 }
 
+/** 版本中心左右分栏：左栏版本历史行（每个版本一行，带 data-file-id 供滚动定位）。 */
+function historyRows(wrapper: any) {
+  return wrapper.findAll('.vpair')
+}
+
 const REPORT = '关于AICoding技术侧推广方案的报告.docx'
 const REPORT_DOC = '关于AICoding技术侧推广方案的报告'
 const PPTX = '大模型准入培训材料.pptx'
@@ -196,11 +201,11 @@ describe('版本中心 fileId 深链（v0.2.3：保留标识 / 定位，不再�
     const chip = wrapper.find('.docheader .focus-file')
     expect(chip.exists()).toBe(true)
     expect(chip.text()).toContain(REPORT)
-    expect(versionRows(wrapper)).toHaveLength(4)
+    expect(historyRows(wrapper)).toHaveLength(4)
     // 高亮背景/左侧色条已移除：不存在 .file-hit 行
-    expect(wrapper.findAll('.vtable tbody tr.file-hit')).toHaveLength(0)
+    expect(wrapper.findAll('.file-hit')).toHaveLength(0)
     // 滚动定位仍保留（data-file-id 定位目标），只是不再着色
-    expect(wrapper.findAll('.vtable tbody tr[data-file-id="5"]')).toHaveLength(4)
+    expect(wrapper.findAll('.vpair[data-file-id="5"]')).toHaveLength(4)
     wrapper.unmount()
   })
 
@@ -211,8 +216,9 @@ describe('版本中心 fileId 深链（v0.2.3：保留标识 / 定位，不再�
     const chip = wrapper.find('.docheader .focus-file')
     expect(chip.exists()).toBe(true)
     expect(chip.text()).toContain(PPTX)
-    expect(versionRows(wrapper)).toHaveLength(2)
-    expect(wrapper.findAll('.vtable tbody tr.file-hit')).toHaveLength(0)
+    expect(historyRows(wrapper)).toHaveLength(2)
+    expect(wrapper.findAll('.vpair[data-file-id="8"]')).toHaveLength(2)
+    expect(wrapper.findAll('.file-hit')).toHaveLength(0)
     wrapper.unmount()
   })
 
@@ -220,7 +226,8 @@ describe('版本中心 fileId 深链（v0.2.3：保留标识 / 定位，不再�
     const { wrapper } = await mountAt(VersionsPage, '/versions?taskId=4&documentId=4&fileId=5')
     expect(docSelectText(wrapper)).toContain(PPTX_DOC)
     expect(wrapper.find('.docheader .focus-file').exists()).toBe(false)
-    expect(wrapper.findAll('.vtable tbody tr.file-hit')).toHaveLength(0)
+    expect(wrapper.findAll('.file-hit')).toHaveLength(0)
+    expect(historyRows(wrapper)).toHaveLength(2)
     wrapper.unmount()
   })
 })

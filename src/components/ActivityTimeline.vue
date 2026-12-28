@@ -23,7 +23,7 @@ function kindLabel(kind: string): string {
 <template>
   <div class="timeline">
     <div v-if="activities.length === 0" class="muted empty-tip">暂无办理记录</div>
-    <div v-for="a in activities" :key="a.id" class="event" :class="a.actor">
+    <div v-for="a in activities" :id="'activity-' + a.id" :key="a.id" class="event" :class="a.actor" tabindex="-1">
       <div class="ehead">
         <b>{{ a.action }}</b>
         <span class="tag" :class="a.actor === 'system' ? 'sys' : 'normal'">

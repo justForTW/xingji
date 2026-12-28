@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import FileTable from '@/components/FileTable.vue'
 import VersionTable from '@/components/VersionTable.vue'
 import type { PhysicalFile, Version } from '@/api/types'
@@ -53,13 +53,25 @@ describe('FileTable 文件表', () => {
     expect(rows[1].text()).toContain('缺失')
   })
 
-  it('点击操作按钮 emit 打开/定位', async () => {
-    const wrapper = mount(FileTable, { props: { files: [file()], basePath: '/root' } })
+  it('点击操作按钮 emit 打开；定位收纳在「更多」菜单中并可 emit', async () => {
+    const wrapper = mount(FileTable, { props: { files: [file()], basePath: '/root' }, attachTo: document.body })
     const buttons = wrapper.findAll('.op')
     await buttons[0].trigger('click')
     expect(wrapper.emitted('open')).toBeTruthy()
-    await buttons[1].trigger('click')
+    // 操作列精简（v0.5）：定位不再占用行内按钮，改由「更多」菜单触发（能力不变）
+    const more = wrapper.find('button[aria-haspopup="menu"]')
+    expect(more.exists()).toBe(true)
+    await more.trigger('click')
+    await flushPromises()
+    const locate = [...document.querySelectorAll('.file-more-menu [role="menuitem"]')].find(
+      (b) => (b.textContent ?? '').includes('定位'),
+    ) as HTMLButtonElement | undefined
+    expect(locate).toBeTruthy()
+    locate!.click()
+    await flushPromises()
     expect(wrapper.emitted('locate')).toBeTruthy()
+    expect(wrapper.emitted('locate')![0]).toEqual([file()])
+    wrapper.unmount()
   })
 })
 

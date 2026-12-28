@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ChatCitation, ChatMessage, ChatScope, ChatSession, Grant } from '@/api/types'
-import { errorMessage } from '@/api/client'
+import { client, errorMessage } from '@/api/client'
 import { useChatStore } from '@/stores/chat'
 import { useModelsStore } from '@/stores/models'
 import { useTopicsStore } from '@/stores/topics'
@@ -11,6 +11,7 @@ import { toast } from '@/components/toast'
 import { confirm } from '@/components/confirm'
 import AppModal from '@/components/AppModal.vue'
 import AppSelect from '@/components/AppSelect.vue'
+import AppIcon from '@/components/AppIcon.vue'
 
 const QUICK_PROMPTS = [
   '汇总本周与 AI Coding 相关的材料修改',
@@ -33,7 +34,7 @@ const scopePaths = ref<string[]>([])
 const customPath = ref('')
 
 const scopeOptions = [
-  { label: '全部授权目录', value: 'all', icon: 'globe', description: '读取全部已授权工作目录（只读）' },
+  { label: '全部授权目录', value: 'all', icon: 'globe', description: '在会话允许的已授权目录内读取' },
   { label: '按专题', value: 'topics', icon: 'topic', description: '按专题限定检索范围，可多选' },
   { label: '按任务', value: 'tasks', icon: 'task', description: '按任务限定检索范围，可多选' },
   { label: '指定目录', value: 'paths', icon: 'path', description: '从授权目录中点选或手输路径' },
@@ -57,6 +58,7 @@ const renameTitle = ref('')
 const renameError = ref('')
 
 const messagesEl = ref<HTMLElement | null>(null)
+const draftEl = ref<HTMLTextAreaElement | null>(null)
 
 const enabledModels = computed(() => modelsStore.models.filter((m) => m.enabled))
 const modelOptions = computed(() =>
@@ -71,6 +73,27 @@ const modelOptions = computed(() =>
 )
 const modelReady = computed(() => enabledModels.value.length > 0)
 const canRegenerate = computed(() => chat.messages.some((m) => m.role === 'user'))
+
+/** 顶部「当前范围」胶囊：把当前选择翻译成一句短标签。 */
+const scopeSummary = computed(() => {
+  if (scopeKind.value === 'topics' && scopeTopicIds.value.length > 0) {
+    const names = scopeTopicIds.value.map(
+      (id) => topicsStore.topics.find((t) => t.id === id)?.name ?? `#${id}`,
+    )
+    return `专题 ${names.join('、')}`
+  }
+  if (scopeKind.value === 'tasks' && scopeTaskIds.value.length > 0) {
+    const codes = scopeTaskIds.value.map(
+      (id) => tasksStore.tasks.find((t) => t.id === id)?.code ?? `#${id}`,
+    )
+    return `任务 ${codes.join('、')}`
+  }
+  if (scopeKind.value === 'paths' && scopePaths.value.length > 0) {
+    const first = scopePaths.value[0].split(/[\\/]/).filter(Boolean).pop() ?? scopePaths.value[0]
+    return scopePaths.value.length === 1 ? `目录 ${first}` : `目录 ${first} 等 ${scopePaths.value.length} 个`
+  }
+  return '全部授权目录'
+})
 
 onMounted(async () => {
   await chat.subscribe()
@@ -93,6 +116,51 @@ onMounted(async () => {
 
   const q = route.query
   const qTaskId = q.taskId != null && String(q.taskId) !== '' ? Number(q.taskId) : null
+  const qDocumentId = q.documentId != null && String(q.documentId) !== '' ? Number(q.documentId) : null
+  const rawAsk = Array.isArray(q.ask) ? q.ask[0] : q.ask
+  const ask = rawAsk != null ? String(rawAsk).trim() : ''
+
+  // 版本中心「就此修改提问」：?ask=&taskId=&documentId=
+  // → 任务合法时把范围锁定到该任务，预填问题并聚焦输入框（不自动发送）。
+  if (ask) {
+    const task =
+      qTaskId != null && Number.isFinite(qTaskId)
+        ? tasksStore.tasks.find((t) => t.id === qTaskId)
+        : undefined
+    if (task) {
+      scopeKind.value = 'tasks'
+      scopeTaskIds.value = [task.id]
+      scopeTopicIds.value = []
+      scopePaths.value = []
+      contextTaskId.value = task.id
+      contextLabel.value = `任务 ${task.code}${task.title ? `「${task.title}」` : ''}`
+      if (qDocumentId != null && Number.isFinite(qDocumentId)) {
+        try {
+          const docs = await client.list_documents(task.id)
+          const doc = docs.find((d) => d.id === qDocumentId)
+          if (doc) contextLabel.value += ` · 文档「${doc.title}」`
+        } catch {
+          // 文档标题仅用于上下文提示，读取失败不影响预填与范围
+        }
+      }
+    }
+    draft.value = ask
+    try {
+      const s = await chat.createSession({
+        title: task ? `关于 ${task.code} 的对话` : '新会话',
+        modelId: chatModelId.value ?? undefined,
+        scope: currentScope(),
+      })
+      applySessionScope(s)
+      toast('已预填问题并带入任务范围，可直接发送', 'info')
+    } catch (e) {
+      toast(errorMessage(e), 'error')
+    }
+    await nextTick()
+    draftEl.value?.focus()
+    return
+  }
+
   if (qTaskId != null && Number.isFinite(qTaskId)) {
     // 从任务 / 文件 / 版本带入引用上下文：新建带范围的会话并预填问题
     const taskId = qTaskId
@@ -324,7 +392,7 @@ async function stop() {
   if (sid == null) return
   try {
     await chat.cancelTurn(sid)
-    toast('已停止本轮生成', 'info')
+    toast('已请求停止生成', 'info')
   } catch (e) {
     toast(errorMessage(e), 'error')
   }
@@ -411,10 +479,15 @@ function jumpCitation(c: ChatCitation) {
     toast('该引用未关联可跳转的任务', 'info')
     return
   }
-  const label = c.label ?? ''
-  const isResult = label.startsWith('成果：')
-  const tab = isResult ? undefined : c.versionId != null ? '文档版本' : c.fileId != null ? '工作文件' : undefined
-  router.push({ name: 'task', params: { id: String(taskId) }, query: tab ? { tab } : {} })
+  if (c.versionId != null) {
+    router.push({ name: 'versions', query: { taskId: String(taskId), versionId: String(c.versionId) } })
+    return
+  }
+  if (c.fileId != null) {
+    router.push({ name: 'files', query: { taskId: String(taskId), fileId: String(c.fileId) } })
+    return
+  }
+  router.push({ name: 'task', params: { id: String(taskId) } })
 }
 
 function msgStatusClass(s: ChatMessage['status']): string {
@@ -424,24 +497,46 @@ function msgStatusClass(s: ChatMessage['status']): string {
 }
 
 function roleLabel(m: ChatMessage): string {
-  return m.role === 'user' ? '我' : 'AI 助手'
+  return m.role === 'user' ? '我' : '行迹 AI'
 }
 </script>
 
 <template>
-  <div class="heading">
+  <div class="heading chathead">
     <div>
       <h1>AI 对话</h1>
-      <p>DeepSeek Harness 智能体 · 跨目录检索、材料分析、写作辅助</p>
+      <p>只读取已授权的本地工作目录；未读不引用，回答标注来源，可一键回到任务、文件与版本。</p>
     </div>
-    <button type="button" @click="openGrants">管理授权目录</button>
+    <div class="head-actions">
+      <span class="head-field">
+        <span class="head-label">模型</span>
+        <AppSelect
+          v-model="chatModelId"
+          :options="modelOptions"
+          aria-label="对话模型"
+          searchable
+          placeholder="选择模型"
+          :empty-value="null"
+          :disabled="chat.running"
+          class="head-model"
+        />
+      </span>
+      <button type="button" class="ghost manage-grants" @click="openGrants">
+        <AppIcon name="shield" :size="15" /> 管理授权目录
+      </button>
+    </div>
   </div>
 
   <div class="panel chatgrid">
-    <!-- 会话列表 -->
-    <aside class="sessions">
-      <button class="primary" style="width:100%; margin-bottom:14px" type="button" @click="newSession">＋ 新建会话</button>
-      <small>最近会话</small>
+    <!-- 会话列表（浅灰侧栏） -->
+    <aside class="sessions" aria-label="会话列表">
+      <button class="primary new-session" type="button" @click="newSession">
+        <AppIcon name="plus" :size="15" /> 新建会话
+      </button>
+      <div class="sesshead">
+        <span>最近会话</span>
+        <span class="sesscount">{{ chat.sessions.length }}</span>
+      </div>
       <div v-if="chat.sessions.length === 0" class="muted sessempty">暂无会话</div>
       <div
         v-for="s in chat.sessions"
@@ -449,183 +544,240 @@ function roleLabel(m: ChatMessage): string {
         class="sessionrow"
         :class="{ active: chat.activeSessionId === s.id }"
       >
-        <button type="button" class="session" @click="selectSession(s)">{{ s.title }}</button>
+        <button type="button" class="session" :title="s.title" @click="selectSession(s)">
+          {{ s.title }}
+        </button>
         <span class="sessacts">
-          <button type="button" class="ghost op" title="重命名" aria-label="重命名会话" @click.stop="openRename(s)">✎</button>
-          <button type="button" class="ghost op danger-text" title="删除" aria-label="删除会话" @click.stop="removeSession(s)">✕</button>
+          <button
+            type="button"
+            class="ghost op"
+            title="重命名"
+            aria-label="重命名会话"
+            @click.stop="openRename(s)"
+          >
+            <AppIcon name="pencil" :size="13" />
+          </button>
+          <button
+            type="button"
+            class="ghost op danger-text"
+            title="删除"
+            aria-label="删除会话"
+            @click.stop="removeSession(s)"
+          >
+            <AppIcon name="trash-2" :size="13" />
+          </button>
         </span>
       </div>
-      <div class="notice" style="margin-top:20px">
-        只读访问 {{ chat.grants.length }} 个授权目录<br />禁止访问未授权路径
+      <div class="sessfoot">
+        <AppIcon name="shield" :size="14" />
+        <div>
+          <span>只读访问 {{ chat.grants.length }} 个授权目录</span>
+          <small>禁止访问未授权路径</small>
+        </div>
       </div>
     </aside>
 
     <!-- 对话主区 -->
     <div class="chatarea">
-      <div class="toolbar chattop">
-        <span class="pill">Harness · 事件级流式</span>
+      <div class="chattop">
+        <span class="scopepill">
+          <AppIcon name="shield" :size="13" />
+          <span class="scopepill-label">当前范围</span>
+          <span class="scopepill-sep" aria-hidden="true">·</span>
+          <span class="scopepill-value">{{ scopeSummary }}</span>
+        </span>
         <span v-if="chat.activeSessionId != null" class="muted sessname">
           {{ chat.sessions.find((s) => s.id === chat.activeSessionId)?.title ?? '' }}
         </span>
         <div class="spacer"></div>
-        <span v-if="chat.running" class="livepill">● {{ chat.liveStatus || '正在处理…' }}</span>
-        <span v-else class="muted">发送后按事件级进度展示（无 token 级打字机）</span>
+        <span v-if="chat.running" class="livepill">
+          <i class="livedot" aria-hidden="true"></i>{{ chat.liveStatus || '正在处理…' }}
+        </span>
+        <span v-else class="chattop-meta">事件级流式 · 无 token 级打字机</span>
       </div>
 
       <div ref="messagesEl" class="messages">
         <template v-if="chat.activeSessionId == null">
-          <div class="blank">
-            暂无会话，点击左侧「新建会话」开始；或从任务 / 工作文件 / 文档版本页带入引用上下文打开对话。
+          <div class="blank chatblank">
+            <span class="blankglyph" aria-hidden="true"><AppIcon name="sparkles" :size="22" /></span>
+            <b>还没有对话</b>
+            <p>点击左侧「新建会话」开始；或从任务 / 工作文件 / 文档版本页带入引用上下文打开对话。</p>
           </div>
         </template>
         <template v-else-if="chat.messages.length === 0">
-          <div class="blank">
-            向 AI 提问，或选择授权目录后检索工作材料。
-            <div class="quickprompts">
-              <button v-for="p in QUICK_PROMPTS" :key="p" type="button" class="chip" @click="draft = p">{{ p }}</button>
+          <div class="blank chatblank">
+            <span class="blankglyph" aria-hidden="true"><AppIcon name="sparkles" :size="22" /></span>
+            <b>向 AI 提问，开始梳理工作材料</b>
+            <p>可选一个范围后检索授权目录，或试试下面的问题。</p>
+            <div v-if="!contextLabel" class="quickprompts">
+              <button
+                v-for="p in QUICK_PROMPTS"
+                :key="p"
+                type="button"
+                class="chip quickchip"
+                @click="draft = p"
+              >
+                {{ p }}
+              </button>
             </div>
           </div>
         </template>
+
         <div
           v-for="m in chat.messages"
           :key="m.id"
           class="message"
           :class="[m.role, { failed: m.status === '失败' }]"
         >
-          <h4>
-            {{ roleLabel(m) }}
-            <span v-if="m.status !== '已完成'" class="tag" :class="msgStatusClass(m.status)">{{ m.status }}</span>
-          </h4>
-          <p v-if="m.content" class="content">{{ m.content }}</p>
-          <p v-else-if="m.status === '生成中'" class="muted generating">AI 正在准备回答…</p>
+          <span v-if="m.role === 'assistant'" class="ai-avatar" aria-hidden="true">
+            <AppIcon name="sparkles" :size="15" />
+          </span>
+          <div class="msgmain">
+            <div class="msghead">
+              <span class="msgrole">{{ roleLabel(m) }}</span>
+              <span v-if="m.status !== '已完成'" class="tag" :class="msgStatusClass(m.status)">{{ m.status }}</span>
+            </div>
+            <div class="msgbubble" :class="{ 'user-bubble': m.role === 'user' }">
+              <p v-if="m.content" class="content">{{ m.content }}</p>
+              <p v-else-if="m.status === '生成中'" class="muted generating">AI 正在准备回答…</p>
+            </div>
 
-          <div v-if="m.toolCalls.length" class="tools">
-            <span class="tools-label">工具调用</span>
-            <span
-              v-for="tc in m.toolCalls"
-              :key="tc.id"
-              class="toolchip"
-              :class="{ denied: tc.resultStatus === '已拒绝' }"
-            >
-              {{ tc.tool }} · {{ tc.resultStatus }}
-              <small v-if="tc.detail" class="muted"> · {{ tc.detail }}</small>
-            </span>
-          </div>
+            <div v-if="m.toolCalls.length" class="tools">
+              <span class="tools-label">工具调用</span>
+              <span
+                v-for="tc in m.toolCalls"
+                :key="tc.id"
+                class="toolchip"
+                :class="{ denied: tc.resultStatus === '已拒绝' }"
+              >
+                {{ tc.tool }} · {{ tc.resultStatus }}
+                <small v-if="tc.detail" class="muted"> · {{ tc.detail }}</small>
+              </span>
+            </div>
 
-          <div v-if="m.citations.length" class="cites">
-            <button
-              v-for="c in m.citations"
-              :key="c.id"
-              type="button"
-              class="ref"
-              :title="`跳转到：${c.locator ?? c.label ?? ''}`"
-              @click="jumpCitation(c)"
-            >
-              <span class="reftype">{{ citationTypeLabel(c) }}</span>{{ c.label ?? c.locator ?? `引用 #${c.id}` }}
-            </button>
+            <div v-if="m.citations.length" class="cites">
+              <button
+                v-for="c in m.citations"
+                :key="c.id"
+                type="button"
+                class="ref"
+                :title="`跳转到：${c.locator ?? c.label ?? ''}`"
+                @click="jumpCitation(c)"
+              >
+                <AppIcon name="file-text" :size="16" class="reficon" />
+                <span class="refbody">
+                  <span class="reftype">{{ citationTypeLabel(c) }}</span>
+                  <span class="reflabel">{{ c.label ?? c.locator ?? `引用 #${c.id}` }}</span>
+                </span>
+                <AppIcon name="arrow-up-right" :size="15" class="refgo" />
+              </button>
+            </div>
           </div>
         </div>
 
-        <div v-if="chat.running && chat.liveStatus" class="liverow">● {{ chat.liveStatus }}</div>
+        <div v-if="chat.running && chat.liveStatus" class="liverow">
+          <i class="livedot" aria-hidden="true"></i>{{ chat.liveStatus }}
+        </div>
         <div v-if="chat.liveError" class="notice warn liveerror">{{ chat.liveError }}</div>
       </div>
 
       <div class="composer">
         <div v-if="contextLabel" class="ctxrow">
-          <span class="ctxchip">带入引用上下文：{{ contextLabel }}</span>
+          <span class="ctxchip">
+            <AppIcon name="link" :size="13" />
+            带入引用上下文：{{ contextLabel }}
+          </span>
           <button type="button" class="ghost op" @click="clearContext">清除上下文</button>
         </div>
-        <textarea
-          v-model="draft"
-          placeholder="输入问题，例如：对比报告前后两个版本"
-          aria-label="输入问题"
-          @keydown.enter.exact.prevent="send"
-        ></textarea>
-        <div class="toolbar comp-toolbar">
-          <label class="muted">范围</label>
-          <AppSelect
-            v-model="scopeKind"
-            :options="scopeOptions"
-            aria-label="对话范围"
-            class="scope-select"
-          />
-          <label class="muted">模型</label>
-          <AppSelect
-            v-model="chatModelId"
-            :options="modelOptions"
-            aria-label="对话模型"
-            searchable
-            placeholder="选择模型"
-            :empty-value="null"
-            :disabled="chat.running"
-            class="model-select"
-          />
-          <button type="button" @click="openGrants">▱ 授权目录</button>
-          <div class="spacer"></div>
-          <button v-if="!chat.running" type="button" class="primary" :disabled="!modelReady" @click="send">发送 ↑</button>
-          <button v-else type="button" class="danger" @click="stop">停止</button>
-          <button
-            v-if="!chat.running"
-            type="button"
-            :disabled="!modelReady || !canRegenerate"
-            @click="regenerate"
-          >
-            重新生成
-          </button>
-        </div>
+        <div class="composerbox">
+          <textarea
+            ref="draftEl"
+            v-model="draft"
+            placeholder="输入问题，例如：对比报告前后两个版本"
+            aria-label="输入问题"
+            rows="3"
+            @keydown.enter.exact.prevent="send"
+          ></textarea>
+          <div class="comp-toolbar">
+            <span class="comp-label">范围</span>
+            <AppSelect
+              v-model="scopeKind"
+              :options="scopeOptions"
+              aria-label="对话范围"
+              class="scope-select"
+            />
+            <button type="button" class="ghost grants-btn" @click="openGrants">
+              <AppIcon name="folder" :size="14" /> 授权目录
+            </button>
+            <div class="spacer"></div>
+            <button v-if="!chat.running" type="button" class="primary send-btn" :disabled="!modelReady" @click="send">
+              <AppIcon name="send" :size="14" /> 发送
+            </button>
+            <button v-else type="button" class="danger stop-btn" @click="stop">停止</button>
+            <button
+              v-if="!chat.running"
+              type="button"
+              class="regen-btn"
+              :disabled="!modelReady || !canRegenerate"
+              @click="regenerate"
+            >
+              重新生成
+            </button>
+          </div>
 
-        <!-- 范围细分 -->
-        <div v-if="scopeKind === 'topics'" class="scoperow">
-          <span class="muted">专题范围（多选）：</span>
-          <button
-            v-for="t in topicsStore.topics"
-            :key="t.id"
-            type="button"
-            class="chip"
-            :class="{ active: scopeTopicIds.includes(t.id) }"
-            @click="toggleTopic(t.id)"
-          >
-            {{ t.name }}
-          </button>
-        </div>
-        <div v-else-if="scopeKind === 'tasks'" class="scoperow">
-          <span class="muted">任务范围（多选）：</span>
-          <button
-            v-for="t in tasksStore.tasks"
-            :key="t.id"
-            type="button"
-            class="chip"
-            :class="{ active: scopeTaskIds.includes(t.id) }"
-            @click="toggleTask(t.id)"
-          >
-            {{ t.code }}
-          </button>
-        </div>
-        <div v-else-if="scopeKind === 'paths'" class="scoperow">
-          <span class="muted">指定目录（多选/手输）：</span>
-          <button
-            v-for="g in chat.grants"
-            :key="g.id"
-            type="button"
-            class="chip"
-            :class="{ active: scopePaths.includes(g.canonicalRoot) }"
-            @click="togglePath(g.canonicalRoot)"
-          >
-            {{ g.canonicalRoot }}
-          </button>
-          <input v-model="customPath" class="pathinput" placeholder="或输入目录路径" @keyup.enter="addCustomPath" />
-          <button type="button" class="ghost" @click="addCustomPath">加入范围</button>
-        </div>
+          <!-- 范围细分 -->
+          <div v-if="scopeKind === 'topics'" class="scoperow">
+            <span class="muted scoperow-label">专题范围（多选）：</span>
+            <button
+              v-for="t in topicsStore.topics"
+              :key="t.id"
+              type="button"
+              class="chip"
+              :class="{ active: scopeTopicIds.includes(t.id) }"
+              @click="toggleTopic(t.id)"
+            >
+              {{ t.name }}
+            </button>
+          </div>
+          <div v-else-if="scopeKind === 'tasks'" class="scoperow">
+            <span class="muted scoperow-label">任务范围（多选）：</span>
+            <button
+              v-for="t in tasksStore.tasks"
+              :key="t.id"
+              type="button"
+              class="chip"
+              :class="{ active: scopeTaskIds.includes(t.id) }"
+              @click="toggleTask(t.id)"
+            >
+              {{ t.code }}
+            </button>
+          </div>
+          <div v-else-if="scopeKind === 'paths'" class="scoperow">
+            <span class="muted scoperow-label">指定目录（多选/手输）：</span>
+            <button
+              v-for="g in chat.grants"
+              :key="g.id"
+              type="button"
+              class="chip"
+              :class="{ active: scopePaths.includes(g.canonicalRoot) }"
+              @click="togglePath(g.canonicalRoot)"
+            >
+              {{ g.canonicalRoot }}
+            </button>
+            <input v-model="customPath" class="pathinput" placeholder="或输入目录路径" @keyup.enter="addCustomPath" />
+            <button type="button" class="ghost" @click="addCustomPath">加入范围</button>
+          </div>
 
-        <div v-if="!modelReady" class="notice warn" style="margin-top:10px">
-          对话场景尚未配置可用模型，请先到「模型管理」启用模型并配置「AI 对话」场景路由。
+          <div v-if="!modelReady" class="notice warn" style="margin-top: 10px">
+            对话场景尚未配置可用模型，请先到「模型管理」启用模型并配置「AI 对话」场景路由。
+          </div>
+          <div v-if="scopeKind !== 'all' && currentScope() === null" class="muted scopenote">
+            未选择具体{{ scopeKind === 'topics' ? '专题' : scopeKind === 'tasks' ? '任务' : '目录' }}时沿用会话范围。
+          </div>
+          <small class="muted compnote">
+            事件级进度（无 token 级流式，DECISION-001）；只读取授权目录内文件，未读不引用，不执行 Shell / 写入 / 越权访问；浏览器演示为 mock 模拟。
+          </small>
         </div>
-        <div v-if="scopeKind !== 'all' && currentScope() === null" class="muted" style="margin-top:6px">
-          未选择具体{{ scopeKind === 'topics' ? '专题' : scopeKind === 'tasks' ? '任务' : '目录' }}时按「全部授权目录」处理。
-        </div>
-        <small class="muted compnote">
-          事件级进度（无 token 级流式，DECISION-001）；只读取授权目录内文件，未读不引用，不执行 Shell / 写入 / 越权访问；浏览器演示为 mock 模拟。
-        </small>
       </div>
     </div>
   </div>
@@ -636,6 +788,7 @@ function roleLabel(m: ChatMessage): string {
     <div class="grantlist">
       <div v-for="g in chat.grants" :key="g.id" class="grantitem">
         <div class="grantinfo">
+          <AppIcon name="folder" :size="15" class="granticon" />
           <span class="path">{{ g.canonicalRoot }}</span>
           <span class="tag">{{ g.mode === 'read' ? '只读' : '读写' }}</span>
         </div>
@@ -643,7 +796,7 @@ function roleLabel(m: ChatMessage): string {
       </div>
       <div v-if="chat.grants.length === 0" class="muted">暂无授权目录，AI 将无法访问任何本地文件。</div>
     </div>
-    <label class="fld" style="margin-top:12px">
+    <label class="fld" style="margin-top: 12px">
       新增授权目录（只读）
       <input v-model="newGrantPath" placeholder="例如：~/Work/其他专题" @keyup.enter="addGrant" />
     </label>
@@ -659,7 +812,7 @@ function roleLabel(m: ChatMessage): string {
       会话标题
       <input v-model="renameTitle" placeholder="输入会话标题" @keyup.enter="submitRename" />
     </label>
-    <div v-if="renameError" class="notice warn" style="margin-top:10px">{{ renameError }}</div>
+    <div v-if="renameError" class="notice warn" style="margin-top: 10px">{{ renameError }}</div>
     <template #actions>
       <button type="button" class="primary" @click="submitRename">保存</button>
     </template>
@@ -667,240 +820,562 @@ function roleLabel(m: ChatMessage): string {
 </template>
 
 <style scoped>
+/* —— 页头 —— */
+.chathead {
+  margin-bottom: 20px;
+}
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+.head-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.head-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.head-model {
+  width: 190px;
+}
+.manage-grants {
+  font-size: 13px;
+}
+
+/* —— 单卡布局：浅灰会话栏 + 白色对话区 —— */
 .chatgrid {
   display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
-  min-height: 640px;
+  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: calc(100vh - 220px);
+  min-height: 520px;
+  max-height: 760px;
+  overflow: hidden;
 }
 .sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 12px;
+  background: var(--surface-2);
   border-right: 1px solid var(--border-soft);
-  padding: 15px;
+}
+.new-session {
+  width: 100%;
+  height: 36px;
+  padding: 7px 12px;
+  justify-content: center;
+  flex: none;
+}
+.sesshead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.sesscount {
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 .sessionrow {
   position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
-  margin: 5px 0;
   border-radius: 8px;
-  transition: background-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+  transition: background-color var(--dur-base) ease;
 }
 .sessionrow:hover {
-  background: var(--holo-tint);
+  background: var(--surface-3);
 }
 .sessionrow.active {
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.13), rgba(99, 102, 241, 0.13) 60%, rgba(124, 58, 237, 0.09));
-  box-shadow: inset 0 0 0 1px var(--holo-border);
-}
-.sessionrow.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--holo-grad);
-  box-shadow: 0 0 8px rgba(99, 102, 241, 0.5);
+  background: var(--accent-subtle);
+  box-shadow: inset 2px 0 0 var(--primary);
 }
 .session {
   flex: 1;
   min-width: 0;
-  text-align: left;
+  justify-content: flex-start;
   border: none;
   background: transparent;
-  padding: 8px 8px;
+  padding: 8px 8px 8px 10px;
   color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  box-shadow: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .session:hover {
   background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: none;
 }
 .sessionrow.active .session {
-  font-weight: 700;
-  color: var(--holo-emphasis);
-}
-.sessionrow.active .sessacts .op {
-  color: var(--holo-emphasis);
+  font-weight: 600;
+  color: var(--primary-strong);
 }
 .sessacts {
   display: inline-flex;
   gap: 0;
   flex: none;
+  padding-right: 2px;
 }
 .sessacts .op {
-  padding: 4px 5px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   color: var(--text-muted);
-  font-size: 12px;
+  border-radius: 6px;
+}
+.sessacts .op:hover {
+  color: var(--primary-strong);
+  background: var(--surface);
+}
+.sessacts .danger-text:hover {
+  color: var(--danger-emphasis);
+  background: var(--danger-subtle);
 }
 .danger-text {
-  color: var(--danger-bright);
+  color: var(--danger);
 }
 .sessempty {
-  padding: 8px 4px;
+  padding: 4px 6px;
 }
+.sessfoot {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: auto;
+  padding: 10px 6px 2px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.sessfoot > svg {
+  margin-top: 2px;
+  color: var(--primary);
+}
+.sessfoot > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.sessfoot small {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* —— 对话主区 —— */
 .chatarea {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  background: var(--surface);
 }
 .chattop {
-  border-bottom: 1px solid var(--border-soft);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 11px 20px;
+  border-bottom: 1px solid var(--border-faint);
+}
+.scopepill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid #d2eee9;
+  background: var(--ai-subtle);
+  color: var(--ai-emphasis);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.scopepill-label {
+  color: #4c7b76;
+}
+.scopepill-sep {
+  color: var(--holo-border-strong);
+}
+.scopepill-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
 }
 .sessname {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 260px;
+  max-width: 240px;
+}
+.chattop-meta {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
 }
 .livepill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
   font-size: 12px;
-  color: var(--holo-emphasis);
-  background: var(--holo-tint-strong);
-  border-radius: 6px;
-  padding: 4px 10px;
+  font-weight: 500;
 }
+.livedot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex: none;
+}
+
 .messages {
   flex: 1;
-  padding: 20px 24px;
-  min-height: 400px;
-  max-height: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
   overflow-y: auto;
+  padding: 22px 24px 14px;
 }
+.chatblank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin: auto;
+  padding: 24px 16px;
+  max-width: 540px;
+}
+.blankglyph {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: var(--ai-subtle);
+  color: var(--primary);
+}
+.chatblank b {
+  color: var(--text-head);
+  font-size: var(--fs-task);
+  font-weight: var(--fw-task);
+}
+.chatblank p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.quickprompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+.quickchip {
+  font-size: 12px;
+}
+
+/* —— 消息：AI 左侧 sparkles + teal；用户右侧浅灰气泡 —— */
 .message {
-  margin: 0 0 18px;
-  max-width: 90%;
-  padding: 14px 16px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
 }
 .message.user {
-  margin-left: auto;
-  background: linear-gradient(135deg, rgba(236, 254, 255, 0.95), rgba(238, 242, 255, 0.95) 60%, rgba(245, 243, 255, 0.95));
-  border: 1px solid var(--holo-border-strong);
-  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.1);
+  justify-content: flex-end;
 }
-.message.failed {
-  border-color: #ffcecb;
+.ai-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border-radius: 8px;
+  background: var(--ai-subtle);
+  color: var(--primary);
 }
-.message h4 {
-  margin: 0 0 8px;
-  color: var(--holo-bright);
+.msgmain {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 86%;
+}
+.message.user .msgmain {
+  align-items: flex-end;
+  max-width: 78%;
+}
+.msghead {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+.message.user .msghead {
+  flex-direction: row-reverse;
+}
+.msgrole {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.message.assistant .msgrole {
+  color: var(--primary);
+}
+.msgbubble {
+  min-width: 0;
+}
+.message.user .msgbubble {
+  padding: 9px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--surface-3);
+}
+.message.failed .msgbubble {
+  box-shadow: inset 0 0 0 1px #f0c9c5;
 }
 .message .content {
-  margin: 7px 0;
+  margin: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.75;
+}
+.message.user .content {
+  line-height: 1.65;
 }
 .generating {
-  margin: 7px 0;
+  margin: 0;
 }
 .tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 5px;
+  max-width: 100%;
 }
 .tools-label {
   font-size: 11px;
   color: var(--text-muted);
+  letter-spacing: 0.02em;
 }
 .toolchip {
-  font-size: 11px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
+  padding: 2px 7px;
+  border: 1px solid var(--border-faint);
   border-radius: 5px;
-  padding: 3px 8px;
-  color: var(--text);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.65;
+}
+.toolchip small {
+  font-size: 11px;
 }
 .toolchip.denied {
-  background: var(--danger-tint);
-  border-color: #ffcecb;
-  color: var(--danger-bright);
+  border-color: #f0c9c5;
+  background: var(--danger-subtle);
+  color: var(--danger-emphasis);
 }
+
 .cites {
   display: grid;
   gap: 6px;
-  margin-top: 10px;
+  width: 100%;
 }
 .ref {
   display: flex;
   align-items: center;
-  gap: 6px;
-  color: var(--holo);
-  background: var(--holo-tint);
-  padding: 8px 10px;
-  border-radius: 7px;
-  border: 0;
-  text-align: left;
+  gap: 9px;
   width: 100%;
-  font-size: 12px;
-  overflow-wrap: anywhere;
+  padding: 9px 12px;
+  border: 1px solid #d2eee9;
+  border-radius: var(--radius-btn);
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  box-shadow: none;
 }
 .ref:hover {
-  background: var(--holo-tint-strong);
-  color: var(--holo-emphasis);
+  background: var(--accent-subtle);
+  border-color: var(--holo-border-strong);
+  color: var(--primary-strong);
+  box-shadow: none;
+}
+.reficon {
+  flex: none;
+  color: var(--primary);
+}
+.refbody {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
 }
 .reftype {
   flex: none;
-  font-size: 10px;
-  background: var(--holo);
-  color: var(--ink);
-  border-radius: 3px;
-  padding: 0 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.65;
+}
+.reflabel {
+  overflow-wrap: anywhere;
+}
+.refgo {
+  flex: none;
+  color: var(--primary);
+  opacity: 0.7;
+}
+.ref:hover .refgo {
+  opacity: 1;
 }
 .liverow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  color: var(--holo);
-  padding: 2px 4px 10px;
+  color: var(--primary);
 }
 .liveerror {
-  margin-top: 8px;
+  margin-top: 0;
 }
-.quickprompts {
+
+/* —— 输入区 —— */
+.composer {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border-faint);
+  background: var(--surface);
+}
+.ctxrow {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  justify-content: center;
-  margin-top: 14px;
+  margin-bottom: 8px;
 }
-.chip {
+.ctxchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 4px 10px;
-  font-size: 12px;
+  border: 1px solid #d2eee9;
   border-radius: var(--radius-chip);
-  background: var(--surface-3);
-  border: 1px solid var(--border-soft);
-  color: var(--text);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
-.chip.active {
-  background: var(--holo-tint-strong);
-  color: var(--holo-emphasis);
-  border-color: var(--holo-border-strong);
+.ctxrow .op {
+  padding: 3px 8px;
+  color: var(--primary);
+  font-size: 12px;
 }
-.composer {
-  border-top: 1px solid var(--border-soft);
-  padding: 15px 20px;
+.composerbox {
+  padding: 8px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
 }
-.composer textarea {
+.composerbox:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-focus);
+}
+.composerbox textarea {
   width: 100%;
-  min-height: 85px;
+  min-height: 72px;
+  padding: 6px 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   resize: vertical;
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.65;
+}
+.composerbox textarea:hover {
+  border-color: transparent;
+  background: transparent;
+}
+.composerbox textarea:focus,
+.composerbox textarea:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 .comp-toolbar {
-  padding: 10px 0 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-faint);
+}
+.comp-label {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 .scope-select {
-  width: 165px;
+  width: 160px;
 }
-.model-select {
-  width: 185px;
+.grants-btn {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.send-btn,
+.stop-btn {
+  padding: 7px 14px;
+}
+.regen-btn {
+  padding: 7px 12px;
+  font-size: 12.5px;
 }
 .scoperow {
   display: flex;
@@ -908,36 +1383,30 @@ function roleLabel(m: ChatMessage): string {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-faint);
+}
+.scoperow-label {
+  font-size: 12px;
 }
 .pathinput {
   width: 200px;
   padding: 4px 8px;
   font-size: 12px;
 }
-.ctxrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  flex-wrap: wrap;
-}
-.ctxchip {
+.scopenote {
+  display: block;
+  margin-top: 6px;
   font-size: 12px;
-  background: var(--holo-tint);
-  color: var(--holo-emphasis);
-  border: 1px solid var(--holo-border);
-  border-radius: var(--radius-chip);
-  padding: 4px 10px;
-}
-.ctxrow .op {
-  padding: 3px 8px;
-  color: var(--holo-bright);
 }
 .compnote {
   display: block;
-  margin-top: 8px;
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.55;
 }
-/* 授权目录 modal */
+
+/* —— 授权目录 modal —— */
 .grantlist {
   display: grid;
   gap: 8px;
@@ -950,18 +1419,28 @@ function roleLabel(m: ChatMessage): string {
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 9px;
+  border-radius: 8px;
+  background: var(--surface);
 }
 .grantinfo {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
   flex: 1;
+  min-width: 0;
+}
+.granticon {
+  flex: none;
+  color: var(--text-muted);
 }
 .grantinfo .path {
   flex: 1;
-  padding: 6px 10px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .fld {
   display: grid;
@@ -970,17 +1449,75 @@ function roleLabel(m: ChatMessage): string {
   font-weight: 600;
   color: var(--text);
 }
-.notice.warn {
-  background: var(--signal-tint-strong);
-  color: var(--signal-bright);
+
+/* —— 窄屏自适应（1440 / 1024 均无横向溢出） —— */
+@media (max-width: 1180px) {
+  .chatgrid {
+    grid-template-columns: 208px minmax(0, 1fr);
+  }
+  .messages {
+    padding: 18px 18px 12px;
+  }
+  .head-model {
+    width: 170px;
+  }
 }
-@media (max-width: 850px) {
+@media (max-width: 900px) {
   .chatgrid {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    height: auto;
+    max-height: none;
+    min-height: 0;
   }
   .sessions {
     border-right: none;
     border-bottom: 1px solid var(--border-soft);
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .sessfoot {
+    margin-top: 4px;
+  }
+  .messages {
+    flex: none;
+    min-height: 260px;
+    max-height: 480px;
+  }
+}
+@media (max-width: 720px) {
+  .chathead {
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .head-actions {
+    width: 100%;
+    padding-top: 0;
+  }
+  .chattop-meta {
+    display: none;
+  }
+  .messages {
+    padding: 16px 14px 10px;
+  }
+  .composer {
+    padding: 10px 14px 14px;
+  }
+  .msgmain,
+  .message.user .msgmain {
+    max-width: 92%;
+  }
+  .scope-select,
+  .head-model {
+    flex: 1 1 150px;
+    width: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sessionrow,
+  .composerbox {
+    transition: none;
   }
 }
 </style>

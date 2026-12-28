@@ -433,7 +433,6 @@ onUnmounted(() => {
   height: 13px;
   border-radius: 2px;
   background: var(--holo-grad);
-  box-shadow: 0 0 8px rgba(99, 102, 241, 0.4);
 }
 .fold-all {
   display: inline-flex;
@@ -451,7 +450,7 @@ onUnmounted(() => {
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .fold-all:hover {
-  background: #eef2ff;
+  background: var(--primary-soft);
   border-color: var(--holo-border-strong);
   color: var(--holo-emphasis);
   box-shadow: none;
@@ -488,7 +487,7 @@ onUnmounted(() => {
 }
 .fold-item.open {
   border-color: var(--holo-border);
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.12);
+  box-shadow: 0 3px 10px rgba(17, 42, 56, 0.07);
 }
 .fold-head {
   display: flex;
@@ -506,7 +505,7 @@ onUnmounted(() => {
   font-weight: 500;
 }
 .fold-head:hover {
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.06), rgba(99, 102, 241, 0.07));
+  background: var(--primary-softer);
   border: 0;
   color: var(--text-head);
   box-shadow: none;

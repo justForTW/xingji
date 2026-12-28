@@ -4,7 +4,6 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { ExportFormat, TaskStatus, Topic } from '@/api/types'
 import { TASK_STATUSES } from '@/api/types'
 import { client, errorMessage, isTauri } from '@/api/client'
-import { STATUS_DOT } from '@/lib/meta'
 import { useConfigStore } from '@/stores/config'
 import { toast } from '@/components/toast'
 import AppModal from './AppModal.vue'
@@ -42,6 +41,14 @@ const STATUS_HINT: Record<TaskStatus, string> = {
   已完成: '已交付验收',
   已取消: '不计入完成率',
 }
+/** 任务状态语义色（tokens.css 新状态色）。 */
+const STATUS_COLOR: Record<TaskStatus, string> = {
+  待办: 'var(--status-todo)',
+  进行中: 'var(--status-progress)',
+  待验收: 'var(--status-review)',
+  已完成: 'var(--status-done)',
+  已取消: 'var(--status-cancel)',
+}
 const topicOptions = computed<SelectOption[]>(() => [
   { value: null, label: '全部专题', description: '不按专题筛选', icon: 'topic' },
   ...props.topics.map((t) => ({ value: t.id, label: t.name, icon: 'topic' })),
@@ -51,7 +58,7 @@ const statusOptions: SelectOption[] = [
   ...TASK_STATUSES.map((s) => ({
     value: s,
     label: s,
-    dot: STATUS_DOT[s],
+    dot: STATUS_COLOR[s],
     description: STATUS_HINT[s],
   })),
 ]
@@ -220,11 +227,11 @@ async function submit() {
   padding: 5px 9px;
 }
 .notice.warn {
-  background: var(--signal-tint-strong);
-  color: var(--signal-bright);
+  background: var(--warning-subtle);
+  color: var(--warning-emphasis);
 }
 .notice.ok {
-  background: var(--holo-tint);
-  color: var(--holo-bright);
+  background: var(--success-subtle);
+  color: var(--success-emphasis);
 }
 </style>

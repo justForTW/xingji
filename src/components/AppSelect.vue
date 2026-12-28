@@ -39,7 +39,7 @@ export type SelectCloseReason =
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 /**
- * AppSelect —— 全应用统一自绘下拉（明亮全息风格，无第三方依赖）。
+ * AppSelect —— 全应用统一自绘下拉（深海青 · 极简科技风格，无第三方依赖）。
  * - 触发器 36px（size=sm 为 32px），沿用现有输入框观感；支持图标 / 状态点 / 危险项 / 分组 / 副文案 / 搜索 / 清除 / 禁用原因；
  * - 面板 Teleport 到 body + position: fixed，按触发器 rect 定位（6px 间距 / 8px 视口边距），
  *   下方空间不足且上方更宽裕时向上翻转，水平夹紧；滚动 / 缩放重算；z-index 260
@@ -1018,14 +1018,14 @@ defineExpose({
   width: 100%;
   height: 36px;
   padding: 0 7px 0 11px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-soft);
   border-radius: var(--radius-btn);
-  background: linear-gradient(180deg, #ffffff, #fbfcff);
+  background: var(--surface);
   color: var(--text);
   font-weight: 500;
   font-size: 13px;
   text-align: left;
-  box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.04), 0 1px 2px rgba(31, 35, 40, 0.04);
+  box-shadow: none;
   transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
     background-color var(--dur-base) ease;
 }
@@ -1036,10 +1036,10 @@ defineExpose({
   font-size: 12px;
 }
 .app-select-trigger:hover {
-  border-color: var(--holo-border-strong);
-  background: #ffffff;
+  border-color: var(--border-strong);
+  background: var(--surface);
   color: var(--text-head);
-  box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.03), 0 4px 12px rgba(99, 102, 241, 0.1);
+  box-shadow: none;
   transform: none;
 }
 .app-select-trigger:active {
@@ -1047,21 +1047,21 @@ defineExpose({
 }
 .app-select-trigger:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-color: var(--holo-indigo-deep);
-  box-shadow: 0 0 0 4px var(--holo-ring), 0 0 16px rgba(6, 182, 212, 0.3);
+  outline-offset: 1px;
+  border-color: var(--primary);
+  box-shadow: var(--shadow-focus);
 }
 .app-select.is-open .app-select-trigger {
-  border-color: transparent;
-  background: linear-gradient(#ffffff, #ffffff) padding-box, var(--holo-grad) border-box;
+  border-color: var(--primary);
+  background: var(--surface);
   color: var(--text-head);
-  box-shadow: 0 0 0 4px rgba(6, 182, 212, 0.14), 0 10px 26px rgba(79, 70, 229, 0.16);
+  box-shadow: var(--shadow-focus);
 }
 .app-select.is-disabled .app-select-trigger,
 .app-select.is-disabled .app-select-trigger:hover {
-  background: var(--bg-subtle);
-  border-color: var(--border-soft);
-  color: #57606a;
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-muted);
   box-shadow: none;
   cursor: not-allowed;
   opacity: 1;
@@ -1070,7 +1070,7 @@ defineExpose({
 .app-select.is-disabled .app-select-value,
 .app-select.is-disabled .app-select-chev,
 .app-select.is-disabled .app-select-lead {
-  color: #57606a;
+  color: var(--text-muted);
 }
 .app-select.is-disabled .app-select-chev {
   background: transparent;
@@ -1088,7 +1088,7 @@ defineExpose({
   color: var(--text);
 }
 .app-select-value.is-placeholder {
-  color: #6e7781;
+  color: var(--text-muted);
   font-weight: 450;
 }
 .app-select[data-size='sm'] .app-select-value {
@@ -1130,7 +1130,7 @@ defineExpose({
   height: 8px;
   border-radius: 50%;
   flex: none;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+  box-shadow: none;
 }
 .app-select-chev {
   flex: none;
@@ -1139,7 +1139,7 @@ defineExpose({
   display: grid;
   place-items: center;
   border-radius: 7px;
-  color: #57606a;
+  color: var(--text-muted);
   transition: background-color var(--dur-base) ease, color var(--dur-base) ease,
     transform 160ms cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow var(--dur-base) ease;
 }
@@ -1148,14 +1148,14 @@ defineExpose({
   height: 14px;
 }
 .app-select-trigger:hover .app-select-chev {
-  background: var(--accent-subtle);
-  color: var(--holo-emphasis);
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 .app-select.is-open .app-select-chev {
-  background: var(--holo-grad);
-  color: #ffffff;
+  background: var(--primary-soft);
+  color: var(--primary);
   transform: rotate(180deg);
-  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.32);
+  box-shadow: none;
 }
 .app-select[data-size='sm'] .app-select-chev {
   width: 19px;
@@ -1187,7 +1187,7 @@ defineExpose({
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #57606a;
+  color: var(--text-muted);
   box-shadow: none;
   z-index: 2;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -1234,7 +1234,7 @@ defineExpose({
   margin-top: 1px;
 }
 
-/* —— 面板（Teleport 到 body；fixed 定位；玻璃 + 渐变描边 + 光晕；动画 150ms） —— */
+/* —— 面板（Teleport 到 body；fixed 定位；白底 + 1px 浅边 + 轻阴影；动画 150ms） —— */
 .app-select-panel {
   position: fixed;
   z-index: 260;
@@ -1242,31 +1242,13 @@ defineExpose({
   flex-direction: column;
   max-width: calc(100vw - 16px);
   overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: linear-gradient(rgba(255, 255, 255, 0.975), rgba(255, 255, 255, 0.975)) padding-box,
-    linear-gradient(135deg, rgba(6, 182, 212, 0.72), rgba(99, 102, 241, 0.42) 42%, rgba(124, 58, 237, 0.62))
-      border-box;
-  box-shadow: 0 18px 48px rgba(30, 41, 59, 0.18), 0 0 0 1px rgba(99, 102, 241, 0.06),
-    0 0 34px rgba(99, 102, 241, 0.12);
-  -webkit-backdrop-filter: blur(18px) saturate(1.15);
-  backdrop-filter: blur(18px) saturate(1.15);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
   animation: app-select-in 150ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
   transform-origin: top center;
   will-change: transform, opacity;
-}
-.app-select-panel::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 14px;
-  right: 14px;
-  height: 2px;
-  border-radius: 0 0 2px 2px;
-  background: var(--holo-grad);
-  opacity: 0.88;
-  pointer-events: none;
-  z-index: 2;
 }
 .app-select-panel.placement-top {
   animation-name: app-select-in-top;
@@ -1303,22 +1285,22 @@ defineExpose({
   gap: 7px;
   height: 34px;
   padding: 0 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-soft);
   border-radius: 8px;
-  background: #fbfcff;
-  box-shadow: inset 0 1px 2px rgba(31, 35, 40, 0.04);
+  background: var(--surface-2);
+  box-shadow: none;
   transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease,
     background-color var(--dur-base) ease;
 }
 .app-select-searchbox:focus-within {
-  border-color: var(--holo-indigo-deep);
-  background: #ffffff;
-  box-shadow: 0 0 0 3px var(--holo-ring), 0 0 12px rgba(6, 182, 212, 0.16);
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: var(--shadow-focus);
 }
 .app-select-searchbox > svg {
   width: 14px;
   height: 14px;
-  color: #57606a;
+  color: var(--text-muted);
   flex: none;
 }
 .app-select-search {
@@ -1336,7 +1318,7 @@ defineExpose({
   color: var(--text);
 }
 .app-select-search::placeholder {
-  color: #6e7781;
+  color: var(--text-muted);
 }
 .app-select-search:hover,
 .app-select-search:focus {
@@ -1355,13 +1337,13 @@ defineExpose({
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #57606a;
+  color: var(--text-muted);
   flex: none;
   box-shadow: none;
 }
 .app-select-searchclear:hover {
-  background: var(--accent-subtle);
-  color: var(--holo-emphasis);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
   border-color: transparent;
   box-shadow: none;
   transform: none;
@@ -1394,8 +1376,8 @@ defineExpose({
   height: 10px;
   border-radius: 2px;
   flex: none;
-  background: var(--holo-grad);
-  box-shadow: 0 0 6px rgba(99, 102, 241, 0.4);
+  background: var(--primary);
+  box-shadow: none;
 }
 .app-select-grouplabel em {
   font-style: normal;
@@ -1421,7 +1403,7 @@ defineExpose({
 }
 .app-select-option:hover,
 .app-select-option.active {
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.075), rgba(99, 102, 241, 0.09));
+  background: var(--primary-softer);
 }
 .app-select-option.active::before {
   content: '';
@@ -1431,15 +1413,15 @@ defineExpose({
   bottom: 8px;
   width: 2.5px;
   border-radius: 2px;
-  background: var(--holo-grad);
-  box-shadow: 0 0 8px rgba(99, 102, 241, 0.5);
+  background: var(--primary);
+  box-shadow: none;
 }
 .app-select-option.selected {
-  background: linear-gradient(120deg, rgba(6, 182, 212, 0.1), rgba(99, 102, 241, 0.12) 55%, rgba(124, 58, 237, 0.09));
+  background: var(--primary-soft);
 }
 .app-select-option.selected .app-select-label {
-  font-weight: 650;
-  color: #312e81;
+  font-weight: 600;
+  color: var(--primary-strong);
 }
 .app-select-option.disabled {
   cursor: not-allowed;
@@ -1452,24 +1434,24 @@ defineExpose({
 .app-select-option.disabled .app-select-desc,
 .app-select-option.disabled .app-select-meta,
 .app-select-option.disabled .app-select-lead {
-  color: #57606a;
+  color: var(--text-muted);
 }
 .app-select-option.danger .app-select-label {
   color: var(--danger-emphasis);
 }
 .app-select-option.danger .app-select-desc {
-  color: #a40e26;
+  color: var(--danger-emphasis);
 }
 .app-select-option.danger .app-select-lead {
   color: var(--danger);
 }
 .app-select-option.danger:hover,
 .app-select-option.danger.active {
-  background: linear-gradient(90deg, rgba(207, 34, 46, 0.07), rgba(207, 34, 46, 0.09));
+  background: var(--danger-subtle);
 }
 .app-select-option.danger.active::before {
-  background: linear-gradient(180deg, #e5535d, #cf222e);
-  box-shadow: 0 0 8px rgba(207, 34, 46, 0.4);
+  background: var(--danger);
+  box-shadow: none;
 }
 .app-select-option.danger.selected {
   background: var(--danger-subtle);
@@ -1509,7 +1491,7 @@ defineExpose({
   flex: none;
 }
 .app-select-desc.is-reason {
-  color: #57606a;
+  color: var(--text-muted);
 }
 .app-select-meta {
   flex: none;
@@ -1533,12 +1515,12 @@ defineExpose({
 }
 .app-select-option.selected .app-select-check {
   color: #ffffff;
-  background: var(--holo-grad);
-  box-shadow: 0 3px 8px rgba(79, 70, 229, 0.32);
+  background: var(--primary);
+  box-shadow: none;
 }
 .app-select-option.danger.selected .app-select-check {
-  background: linear-gradient(180deg, #e5535d, #cf222e);
-  box-shadow: 0 3px 8px rgba(207, 34, 46, 0.3);
+  background: var(--danger);
+  box-shadow: none;
 }
 
 .app-select-empty {
@@ -1555,8 +1537,8 @@ defineExpose({
   border-radius: 11px;
   display: grid;
   place-items: center;
-  background: var(--accent-subtle);
-  color: var(--holo-emphasis);
+  background: var(--primary-soft);
+  color: var(--primary);
   margin-bottom: 2px;
 }
 .app-select-empty-ic svg {
@@ -1579,16 +1561,16 @@ defineExpose({
   padding: 4px 10px;
   font-size: 11.5px;
   font-weight: 600;
-  border: 1px solid var(--holo-border);
+  border: 1px solid var(--border);
   border-radius: 7px;
-  background: #ffffff;
-  color: var(--holo-emphasis);
+  background: var(--surface);
+  color: var(--primary);
   box-shadow: none;
 }
 .app-select-empty-btn:hover {
-  background: var(--accent-subtle);
+  background: var(--primary-soft);
   border-color: var(--holo-border-strong);
-  color: var(--holo-emphasis);
+  color: var(--primary-strong);
   box-shadow: none;
   transform: none;
 }
@@ -1601,7 +1583,7 @@ defineExpose({
   gap: 8px;
   padding: 7px 10px 8px;
   border-top: 1px solid var(--border-faint);
-  background: rgba(246, 248, 250, 0.72);
+  background: var(--surface-2);
   font-size: 10.5px;
   color: var(--text-muted);
 }

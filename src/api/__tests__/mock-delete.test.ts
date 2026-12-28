@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockInvoke, resetMockDb } from '@/api/mock'
 import type {
   Activity,
@@ -16,9 +16,13 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => resetMockDb())
+afterEach(() => vi.useRealTimers())
 
 describe('S5 mock —— delete_task 任务删除', () => {
   it('删除任务 1：任务与其工作目录/文件/文档/版本/成果/归档/办理记录一并移除，磁盘文件不删（mock 不触达文件系统）', async () => {
+    // 统计口径（overdue / completionRate）依赖真实 today；冻结到 2026-12-26 保证日期无关、可重复
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-26T12:00:00'))
     const before = await invoke<Task[]>('list_tasks', { topLevel: true })
     if (before.ok) expect(before.data).toHaveLength(8)
 

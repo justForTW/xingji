@@ -149,8 +149,11 @@ struct Aggregation {
 
 /// 聚合授权范围内该周期的任务/办理记录/变更摘要/成果归档。
 fn aggregate(conn: &Connection, scope: &PeriodScope, start: &str, end: &str) -> Result<Aggregation> {
-    let lo = format!("{start} 00:00:00");
-    let hi = format!("{end} 23:59:59");
+    let day = |timestamp: &str| super::timeline::local_timestamp(timestamp).chars().take(10).collect::<String>();
+    let in_period = |timestamp: &str| {
+        let day = day(timestamp);
+        day.as_str() >= start && day.as_str() <= end
+    };
     let all = task::list_tasks(conn, &ListTasksInput { top_level: Some(true), ..Default::default() })?;
     let in_scope = |t: &Task| {
         if scope.topic_ids.is_empty() && scope.task_ids.is_empty() {
@@ -161,14 +164,14 @@ fn aggregate(conn: &Connection, scope: &PeriodScope, start: &str, end: &str) -> 
     };
     let tasks: Vec<Task> = all
         .into_iter()
-        .filter(|t| in_scope(t) && t.created_at <= hi && t.updated_at >= lo)
+        .filter(|t| in_scope(t) && day(&t.created_at).as_str() <= end && day(&t.updated_at).as_str() >= start)
         .collect();
     let task_ids: HashSet<i64> = tasks.iter().map(|t| t.id).collect();
 
     let mut activities = Vec::new();
     for t in &tasks {
         for a in activity::list_activity(conn, t.id)? {
-            if a.occurred_at >= lo && a.occurred_at <= hi {
+            if in_period(&a.occurred_at) {
                 activities.push(a);
             }
         }
@@ -185,17 +188,16 @@ fn aggregate(conn: &Connection, scope: &PeriodScope, start: &str, end: &str) -> 
         .filter(|s| {
             s.status == "已完成"
                 && doc_ids.contains(&s.document_id)
-                && s.created_at >= lo
-                && s.created_at <= hi
+                && in_period(&s.created_at)
         })
         .collect();
     let results: Vec<TaskResult> = result::list_results(conn, None, None, None)?
         .into_iter()
-        .filter(|r| task_ids.contains(&r.task_id) && r.created_at >= lo && r.created_at <= hi)
+        .filter(|r| task_ids.contains(&r.task_id) && in_period(&r.created_at))
         .collect();
     let archives: Vec<Archive> = archive::list_archives(conn, None, None)?
         .into_iter()
-        .filter(|a| task_ids.contains(&a.task_id) && a.archived_at >= lo && a.archived_at <= hi)
+        .filter(|a| task_ids.contains(&a.task_id) && in_period(&a.archived_at))
         .collect();
 
     Ok(Aggregation { tasks, activities, summaries, results, archives })
@@ -242,7 +244,7 @@ fn inferred_items(items: Vec<String>) -> Vec<PeriodItem> {
 /// locator 约定格式：`任务 W-026 · 版本 V0.4 · 文件 03-过程材料/xxx.docx`（前端据此解析跳转）。
 fn build_content(conn: &Connection, agg: &Aggregation, narrative: Option<Narrative>) -> PeriodContent {
     let code_of: HashMap<i64, String> = agg.tasks.iter().map(|t| (t.id, t.code.clone())).collect();
-    let key_progress = agg
+    let mut key_progress: Vec<PeriodItem> = agg
         .tasks
         .iter()
         .map(|t| PeriodItem {
@@ -251,15 +253,30 @@ fn build_content(conn: &Connection, agg: &Aggregation, narrative: Option<Narrati
             inferred: false,
         })
         .collect();
+    key_progress.extend(agg.activities.iter().filter_map(|activity| {
+        let code = code_of.get(&activity.task_id)?;
+        let detail = activity.summary.as_deref().filter(|text| !text.trim().is_empty())
+            .or(activity.content.as_deref()).unwrap_or_default();
+        let text = if detail.trim().is_empty() {
+            activity.action.clone()
+        } else {
+            format!("{} · {}", activity.action, detail)
+        };
+        Some(PeriodItem {
+            text,
+            locator: Some(format!("任务 {code} · 办理记录 #{}", activity.id)),
+            inferred: false,
+        })
+    }));
     let results = agg
         .results
         .iter()
         .map(|r| PeriodItem {
             text: r.name.clone(),
             locator: Some(format!(
-                "任务 {} · 成果 #{}",
+                "任务 {} · 成果 #{} · 版本 #{}",
                 code_of.get(&r.task_id).cloned().unwrap_or_default(),
-                r.id
+                r.id, r.version_id
             )),
             inferred: false,
         })
@@ -293,7 +310,7 @@ fn build_content(conn: &Connection, agg: &Aggregation, narrative: Option<Narrati
                 .unwrap_or_default();
             PeriodItem {
                 text: s.summary_json.as_ref().map(|c| c.overview.clone()).unwrap_or_default(),
-                locator: Some(format!("任务 {code} · 版本 {vlabel} · 文件 {relpath}")),
+                locator: Some(format!("任务 {code} · 版本 #{} {vlabel} · 文件 {relpath}", s.to_version_id)),
                 inferred: false,
             }
         })

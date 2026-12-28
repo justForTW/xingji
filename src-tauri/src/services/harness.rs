@@ -208,11 +208,19 @@ impl ProcessCarrier {
             Some(r) => r,
             None => return Ok(None),
         };
-        match rx.recv_timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS)) {
-            Ok(line) => Ok(Some(line)),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                Err(AppError::Internal("载体读取超时（失败关闭）".into()))
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(READ_TIMEOUT_SECS);
+        loop {
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(AppError::Internal("载体读取超时".into()));
+            }
+            match rx.recv_timeout(remaining.min(std::time::Duration::from_millis(100))) {
+                Ok(line) => return Ok(Some(line)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
     }
@@ -393,8 +401,11 @@ pub fn build_controlled_patches(
     let provider_patch = format!(
         "- insert:\n    - id: llm-pi-ai\n      name: '@deepseek-ai/dsh-llm-pi-ai'\n      config:\n        providers:\n          {provider}:\n            apiKeyEnv: {api_key_env}\n            api: openai-completions\n            baseURL: {base_url}\n            models:\n              - id: {model_key}\n"
     );
+    // JSON string literals are also valid YAML scalars, including Windows paths.
+    let mcp_bin = json!(mcp_bin);
+    let db_path = json!(db_path);
     let controlled_patch = format!(
-        "- insert:\n    - id: mcp-business\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: business\n        transport: stdio\n        command: {mcp_bin}\n        args: []\n        env:\n          XINGJI_DB_PATH: {db_path}\n        failOnStartupError: true\n        startupTimeoutMs: 20000\n- id: persistent-bash\n  disabled: true\n- id: persistent-pwsh\n  disabled: true\n- id: terminal-bash\n  disabled: true\n- id: terminal-pwsh\n  disabled: true\n- id: tool-fs\n  disabled: true\n- id: sandbox-policy\n  config:\n    mode: read-only\n    workspaceRoot: !!js process.cwd()\n- id: sdk-jsonrpc-server\n  config:\n    maxTokensAsSuccess: false\n    startupWaitMs: 5000\n"
+        "- insert:\n    - id: mcp-business\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: business\n        transport: stdio\n        command: {mcp_bin}\n        args: []\n        env:\n          XINGJI_DB_PATH: {db_path}\n          XINGJI_CHAT_SCOPE: !!js process.env.XINGJI_CHAT_SCOPE || ''\n          XINGJI_SESSION_SCOPE: !!js process.env.XINGJI_SESSION_SCOPE || ''\n        failOnStartupError: true\n        startupTimeoutMs: 20000\n- id: persistent-bash\n  disabled: true\n- id: persistent-pwsh\n  disabled: true\n- id: terminal-bash\n  disabled: true\n- id: terminal-pwsh\n  disabled: true\n- id: tool-fs\n  disabled: true\n- id: sandbox-policy\n  config:\n    mode: read-only\n    workspaceRoot: !!js process.cwd()\n- id: sdk-jsonrpc-server\n  config:\n    maxTokensAsSuccess: false\n    startupWaitMs: 5000\n"
     );
     let p1 = std::path::Path::new(home).join("provider.patch.yml");
     let p2 = std::path::Path::new(home).join("controlled.patch.yml");

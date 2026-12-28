@@ -8,7 +8,6 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use xingji_lib::db;
-use xingji_lib::models::ChatScope;
 use xingji_lib::services::permission::ScopeFilter;
 use xingji_lib::services::{chat, tools};
 
@@ -115,10 +114,10 @@ fn tool_defs() -> Value {
     ])
 }
 
-fn handle_call(conn: &rusqlite::Connection, params: &Value, scope: Option<&ChatScope>) -> Value {
+fn handle_call(conn: &rusqlite::Connection, params: &Value, filter: &ScopeFilter) -> Value {
     let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    match tools::dispatch_scoped(conn, name, &args, scope) {
+    match tools::dispatch_filtered(conn, name, &args, filter) {
         Ok(result) => json!({
             "content": [{ "type": "text", "text": result.to_string() }],
             "isError": false
@@ -145,18 +144,19 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // 会话范围：未设置 → 沿用全局授权；非法 JSON / 未知范围类型 → 直接失败关闭。
-    let scope = match tools::parse_scope_env(std::env::var(chat::CHAT_SCOPE_ENV).ok().as_deref()) {
-        Ok(s) => s,
+    let load_scope = |key| {
+        let scope = tools::parse_scope_env(std::env::var(key).ok().as_deref())?;
+        ScopeFilter::from_scope(&conn, scope.as_ref())
+    };
+    let filter = match load_scope(chat::CHAT_SCOPE_ENV).and_then(|turn| {
+        Ok(turn.intersect(load_scope(chat::SESSION_SCOPE_ENV)?))
+    }) {
+        Ok(filter) => filter,
         Err(e) => {
-            eprintln!("xingji-mcp: 会话范围解析失败（失败关闭）：{e}");
+            eprintln!("xingji-mcp: 会话范围无效：{e}");
             std::process::exit(1);
         }
     };
-    if let Err(e) = ScopeFilter::from_scope(&conn, scope.as_ref()) {
-        eprintln!("xingji-mcp: 会话范围无效（失败关闭）：{e}");
-        std::process::exit(1);
-    }
 
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -185,7 +185,7 @@ fn main() {
             })),
             "ping" => Some(json!({})),
             "tools/list" => Some(json!({ "tools": tool_defs() })),
-            "tools/call" => Some(handle_call(&conn, &params, scope.as_ref())),
+            "tools/call" => Some(handle_call(&conn, &params, &filter)),
             _ => None,
         };
 

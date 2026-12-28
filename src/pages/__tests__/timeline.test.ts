@@ -27,6 +27,7 @@ function makeRouter() {
     routes: [
       { path: '/', redirect: '/timeline' },
       { path: '/timeline', name: 'timeline', component: TimelinePage, meta: { title: '工作轨迹', nav: 'timeline' } },
+      { path: '/summary', name: 'summary', component: Stub },
       { path: '/task/:id', name: 'task', component: Stub },
       { path: '/board', name: 'board', component: Stub },
     ],
@@ -76,7 +77,12 @@ describe('TimelinePage 工作轨迹页', () => {
 
     const text = wrapper.text()
     expect(text).toContain('工作轨迹')
-    expect(text).toContain('把版本、文件、办理记录、AI 对话与成果串成一条时间线')
+    expect(text).toContain('按时间回看修改记录，直接回到当时的版本')
+    // 单一白卡：筛选区、计数与时间线同在一个 .trailpanel 容器内
+    const panel = wrapper.find('.trailpanel')
+    expect(panel.exists()).toBe(true)
+    expect(panel.find('.filterpanel').exists()).toBe(true)
+    expect(panel.findAll('.tl-item')).toHaveLength(37)
 
     // 按日期分组：8 个日期，最新 2026-12-25 星期五 在最前，最早 2026-11-10 在最后
     const groups = wrapper.findAll('.daygroup')
@@ -84,9 +90,20 @@ describe('TimelinePage 工作轨迹页', () => {
     expect(groups[0].attributes('data-date')).toBe('2026-12-25')
     expect(norm(groups[0].find('.dayhead').text())).toContain('2026-12-25')
     expect(norm(groups[0].find('.dayhead').text())).toContain('星期五')
+    // 日期分组标题：今天 / 昨天 / 12月23日 / 11月10日（相对今天 2026-12-25）
+    expect(groups[0].find('.daydate').text()).toBe('今天')
+    expect(groups[1].attributes('data-date')).toBe('2026-12-24')
+    expect(groups[1].find('.daydate').text()).toBe('昨天')
+    expect(groups[2].attributes('data-date')).toBe('2026-12-23')
+    expect(groups[2].find('.daydate').text()).toBe('12月23日')
+    expect(groups[groups.length - 1].find('.daydate').text()).toBe('11月10日')
     expect(norm(groups[0].find('.daycount').text())).toBe('5 条')
     expect(groups[groups.length - 1].attributes('data-date')).toBe('2026-11-10')
     for (const g of groups) expect(g.find('.dayweek').text()).toMatch(/^星期[一二三四五六日]$/)
+    // 左侧轨道（竖线 + 着色圆点）：每条一个 rail/node，颜色随类型
+    expect(wrapper.findAll('.tl-item .rail .node')).toHaveLength(37)
+    const versionItem = itemByTitle(wrapper, '版本 V0.4：补充现有系统改造及工具建设任务')!
+    expect(versionItem.attributes('style')).toContain('--k: #08796f')
 
     // 37 条：版本 8 / 文件 10 / 办理记录 9 / 对话 1 / 成果 3 / 任务 6
     const items = wrapper.findAll('.tl-item')
@@ -587,7 +604,7 @@ describe('工作轨迹路由与侧栏导航', () => {
     expect(typeof resolved.matched[0]?.components?.default).toBe('function')
   })
 
-  it('App「工作」组新增工作轨迹入口（◈），当前路由高亮且面包屑同步', async () => {
+  it('App「工作空间」组含工作轨迹入口（线性 SVG 图标），当前路由高亮且面包屑同步', async () => {
     const Stub = { template: '<div class="stub" />' }
     const router = createRouter({
       history: createMemoryHistory(),
@@ -615,20 +632,22 @@ describe('工作轨迹路由与侧栏导航', () => {
     const timelineNav = navs.find((a) => a.find('.navlabel').text() === '工作轨迹')
     expect(timelineNav).toBeTruthy()
     expect(timelineNav!.attributes('href')).toBe('/timeline')
-    expect(timelineNav!.find('.ico').text()).toBe('◈')
+    // v0.5：字符图标换为线性 SVG（装饰性，aria-hidden），不再断言字符 ◈
+    expect(timelineNav!.find('.ico svg').exists()).toBe(true)
+    expect(timelineNav!.find('.ico').attributes('aria-hidden')).toBe('true')
     expect(timelineNav!.classes()).toContain('active')
     expect(timelineNav!.attributes('aria-current')).toBe('page')
-    // 位于「工作」组，排在「成果归档」之后；原入口仍在
+    // v0.5 导航规范：工作空间（任务工作台/文件中心/版本中心/工作轨迹/工作专题/成果归档）→ 智能助手 → 辅助
     expect(navs.map((a) => a.find('.navlabel').text())).toEqual([
       '任务工作台',
-      '工作专题',
       '文件中心',
       '版本中心',
-      '成果归档',
       '工作轨迹',
+      '工作专题',
+      '成果归档',
       'AI 对话',
-      '模型管理',
       '工作总结',
+      '模型管理',
       '工作统计',
       '系统设置',
     ])

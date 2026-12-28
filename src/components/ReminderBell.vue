@@ -8,6 +8,7 @@ import { useRemindersStore } from '@/stores/reminders'
 import { useTasksStore } from '@/stores/tasks'
 import { stampPlusDays } from '@/lib/dates'
 import { toast } from '@/components/toast'
+import AppIcon from '@/components/AppIcon.vue'
 
 const router = useRouter()
 const configStore = useConfigStore()
@@ -162,10 +163,7 @@ onUnmounted(() => {
       :title="count > 0 ? `提醒：${count} 项` : '暂无提醒'"
       @click="toggle"
     >
-      <svg class="bellico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6 9.5a6 6 0 1 1 12 0c0 3.6 1.3 5.2 2 5.9H4c.7-.7 2-2.3 2-5.9Z" />
-        <path d="M10 19a2 2 0 0 0 4 0" />
-      </svg>
+      <AppIcon name="bell" :size="17" class="bellico" />
       <span v-if="count > 0" class="badge">{{ count }}</span>
     </button>
 
@@ -233,6 +231,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 提醒铃铛：顶栏浅灰图标按钮 + 白色下拉卡片；无渐变/发光，配色随深海青 token */
 .bellwrap {
   position: relative;
 }
@@ -243,32 +242,36 @@ onUnmounted(() => {
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 9px;
-  border: 1px solid var(--border-soft);
-  background: var(--surface-2);
-  color: var(--text);
   padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #f5f7f9;
+  color: var(--text-muted);
+  box-shadow: none;
 }
 .bell:hover {
-  background: var(--holo-tint);
-  border-color: var(--border-strong);
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary-strong);
+  box-shadow: none;
 }
 .bellico {
   display: block;
-  color: var(--holo-bright);
+  color: currentColor;
 }
 .badge {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: -5px;
+  right: -5px;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
   border-radius: 9px;
   background: var(--danger);
-  color: var(--ink);
+  color: #ffffff;
   font-size: 10px;
   font-weight: 700;
+  line-height: 1;
   display: inline-grid;
   place-items: center;
   border: 2px solid var(--surface);
@@ -298,10 +301,11 @@ onUnmounted(() => {
 .bhead b {
   color: var(--text-head);
   font-size: 14px;
+  font-weight: 600;
 }
 .bhead .op {
   padding: 3px 8px;
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 .bbody {
   overflow-y: auto;
@@ -343,19 +347,27 @@ onUnmounted(() => {
   column-gap: 6px;
   row-gap: 1px;
   align-items: baseline;
+  justify-content: flex-start;
   text-align: left;
   border: none;
   background: transparent;
   padding: 2px;
   color: var(--text);
+  box-shadow: none;
+}
+.bmain:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: none;
 }
 .bmain:hover .btitle {
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 .bcode {
   font-size: 11px;
   font-weight: 700;
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 .btitle {
   font-size: 12.5px;
@@ -376,7 +388,15 @@ onUnmounted(() => {
 .bacts .op {
   padding: 3px 6px;
   font-size: 11px;
-  color: var(--holo-bright);
+  color: var(--primary);
+}
+.bacts .op:hover,
+.bhead .op:hover,
+.bfoot .op:hover {
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary-strong);
+  box-shadow: none;
 }
 .bacts .op:disabled {
   opacity: 0.5;
@@ -391,6 +411,6 @@ onUnmounted(() => {
 }
 .bfoot .op {
   padding: 3px 8px;
-  color: var(--holo-bright);
+  color: var(--primary);
 }
 </style>

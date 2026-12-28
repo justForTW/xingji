@@ -201,6 +201,34 @@ impl ScopeFilter {
         }
     }
 
+    pub fn intersect(self, other: Self) -> Self {
+        let allowed_tasks = match (self.allowed_tasks, other.allowed_tasks) {
+            (Some(a), Some(b)) => Some(a.intersection(&b).copied().collect()),
+            (a, b) => a.or(b),
+        };
+        let allowed_paths = match (self.allowed_paths, other.allowed_paths) {
+            (Some(a), Some(b)) => {
+                let mut shared = Vec::new();
+                for left in &a {
+                    for right in &b {
+                        if left.starts_with(right) {
+                            shared.push(left.clone());
+                        } else if right.starts_with(left) {
+                            shared.push(right.clone());
+                        }
+                    }
+                }
+                Some(shared)
+            }
+            (a, b) => a.or(b),
+        };
+        Self { allowed_tasks, allowed_paths }
+    }
+
+    pub fn restricts_paths(&self) -> bool {
+        self.allowed_paths.is_some()
+    }
+
     pub fn is_unrestricted(&self) -> bool {
         self.allowed_tasks.is_none() && self.allowed_paths.is_none()
     }

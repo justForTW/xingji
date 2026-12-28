@@ -58,14 +58,16 @@ pub fn ensure_defaults(conn: &Connection, data_dir: &str, snapshot_dir: &str) ->
     Ok(())
 }
 
+pub fn auto_snapshot_enabled(conn: &Connection) -> Result<bool> {
+    let value = get(conn, KEY_VERSION_AUTO_SAVE)?;
+    Ok(matches!(value.as_deref(), None | Some("" | "true" | "1")))
+}
+
 pub fn get_config(conn: &Connection) -> Result<AppConfig> {
     let root_path = get(conn, KEY_ROOT_PATH)?;
     let data_dir = get_or_default(conn, KEY_DATA_DIR, "");
     let snapshot_dir = get_or_default(conn, KEY_SNAPSHOT_DIR, "");
-    let version_auto_save = matches!(
-        get_or_default(conn, KEY_VERSION_AUTO_SAVE, "true").as_str(),
-        "true" | "1"
-    );
+    let version_auto_save = auto_snapshot_enabled(conn)?;
     let retention_days = get_or_default(conn, KEY_RETENTION_DAYS, "30")
         .parse()
         .unwrap_or(30);
