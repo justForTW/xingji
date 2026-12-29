@@ -33,6 +33,7 @@ const CARD_STEP = 170 // 卡片固定高 158 + 间距 12
 // 折叠态用独立 COMPACT_STEP 虚拟列表，不改 TaskCard 高度。
 const COLLAPSE_AFTER = 5
 const COMPACT_STEP = 36 // 名称行 34 + 间距 2
+const COMPACT_HEIGHT = 440 // v0.5.6：折叠态名称列表视口（<560，1440×900 下不撑出页面滚动）
 const COMPACT_VIRTUAL_THRESHOLD = 14 // 折叠态 >14 项即窗口化，列内滚动，避免长列撑高页面
 const expandedLanes = ref<Record<string, boolean>>({})
 
@@ -243,7 +244,7 @@ function onDrop(status: TaskStatus, e: DragEvent) {
         class="lanebody lanebody-compact"
         :items="lane.tasks"
         :item-height="COMPACT_STEP"
-        :height="VIRTUAL_HEIGHT"
+        :height="COMPACT_HEIGHT"
         :threshold="COMPACT_VIRTUAL_THRESHOLD"
         :key-of="taskKey"
         :aria-label="`${lane.status}任务列表（已折叠，仅显示任务名）`"
@@ -298,7 +299,9 @@ function onDrop(status: TaskStatus, e: DragEvent) {
           'fold-anim-close': closingLanes[lane.status],
         }"
         data-virtual="off"
-        :aria-label="`${lane.status}任务列表`"
+        tabindex="0"
+        role="group"
+        :aria-label="`${lane.status}任务列表（列内滚动；上下方向键/PageDown 可滚动）`"
       >
         <div
           v-for="(item, index) in lane.tasks"
@@ -415,8 +418,20 @@ function onDrop(status: TaskStatus, e: DragEvent) {
    收起 0.8s 折回；perspective 540px；新增/删除式上下交替折向（origin 顶/底交替）。 */
 .fold-list {
   display: block;
+  /* v0.5.6：展开后列内滚动（与虚拟列表一致的最大视口 560，按视口高度自适应）——
+     不再让整列/整页被 6+ 张卡片撑长；perspective 在滚动容器上仍对子项生效。 */
+  max-height: clamp(320px, calc(100vh - 430px), 560px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
   perspective: 540px;
   perspective-origin: 50% 70%;
+}
+.fold-list:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 .fold-cell {
   position: relative;

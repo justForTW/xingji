@@ -206,6 +206,26 @@ describe('KanbanBoard 折叠：任务太多时仅展示任务名', () => {
     w.unmount()
   })
 
+  it('展开态是列内滚动容器（不撑长页面）；折叠态名称列表也限高 440px', async () => {
+    const ts: Task[] = [1, 2, 3, 4, 5, 6].map((id) => task(id, '待办'))
+    const w = mountBoard(ts)
+    await lane(w).find('.lane-toggle').trigger('click')
+    await nextTick()
+    const list = lane(w).find('.fold-list')
+    expect(list.attributes('tabindex')).toBe('0')
+    expect(list.attributes('role')).toBe('group')
+    expect(list.attributes('aria-label')).toContain('列内滚动')
+    w.unmount()
+
+    // >14 个名称时：折叠态 VirtualList 以 440px 为视口（不再用 560 撑高页面）
+    const many: Task[] = Array.from({ length: 20 }, (_, i) => task(i + 1, '待办'))
+    const w2 = mountBoard(many)
+    const compact = lane(w2).find('.lanebody-compact')
+    expect(compact.attributes('data-virtual')).toBe('on')
+    expect(compact.attributes('style')).toContain('max-height: 440px')
+    w2.unmount()
+  })
+
   it('不同列独立折叠：仅超过阈值的列折叠', () => {
     const ts: Task[] = [
       ...Array.from({ length: 7 }, (_, i) => task(i + 1, '待办')),
