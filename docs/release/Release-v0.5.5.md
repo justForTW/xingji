@@ -23,9 +23,9 @@
   - 收起 300ms：`fold-anim-close`、高度 136/68/115、折痕 0.55、按钮「折叠中…」禁用；800ms 后回到 6 个名称行 + 「展开全部 6 项」；
   - 无横向溢出、0 控制台错误。
 - **两种产物都构建**：
-  - **Windows exe**：最终 CI `xingji-windows` artifact → `行迹_0.5.5_x64-setup.exe`（下载到 `~/Downloads/行迹_0.5.5_x64-setup.exe` 与 `Desktop/P/行迹安装包/v0.5.5/nsis/`）。
-  - **macOS .app**：本地重建 v0.5.5（`src-tauri/target/release/bundle/macos/行迹.app`，Info.plist 0.5.5）；CI `xingji-macos` artifact（若 macOS runner 可用）。
-- 提交：功能 + 文档；仅推源码（未创建 Release，最新 Release 仍 v0.2.3）。
+  - **Windows exe**：CI run `52429177501` 的 Windows job **success**，`xingji-windows` artifact → `行迹_0.5.5_x64-setup.exe`（132MB；`~/Downloads/行迹_0.5.5_x64-setup.exe`；另存 `Desktop/P/行迹安装包/v0.5.5/nsis/`）。
+  - **macOS .app**：本地重建 v0.5.5（10:00，625.90 MiB，Info.plist 0.5.5），已复制到 `Desktop/P/行迹安装包/v0.5.5/行迹.app`（也在 `src-tauri/target/release/bundle/macos/行迹.app`）。该 run 的 macOS job 因 GitHub macOS runner 排队 15 分钟被容量取消（非代码；已触发 attempt 2 重跑），本地 macOS 全量测试通过；若重跑成功，`xingji-macos` artifact 含 `.app`/`.dmg`。
+- 提交：`efa9ae3`（功能 + 文档）；仅推源码（未创建 Release，最新 Release 仍 v0.2.3）。
 
 ---
 Copyright @ leaf 2026 · 行迹 xingji
