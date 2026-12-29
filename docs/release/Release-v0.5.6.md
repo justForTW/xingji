@@ -21,8 +21,8 @@
   - 收起 0.8s 后回到 6 个名称行；0 控制台错误。
 - 截图：`docs/assets/screenshots/v056/`（`board-fold-collapsed.png`、`board-fold-expanded-inner-scroll.png`、`board-fold-expanded-scrolled-bottom.png`）。
 - **产物（v0.5.6）**：
-  - Windows exe：`~/Downloads/行迹_0.5.6_x64-setup.exe`（另存 `Desktop/P/行迹安装包/v0.5.6/nsis/`）；
-  - macOS app：`Desktop/P/行迹安装包/v0.5.6/行迹.app`（本地构建，Info.plist 0.5.6）。
+  - **CI run `52434897474` 全部成功（Windows + macOS）**：`xingji-windows` → `nsis/行迹_0.5.6_x64-setup.exe`（133MB，`~/Downloads/行迹_0.5.6_x64-setup.exe`，另存 `Desktop/P/行迹安装包/v0.5.6/nsis/`）；`xingji-macos` artifact（454MB，含 `.app` + `.dmg`）。
+  - macOS app：本地构建 v0.5.6（10:43，625.90 MiB，Info.plist 0.5.6），已复制到 `Desktop/P/行迹安装包/v0.5.6/行迹.app`。
   - 仍不创建 GitHub Release（最新 Release v0.2.3）。
 
 ---

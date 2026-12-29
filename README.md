@@ -10,7 +10,7 @@
 
 ## 近期更新（v0.5.6 · 看板折叠展开态列内滚动）
 - 修复展开后整列/整页被卡片撑长：`.fold-list` 限高（1440×900 下 470px、最大 560）并 `overflow-y:auto` 列内滚动；折叠态名列表视口 440；支持键盘聚焦滚动（tabindex=0 / role=group）；3D 折叠动画与规则不变。
-- 前端 70 文件 / 510 用例；exe 与 app 重建为 v0.5.6。详见 `docs/release/Release-v0.5.6.md`。
+- 前端 70 文件 / 510 用例；CI run `52434897474` 全绿（Win+macOS）；exe：`~/Downloads/行迹_0.5.6_x64-setup.exe`，app：`行迹安装包/v0.5.6/行迹.app`。详见 `docs/release/Release-v0.5.6.md`。
 
 ## 近期更新（v0.5.5 · 看板折叠升级为 3D 空间折叠）
 - 任务看板单列 >5 项默认折叠为**仅任务名**；点「展开全部 N 项」→ 卡片按 **空间折叠 3D Fold** 逐项翻折展开（perspective 540 / rotateX ±72° 上下交替 / 折痕阴影渐淡 / 1.56s 展开、0.8s 收起 / reduced-motion 降级）；>30 项仍虚拟滚动 + 容器级折叠。
