@@ -8,6 +8,11 @@
 设计基线：《个人工作管理系统需求规格书 V1.1》《个人工作台_高保真交互原型.html》《开发计划 V1.0》（位于上级目录）。
 新增范围：周期 AI 工作总结（周/月/季度/半年/年，FR-34 扩展）。
 
+## 近期更新（v0.5.5 · 看板折叠升级为 3D 空间折叠）
+- 任务看板单列 >5 项默认折叠为**仅任务名**；点「展开全部 N 项」→ 卡片按 **空间折叠 3D Fold** 逐项翻折展开（perspective 540 / rotateX ±72° 上下交替 / 折痕阴影渐淡 / 1.56s 展开、0.8s 收起 / reduced-motion 降级）；>30 项仍虚拟滚动 + 容器级折叠。
+- 同款效果与 AI 变更详情弹窗（SummaryDetailModal）一致；TaskCard 高度/拖拽/撤销未改。
+- 前端 70 文件 / 509 用例；Rust 208；本地 `.app` 与 Windows exe 均重建为 v0.5.5（`~/Downloads/行迹_0.5.5_x64-setup.exe`）。详见 `docs/release/Release-v0.5.5.md`。
+
 ## 近期更新（v0.5.4 · Windows 弹窗修复 + 版本对比大修 + 文件夹搜文档 + 看板折叠）
 - **Windows AI 对话不再弹 cmd.exe**：载体 Command 加 `CREATE_NO_WINDOW`；`taskkill /T` 结束进程树（cmd+node），取消/关闭不再留下坏会话。
 - **版本对比大修**：同文件版本配对（修复多文件逻辑文档跨文件对比）；`.doc`(Word 97-2003) 解析；docx 表格 sdt/嵌套/页眉页脚；pptx 备注/图表/图示/内嵌媒体变化；PDF 文本 diff；图片像素 diff + 旧/新/差异遮罩可视化；跨文件 binary+note 明确提示。
@@ -94,4 +99,4 @@ cd src-tauri && cargo tauri dev   # 桌面调试（需 pnpm dev 或 beforeDevCom
 
 ## 迭代路线
 S0 验证+骨架 → S1 任务闭环(AC-01) → S2 文件与版本(AC-02~05,07) → S3 归档备份(AC-06,08) → S4 AI(AC-09~15，含周期总结) → S5 增强发布。
-当前：v0.5.4（深海青改版 + 版本对比大修 + 文件夹搜文档 + 自定义文件夹 + 看板折叠；仅推源码不发 Release）。
+当前：v0.5.5（深海青改版 + 版本对比大修 + 自定义文件夹 + 看板 3D 折叠；仅推源码不发 Release）。

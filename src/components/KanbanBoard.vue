@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Task, TaskStatus } from '@/api/types'
 import { BOARD_ORDER } from '@/lib/meta'
 import { todayStr } from '@/lib/dates'
@@ -36,6 +36,32 @@ const COMPACT_STEP = 36 // 名称行 34 + 间距 2
 const COMPACT_VIRTUAL_THRESHOLD = 14 // 折叠态 >14 项即窗口化，列内滚动，避免长列撑高页面
 const expandedLanes = ref<Record<string, boolean>>({})
 
+// v0.5.5：复用「空间折叠 3D Fold」参数（SummaryDetailModal 同款）：
+// perspective 540px / rotateX ±72° 交替折向 / 折痕阴影渐淡 / 展开 1.56s / 收起 0.8s。
+const FOLD_OPEN_MS = 1560
+const FOLD_CLOSE_MS = 800
+const openingLanes = ref<Record<string, boolean>>({})
+const closingLanes = ref<Record<string, boolean>>({})
+const foldTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+function clearFoldTimer(key: string) {
+  const t = foldTimers.get(key)
+  if (t) {
+    clearTimeout(t)
+    foldTimers.delete(key)
+  }
+}
+function setLaneFlag(rec: typeof openingLanes, status: TaskStatus, value: boolean) {
+  rec.value = { ...rec.value, [status]: value }
+}
+
 /** 四列新状态色 / 线性图标（与 tokens.css 的 --status-* 对应，原型色值）。 */
 const LANE_META: Record<TaskStatus, { icon: string; color: string; bg: string }> = {
   待办: { icon: 'circle-dashed', color: 'var(--status-todo)', bg: 'var(--status-todo-bg)' },
@@ -61,8 +87,48 @@ function isLaneExpanded(status: TaskStatus): boolean {
 function isLaneCollapsed(lane: { status: TaskStatus; tasks: Task[] }): boolean {
   return lane.tasks.length > COLLAPSE_AFTER && !isLaneExpanded(lane.status)
 }
+/** 展开：状态立即生效；加 1.56s 3D 翻折 class（reduced-motion 不加动画）。 */
+function openLane(status: TaskStatus) {
+  expandedLanes.value = { ...expandedLanes.value, [status]: true }
+  clearFoldTimer(`close:${status}`)
+  setLaneFlag(closingLanes, status, false)
+  if (prefersReducedMotion()) {
+    setLaneFlag(openingLanes, status, false)
+    return
+  }
+  setLaneFlag(openingLanes, status, true)
+  clearFoldTimer(`open:${status}`)
+  foldTimers.set(
+    `open:${status}`,
+    setTimeout(() => {
+      setLaneFlag(openingLanes, status, false)
+      foldTimers.delete(`open:${status}`)
+    }, FOLD_OPEN_MS + 120),
+  )
+}
+/** 收起：先播放 0.8s 折回动画，再切回仅任务名（reduced-motion 立即切换）。 */
+function closeLane(status: TaskStatus) {
+  clearFoldTimer(`open:${status}`)
+  setLaneFlag(openingLanes, status, false)
+  if (prefersReducedMotion()) {
+    expandedLanes.value = { ...expandedLanes.value, [status]: false }
+    return
+  }
+  setLaneFlag(closingLanes, status, true)
+  clearFoldTimer(`close:${status}`)
+  foldTimers.set(
+    `close:${status}`,
+    setTimeout(() => {
+      expandedLanes.value = { ...expandedLanes.value, [status]: false }
+      setLaneFlag(closingLanes, status, false)
+      foldTimers.delete(`close:${status}`)
+    }, FOLD_CLOSE_MS + 40),
+  )
+}
 function toggleLane(status: TaskStatus) {
-  expandedLanes.value = { ...expandedLanes.value, [status]: !expandedLanes.value[status] }
+  if (closingLanes.value[status]) return
+  if (isLaneExpanded(status)) closeLane(status)
+  else openLane(status)
 }
 /** 折叠态名称行也可拖到其它列（与 TaskCard 同一 payload：text/plain = taskId）。 */
 function onCompactDragStart(t: Task, e: DragEvent) {
@@ -78,14 +144,28 @@ watch(
     let changed = false
     const next = { ...expandedLanes.value }
     for (const lane of lanes.value) {
-      if (lane.tasks.length <= COLLAPSE_AFTER && next[lane.status]) {
-        delete next[lane.status]
-        changed = true
+      if (lane.tasks.length <= COLLAPSE_AFTER) {
+        const st = lane.status
+        if (next[st]) {
+          delete next[st]
+          changed = true
+        }
+        if (openingLanes.value[st] || closingLanes.value[st]) {
+          clearFoldTimer(`open:${st}`)
+          clearFoldTimer(`close:${st}`)
+          setLaneFlag(openingLanes, st, false)
+          setLaneFlag(closingLanes, st, false)
+        }
       }
     }
     if (changed) expandedLanes.value = next
   },
 )
+
+onBeforeUnmount(() => {
+  for (const t of foldTimers.values()) clearTimeout(t)
+  foldTimers.clear()
+})
 
 function nameOf(topicId: number | null): string {
   return topicId == null ? '未分类' : (props.topicNames[topicId] ?? '未分类')
@@ -143,11 +223,19 @@ function onDrop(status: TaskStatus, e: DragEvent) {
         type="button"
         class="lane-toggle"
         :aria-expanded="isLaneExpanded(lane.status) ? 'true' : 'false'"
+        :aria-busy="closingLanes[lane.status] ? 'true' : undefined"
+        :disabled="closingLanes[lane.status]"
         :aria-label="isLaneCollapsed(lane) ? `展开全部 ${lane.tasks.length} 项任务卡片` : '折叠为仅显示任务名'"
         @click="toggleLane(lane.status)"
       >
         <AppIcon :name="isLaneCollapsed(lane) ? 'chevron-down' : 'chevron-up'" :size="14" />
-        <span>{{ isLaneCollapsed(lane) ? `展开全部 ${lane.tasks.length} 项` : '折叠为任务名' }}</span>
+        <span>{{
+          closingLanes[lane.status]
+            ? '折叠中…'
+            : isLaneCollapsed(lane)
+              ? `展开全部 ${lane.tasks.length} 项`
+              : '折叠为任务名'
+        }}</span>
       </button>
       <!-- v0.5.4：任务过多 → 折叠为仅任务名的紧凑列表（可展开回完整卡片） -->
       <VirtualList
@@ -174,9 +262,14 @@ function onDrop(status: TaskStatus, e: DragEvent) {
           </button>
         </template>
       </VirtualList>
+      <!-- 展开态：>30 张仍窗口化（容器级折叠动画）；≤30 张逐项 3D 翻折 -->
       <VirtualList
-        v-else
-        class="lanebody"
+        v-else-if="lane.tasks.length > VIRTUAL_THRESHOLD"
+        class="lanebody fold-virtual"
+        :class="{
+          'fold-virtual-open': openingLanes[lane.status],
+          'fold-virtual-close': closingLanes[lane.status],
+        }"
         :items="lane.tasks"
         :item-height="CARD_STEP"
         :height="VIRTUAL_HEIGHT"
@@ -184,7 +277,36 @@ function onDrop(status: TaskStatus, e: DragEvent) {
         :key-of="taskKey"
         :aria-label="`${lane.status}任务列表`"
       >
-        <template #default="{ item }">
+        <template #default="{ item, index }">
+          <div class="fold-cell fold-vcell" :class="{ alt: index % 2 === 1 }">
+            <TaskCard
+              :task="item"
+              :topic-name="nameOf(item.topicId)"
+              :today="today"
+              @open="emit('open', $event)"
+              @delete="emit('delete', $event)"
+            />
+            <span class="fold-crease" aria-hidden="true"></span>
+          </div>
+        </template>
+      </VirtualList>
+      <div
+        v-else
+        class="lanebody fold-list vlist"
+        :class="{
+          'fold-anim-open': openingLanes[lane.status],
+          'fold-anim-close': closingLanes[lane.status],
+        }"
+        data-virtual="off"
+        :aria-label="`${lane.status}任务列表`"
+      >
+        <div
+          v-for="(item, index) in lane.tasks"
+          :key="item.id"
+          class="fold-cell"
+          :class="{ alt: index % 2 === 1 }"
+          :style="{ '--i': Math.min(index, 8) }"
+        >
           <TaskCard
             :task="item"
             :topic-name="nameOf(item.topicId)"
@@ -192,8 +314,9 @@ function onDrop(status: TaskStatus, e: DragEvent) {
             @open="emit('open', $event)"
             @delete="emit('delete', $event)"
           />
-        </template>
-      </VirtualList>
+          <span class="fold-crease" aria-hidden="true"></span>
+        </div>
+      </div>
       <button class="ghost add" type="button" @click="emit('create', lane.status)">
         <AppIcon name="plus" :size="14" />添加任务
       </button>
@@ -220,6 +343,8 @@ function onDrop(status: TaskStatus, e: DragEvent) {
   background: var(--surface-3);
   border: 1px solid #e4eaee;
   border-radius: var(--radius-panel);
+  perspective: 540px;
+  perspective-origin: 50% 70%;
   transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease;
 }
 .lane.over {
@@ -283,6 +408,189 @@ function onDrop(status: TaskStatus, e: DragEvent) {
 }
 .lanebody {
   margin-bottom: 6px;
+}
+
+/* —— v0.5.5 空间折叠 3D Fold（与 SummaryDetailModal 同参数）——
+   折叠态仅任务名；点「展开全部」完整卡片沿横向折痕 3D 翻折展开（1.56s），
+   收起 0.8s 折回；perspective 540px；新增/删除式上下交替折向（origin 顶/底交替）。 */
+.fold-list {
+  display: block;
+  perspective: 540px;
+  perspective-origin: 50% 70%;
+}
+.fold-cell {
+  position: relative;
+  height: 158px;
+  margin-bottom: 12px;
+  overflow: hidden;
+  border-radius: 10px;
+  transform-style: preserve-3d;
+  transform-origin: top center;
+  will-change: transform, height, opacity;
+}
+.fold-cell.alt {
+  transform-origin: bottom center;
+}
+.fold-cell > .task {
+  margin-bottom: 0;
+}
+.fold-crease {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(15, 23, 42, 0.2),
+    rgba(15, 23, 42, 0.03) 46%,
+    rgba(15, 23, 42, 0.12)
+  );
+  box-shadow: inset 0 10px 14px -10px rgba(15, 23, 42, 0.28);
+}
+.fold-cell.alt .fold-crease {
+  background: linear-gradient(
+    0deg,
+    rgba(15, 23, 42, 0.2),
+    rgba(15, 23, 42, 0.03) 46%,
+    rgba(15, 23, 42, 0.12)
+  );
+  box-shadow: inset 0 -10px 14px -10px rgba(15, 23, 42, 0.28);
+}
+@keyframes foldCardOpen {
+  0% {
+    height: 34px;
+    opacity: 0.45;
+    transform: rotateX(-72deg);
+  }
+  28% {
+    opacity: 1;
+  }
+  100% {
+    height: 158px;
+    opacity: 1;
+    transform: rotateX(0deg);
+  }
+}
+@keyframes foldCardOpenAlt {
+  0% {
+    height: 34px;
+    opacity: 0.45;
+    transform: rotateX(72deg);
+  }
+  28% {
+    opacity: 1;
+  }
+  100% {
+    height: 158px;
+    opacity: 1;
+    transform: rotateX(0deg);
+  }
+}
+@keyframes foldCardClose {
+  0% {
+    height: 158px;
+    opacity: 1;
+    transform: rotateX(0deg);
+  }
+  100% {
+    height: 34px;
+    opacity: 0;
+    transform: rotateX(-72deg);
+  }
+}
+@keyframes foldCardCloseAlt {
+  0% {
+    height: 158px;
+    opacity: 1;
+    transform: rotateX(0deg);
+  }
+  100% {
+    height: 34px;
+    opacity: 0;
+    transform: rotateX(72deg);
+  }
+}
+@keyframes foldCreaseIn {
+  0% {
+    opacity: 0.95;
+  }
+  55% {
+    opacity: 0.32;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes foldCreaseOut {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0.95;
+  }
+}
+.fold-list.fold-anim-open .fold-cell {
+  animation: foldCardOpen 1.56s cubic-bezier(0.42, 0, 0.28, 1) both;
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+.fold-list.fold-anim-open .fold-cell.alt {
+  animation-name: foldCardOpenAlt;
+}
+.fold-list.fold-anim-open .fold-crease {
+  animation: foldCreaseIn 1.56s ease both;
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+.fold-list.fold-anim-close .fold-cell {
+  animation: foldCardClose 0.8s cubic-bezier(0.42, 0, 0.28, 1) both;
+}
+.fold-list.fold-anim-close .fold-cell.alt {
+  animation-name: foldCardCloseAlt;
+}
+.fold-list.fold-anim-close .fold-crease {
+  animation: foldCreaseOut 0.8s ease both;
+}
+/* >30 张：VirtualList 容器级翻折（仍窗口化，不渲染全部卡片） */
+.fold-virtual-open {
+  animation: foldVirtualOpen 1.56s cubic-bezier(0.42, 0, 0.28, 1) both;
+  transform-origin: top center;
+}
+.fold-virtual-close {
+  animation: foldVirtualClose 0.8s cubic-bezier(0.42, 0, 0.28, 1) both;
+  transform-origin: top center;
+}
+@keyframes foldVirtualOpen {
+  0% {
+    transform: rotateX(-62deg);
+    opacity: 0.3;
+  }
+  100% {
+    transform: rotateX(0deg);
+    opacity: 1;
+  }
+}
+@keyframes foldVirtualClose {
+  0% {
+    transform: rotateX(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: rotateX(-62deg);
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold-list.fold-anim-open .fold-cell,
+  .fold-list.fold-anim-close .fold-cell,
+  .fold-list.fold-anim-open .fold-crease,
+  .fold-list.fold-anim-close .fold-crease,
+  .fold-virtual-open,
+  .fold-virtual-close {
+    animation: none !important;
+  }
+  .fold-crease {
+    display: none;
+  }
 }
 /* v0.5.4 折叠态：仅任务名的紧凑行 */
 .name-row {

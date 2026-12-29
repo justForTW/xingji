@@ -85,11 +85,66 @@ describe('KanbanBoard 折叠：任务太多时仅展示任务名', () => {
     expect(lane(w).find('.lane-toggle').text()).toContain('折叠为任务名')
     expect(lane(w).find('.lane-toggle').attributes('aria-expanded')).toBe('true')
 
+    // v0.5.5 空间折叠 3D：6 个折页交替 origin、折痕层；展开动画 class 1.56s 后移除
+    const list = lane(w).find('.fold-list')
+    expect(list.exists()).toBe(true)
+    expect(list.classes()).toContain('fold-anim-open')
+    expect(list.findAll('.fold-cell')).toHaveLength(6)
+    expect(list.findAll('.fold-cell.alt')).toHaveLength(3)
+    expect(list.findAll('.fold-crease')).toHaveLength(6)
+    expect(list.attributes('data-virtual')).toBe('off')
+    await new Promise((r) => setTimeout(r, 1700))
+    await nextTick()
+    expect(lane(w).find('.fold-list').classes()).not.toContain('fold-anim-open')
+
+    // 收起：先播放 0.8s 折回动画（卡片仍在），随后切回仅任务名
     await lane(w).find('.lane-toggle').trigger('click')
+    await nextTick()
+    expect(lane(w).findAll('.task')).toHaveLength(6)
+    expect(lane(w).find('.fold-list').classes()).toContain('fold-anim-close')
+    expect(lane(w).find('.lane-toggle').text()).toContain('折叠中')
+    expect(lane(w).find('.lane-toggle').attributes('disabled')).toBeDefined()
+    await new Promise((r) => setTimeout(r, 900))
     await nextTick()
     expect(lane(w).findAll('.name-row')).toHaveLength(6)
     expect(lane(w).findAll('.task')).toHaveLength(0)
+    expect(lane(w).find('.lane-toggle').text()).toContain('展开全部 6 项')
     w.unmount()
+  })
+
+  it('prefers-reduced-motion：跳过 3D 动画并立即切换（不等 0.8s/1.56s 定时器）', async () => {
+    const orig = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (q: string) => ({
+        matches: q.includes('prefers-reduced-motion'),
+        media: q,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    })
+    try {
+      const ts: Task[] = [1, 2, 3, 4, 5, 6].map((id) => task(id, '待办'))
+      const w = mountBoard(ts)
+      await lane(w).find('.lane-toggle').trigger('click')
+      await nextTick()
+      expect(lane(w).findAll('.task')).toHaveLength(6)
+      expect(lane(w).find('.fold-list').classes()).not.toContain('fold-anim-open')
+      await lane(w).find('.lane-toggle').trigger('click')
+      await nextTick()
+      // 立即切回名称行（无 0.8s 等待、无 closing class）
+      expect(lane(w).findAll('.name-row')).toHaveLength(6)
+      expect(lane(w).findAll('.task')).toHaveLength(0)
+      expect(lane(w).find('.fold-list').exists()).toBe(false)
+      w.unmount()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: orig })
+    }
   })
 
   it('折叠状态下的任务名行可拖拽换列；拖放 emit move', async () => {
@@ -144,6 +199,7 @@ describe('KanbanBoard 折叠：任务太多时仅展示任务名', () => {
     await nextTick()
     // 展开后回到完整卡片虚拟列表（阈值 30 / CARD_STEP 170），不是 40 张全量卡片
     expect(first.find('.lanebody.vlist-on').exists()).toBe(true)
+    expect(first.find('.fold-virtual-open').exists()).toBe(true)
     expect(first.findAll('.task').length).toBeGreaterThan(0)
     expect(first.findAll('.task').length).toBeLessThan(40)
     expect(first.find('.lanebody-compact').exists()).toBe(false)
