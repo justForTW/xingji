@@ -28,7 +28,7 @@
   - 更新 `ac_s5_files` 旧断言（保存不再自动另存 → 现在自动另存到「源目录/原文件名」文件夹，非 99-历史版本）；Windows CI 回归列表加入 `--test ac_v057_history_files`。
 - **前端：71 文件 / 513 用例**（新增 `versions-history-files.test.ts` 3 例：自动补齐 toast/每文档一次；「历史文件」→ ensure + `open_path` 正确路径；更多「补齐历史版本文件」created/existing 与已齐全提示）；更新 `versions-compare` 菜单断言；`pnpm build` 零错。
 - 浏览器 QA（1440）：版本中心显示「历史文件」按钮、提示文案与 4 项更多菜单（详情/恢复/生成文件/补齐历史版本文件），无溢出、0 console error。截图：`docs/assets/screenshots/v057/`。
-- 产物：Windows exe + macOS `.app` 重建为 **v0.5.7**（见下一步 CI/文件位置）。
+- **产物（v0.5.7）**：CI run `52696896520` **全部成功（Windows + macOS）**：`xingji-windows` → `nsis/行迹_0.5.7_x64-setup.exe`（133MB，`~/Downloads/行迹_0.5.7_x64-setup.exe`；另存 `Desktop/P/行迹安装包/v0.5.7/nsis/`）；`xingji-macos` artifact（454MB，含 `.app`/`.dmg`）。本地 macOS `.app` 已构建（14:46，625.92 MiB，Info.plist 0.5.7），复制到 `Desktop/P/行迹安装包/v0.5.7/行迹.app`。
 
 ## 4. 说明与边界
 - 只有关联物理文件的版本才会落历史文件；自动快照关闭时保存不产生自动版本（也就不会自动落盘）。
