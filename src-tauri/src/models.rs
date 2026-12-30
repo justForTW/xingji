@@ -1104,3 +1104,26 @@ pub struct GeneratedVersionFile {
     pub file_name: String,
     pub previous_moved: Option<String>,
 }
+
+/// v0.5.7：历史版本实体文件留存/补齐结果（单版本）。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryFileOutcome {
+    pub version_id: i64,
+    pub created: bool,
+    pub path: String,
+    pub folder: String,
+    pub rel_path: String,
+}
+
+/// v0.5.7：文档历史版本实体文件补齐结果。
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnsureHistoryResult {
+    pub created: i64,
+    pub existing: i64,
+    pub skipped: i64,
+    pub folders: Vec<String>,
+    /// 历史副本相对工作目录的路径（`/` 分隔）；供扫描把本轮新建副本加入 seen，避免被误标 missing。
+    pub paths: Vec<String>,
+}

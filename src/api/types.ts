@@ -172,6 +172,15 @@ export interface GenerateVersionFileResult {
   previousMoved: string | null
 }
 
+/** v0.5.7：ensure_history_files 结果 —— 补齐历史版本实体文件（源目录/原文件名/ 文件夹）。 */
+export interface EnsureHistoryResult {
+  created: number
+  existing: number
+  skipped: number
+  folders: string[]
+  paths: string[]
+}
+
 /** create_file 入参（S6）：folder 缺省/空 = 工作目录根；name 冲突 → CONFLICT；创建后自动生成初始版本。 */
 export interface CreateFileInput {
   taskId: number

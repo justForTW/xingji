@@ -1,6 +1,6 @@
 use crate::cas;
 use crate::error::{AppError, Result};
-use crate::models::{CleanupResult, GeneratedVersionFile, Progress, RestoreResult, Version, VersionKind};
+use crate::models::{CleanupResult, EnsureHistoryResult, GeneratedVersionFile, HistoryFileOutcome, Progress, RestoreResult, Version, VersionKind};
 use crate::services::{config, file};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
@@ -256,6 +256,176 @@ pub fn generate_version_file(conn: &Connection, version_id: i64) -> Result<Gener
             .unwrap_or_default(),
         previous_moved,
     })
+}
+
+/// v0.5.7：历史版本实体文件自动留存 / 补齐。
+///
+/// 把版本 blob 物化到「源目录/原文件名(去扩展名)/原文件名_版本标签.ext」——即原有「生成文件」
+/// 约定的历史文件夹（文件中心目录树可见）；登记 `generated_copy=1`（扫描不会把副本再自动版本化，
+/// 不建新文档）。已存在同内容文件则复用（不重复写）；同名不同内容自动 `_2`/`_3`… 后缀，绝不覆盖。
+/// 不移动/不改写当前工作文件，不改变版本链。
+pub fn ensure_history_copy(conn: &Connection, version_id: i64) -> Result<HistoryFileOutcome> {
+    let v = version_by_id(conn, version_id)?;
+    let file_id = v
+        .file_id
+        .ok_or_else(|| AppError::Validation("该版本未关联物理文件，无法生成历史文件".into()))?;
+    let row: Option<(String, String, i64)> = conn
+        .query_row(
+            "SELECT w.root_path, pf.relative_path, w.id FROM physical_file pf \
+             JOIN workspace w ON w.id = pf.workspace_id WHERE pf.id = ?1",
+            [file_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let (root, rel, ws_id) =
+        row.ok_or_else(|| AppError::NotFound("该版本关联的物理文件不存在".into()))?;
+    let rel_path = Path::new(&rel);
+    let parent = rel_path.parent().filter(|p| !p.as_os_str().is_empty());
+    let stem = rel_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "file".to_string());
+    let ext = rel_path
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .filter(|e| !e.is_empty());
+    let raw_label = v
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| l.to_string())
+        .unwrap_or_else(|| format!("v{}", v.id));
+    let label = file::sanitize_filename(&raw_label).unwrap_or_else(|_| format!("v{}", v.id));
+    let hist_rel = match parent {
+        Some(p) => p.join(&stem),
+        None => PathBuf::from(&stem),
+    };
+    let hist_rel_db = hist_rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+    let root_trim = root.trim_end_matches(['/', '\\']);
+    let hist_abs = PathBuf::from(super::normalize_path_input(&format!(
+        "{root_trim}/{hist_rel_db}"
+    )));
+    std::fs::create_dir_all(&hist_abs)?;
+    let make_name = |n: Option<i64>| -> String {
+        let mut s = format!("{stem}_{label}");
+        if let Some(n) = n {
+            s.push('_');
+            s.push_str(&n.to_string());
+        }
+        if let Some(e) = &ext {
+            s.push('.');
+            s.push_str(e);
+        }
+        s
+    };
+    let (target, created) = {
+        let mut n: i64 = 1;
+        loop {
+            let cand = hist_abs.join(make_name(if n == 1 { None } else { Some(n) }));
+            if cand.exists() {
+                if matches!(cas::hash_file(&cand), Ok(h) if h == v.blob_hash) {
+                    break (cand, false);
+                }
+                n += 1;
+                if n > 10_000 {
+                    return Err(AppError::Internal("无法为历史版本文件分配唯一文件名".into()));
+                }
+                continue;
+            }
+            match cas::materialize_blob(conn, &v.blob_hash, &cand, false) {
+                Ok(()) => break (cand, true),
+                Err(AppError::Conflict(_)) => {
+                    n += 1;
+                    if n > 10_000 {
+                        return Err(AppError::Internal("无法为历史版本文件分配唯一文件名".into()));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    let fname = target
+        .file_name()
+        .map(|x| x.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let hist_db_path = hist_rel.join(&fname);
+    let hist_db_rel = hist_db_path.to_string_lossy().replace('\\', "/");
+    file::register_generated_copy(conn, ws_id, &hist_db_rel, &target)?;
+    Ok(HistoryFileOutcome {
+        version_id,
+        created,
+        path: target.to_string_lossy().into_owned(),
+        folder: hist_abs.to_string_lossy().into_owned(),
+        rel_path: hist_db_rel,
+    })
+}
+
+/// 确保某个物理文件的所有**历史版本**（除该文件最新一版＝当前工作文件外）都有实体文件。
+/// 幂等：已存在的复用（existing），缺失的补齐（created）。
+pub fn ensure_history_for_file(conn: &Connection, file_id: i64) -> Result<EnsureHistoryResult> {
+    let mut stmt = conn.prepare("SELECT id FROM version WHERE file_id = ?1 ORDER BY id DESC")?;
+    let ids: Vec<i64> = stmt
+        .query_map([file_id], |r| r.get::<_, i64>(0))?
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut out = EnsureHistoryResult::default();
+    // 第一项 = 该文件最新版本（内容就是当前工作文件）；其余均需确保历史实体文件。
+    for id in ids.into_iter().skip(1) {
+        match ensure_history_copy(conn, id) {
+            Ok(o) => {
+                if o.created {
+                    out.created += 1;
+                } else {
+                    out.existing += 1;
+                }
+                if !out.folders.iter().any(|f| f == &o.folder) {
+                    out.folders.push(o.folder);
+                }
+                if o.created && !out.paths.iter().any(|p| p == &o.rel_path) {
+                    out.paths.push(o.rel_path);
+                }
+            }
+            Err(_) => out.skipped += 1,
+        }
+    }
+    Ok(out)
+}
+
+/// v0.5.7：补齐一个逻辑文档内全部文件的旧版本实体文件（打开版本中心时自动调用 / 手动触发）。
+/// 返回 created/existing/skipped 与历史文件夹（便于前端「打开历史版本文件夹」）。
+pub fn ensure_history_files(conn: &Connection, document_id: i64) -> Result<EnsureHistoryResult> {
+    file::document_by_id(conn, document_id)?;
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT file_id FROM version WHERE document_id = ?1 AND file_id IS NOT NULL ORDER BY file_id",
+    )?;
+    let fids: Vec<i64> = stmt
+        .query_map([document_id], |r| r.get::<_, i64>(0))?
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut out = EnsureHistoryResult::default();
+    for fid in fids {
+        match ensure_history_for_file(conn, fid) {
+            Ok(r) => {
+                out.created += r.created;
+                out.existing += r.existing;
+                out.skipped += r.skipped;
+                for f in r.folders {
+                    if !out.folders.iter().any(|x| x == &f) {
+                        out.folders.push(f);
+                    }
+                }
+                for p in r.paths {
+                    if !out.paths.iter().any(|x| x == &p) {
+                        out.paths.push(p);
+                    }
+                }
+            }
+            Err(_) => out.skipped += 1,
+        }
+    }
+    Ok(out)
 }
 
 pub fn list_versions(conn: &Connection, document_id: i64, kind: Option<&str>) -> Result<Vec<Version>> {

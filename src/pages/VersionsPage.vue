@@ -732,6 +732,7 @@ watch(documentId, async (id) => {
   if (id != null) {
     await versionsStore.fetchVersions({ documentId: id })
     await versionsStore.fetchSummaries(id)
+    void ensureHistoryForDocument(id)
     const showId = pendingShowVersionId.value
     if (showId != null) {
       pendingShowVersionId.value = null
@@ -1123,6 +1124,90 @@ async function onGenerateFile(version: Version) {
   }
 }
 
+/** v0.5.7：历史版本实体文件（源目录/原文件名/ 文件夹）。
+ * 保存自动版本时后端已自动落盘旧版；打开文档/选中版本时这里补齐此前未落盘的历史版本。 */
+const ensuredHistoryDocs = new Set<number>()
+const ensuringHistory = ref(false)
+
+/** 取某版本所属源文件的「历史版本文件夹」绝对路径：<根>/<源目录>/<原文件名(去扩展名)>。 */
+function historyFolderOf(v: Version | null): string | null {
+  if (!v || v.fileId == null) return null
+  const f = filesStore.files.find((x) => x.id === v.fileId)
+  const root = (tasksStore.detail?.workspace?.rootPath ?? '').replace(/[\\/]+$/, '')
+  if (!f || !root) return null
+  const rel = f.relativePath.replace(/\\/g, '/')
+  const slash = rel.lastIndexOf('/')
+  const dir = slash >= 0 ? rel.slice(0, slash) : ''
+  const stem = f.name.replace(/\.[^.]+$/, '')
+  return joinFsPath(root, dir ? `${dir}/${stem}` : stem)
+}
+
+async function refreshFilesAfterHistory() {
+  const id = taskId.value
+  if (id == null) return
+  await filesStore.fetchFiles(id, undefined, undefined, true).catch(() => undefined)
+  await filesStore.fetchFolders(id).catch(() => undefined)
+}
+
+/** 打开文档时自动补齐历史实体文件（一次/文档；失败静默，不影响看版本）。 */
+async function ensureHistoryForDocument(id: number) {
+  if (ensuredHistoryDocs.has(id)) return
+  ensuredHistoryDocs.add(id)
+  try {
+    const res = await client.ensure_history_files(id)
+    if (res.created > 0) {
+      toast(`已自动补齐历史版本实体文件 ${res.created} 个（源目录的「文件名」文件夹）`, 'success')
+      await refreshFilesAfterHistory()
+    }
+  } catch {
+    // 补齐失败不阻塞版本查看；可在「更多 → 补齐历史版本文件」重试
+  }
+}
+
+/** 手动「补齐历史版本文件」：把该文档已有逻辑版本中缺实体文件的全部落盘。 */
+async function onEnsureHistoryFiles() {
+  if (documentId.value == null || ensuringHistory.value) return
+  ensuringHistory.value = true
+  try {
+    const res = await client.ensure_history_files(documentId.value)
+    if (res.created > 0) {
+      toast(
+        `已补齐历史版本实体文件 ${res.created} 个${res.existing > 0 ? `（另有 ${res.existing} 个已存在）` : ''}`,
+        'success',
+      )
+      await refreshFilesAfterHistory()
+    } else if (res.existing > 0) {
+      toast(`历史版本文件已齐全（${res.existing} 个）`, 'success')
+    } else if (res.skipped > 0) {
+      toast('部分版本未关联可定位的物理文件，无法补齐历史文件', 'info')
+    } else {
+      toast('暂无历史版本（当前为第一版）', 'info')
+    }
+  } catch (e) {
+    toast(errorMessage(e), 'error')
+  } finally {
+    ensuringHistory.value = false
+  }
+}
+
+/** 「历史文件」按钮：先补齐再打开源文件旁的历史版本文件夹。 */
+async function onOpenHistoryFolder() {
+  if (documentId.value == null) return
+  const dir = historyFolderOf(targetVersion.value)
+  if (!dir) {
+    toast('当前版本未关联物理文件，无法定位历史版本文件夹', 'info')
+    return
+  }
+  try {
+    const res = await client.ensure_history_files(documentId.value)
+    if (res.created > 0) await refreshFilesAfterHistory()
+    await client.open_path(dir)
+    if (!isTauri()) toast(`历史版本文件夹：${dir}`, 'success')
+  } catch {
+    toast('暂无历史版本文件（保存新版本后会自动生成，也可点「更多 → 补齐历史版本文件」）', 'info')
+  }
+}
+
 async function onGenerateSummary(version: Version, prevVersion: Version) {
   if (documentId.value == null) return
   try {
@@ -1189,10 +1274,14 @@ function onDocClick(e: MouseEvent) {
   moreOpen.value = false
 }
 
-/** 右栏「更多」：详情 / 恢复 / 生成文件（低频操作收纳，能力不丢）。 */
-function onMoreAction(action: 'detail' | 'restore' | 'generate') {
+/** 右栏「更多」：详情 / 恢复 / 生成文件 / 补齐历史版本文件（低频操作收纳，能力不丢）。 */
+function onMoreAction(action: 'detail' | 'restore' | 'generate' | 'ensureHistory') {
   moreOpen.value = false
   const v = targetVersion.value
+  if (action === 'ensureHistory') {
+    void onEnsureHistoryFiles()
+    return
+  }
   if (!v) return
   if (action === 'detail') showDetail(v)
   else if (action === 'restore') askRestore(v)
@@ -1449,6 +1538,15 @@ async function refreshAfterDocChange(keepDocId: number) {
         <div class="vside-title">
           <AppIcon name="git-compare-arrows" :size="14" />
           <span>版本历史</span>
+          <button
+            type="button"
+            class="vhist-files"
+            title="历史版本文件保存在源目录的「文件名」文件夹；点击打开（会先补齐缺失实体文件）"
+            @click.stop="onOpenHistoryFolder"
+          >
+            <AppIcon name="folder-open" :size="13" />
+            <span>历史文件</span>
+          </button>
         </div>
         <div v-if="historyRows.length === 0" class="vhist-empty muted">暂无版本，点击「标记关键版本」创建首个版本</div>
         <div v-else class="histlist">
@@ -1492,6 +1590,9 @@ async function refreshAfterDocChange(keepDocId: number) {
             </span>
           </button>
         </div>
+        <p v-if="historyRows.length" class="vhist-files-note muted">
+          保存新版本时，旧版本会自动存为源目录「文件名」文件夹中的实体文件。
+        </p>
       </section>
     </aside>
 
@@ -1560,6 +1661,16 @@ async function refreshAfterDocChange(keepDocId: number) {
                   >
                     <AppIcon name="download" :size="14" />
                     <span>{{ generatingId === targetVersion.id ? '生成中…' : '生成文件' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    :disabled="ensuringHistory"
+                    title="补齐该文档全部历史版本的实体文件（保存新版本时旧版已自动留存在源目录「文件名」文件夹）"
+                    @click="onMoreAction('ensureHistory')"
+                  >
+                    <AppIcon name="folder-open" :size="14" />
+                    <span>{{ ensuringHistory ? '补齐中…' : '补齐历史版本文件' }}</span>
                   </button>
                 </div>
               </div>
@@ -2130,6 +2241,39 @@ async function refreshAfterDocChange(keepDocId: number) {
 }
 .vside-title > span {
   white-space: nowrap;
+}
+.vhist-files {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.vhist-files:hover {
+  background: var(--primary-softer);
+  border-color: var(--holo-border);
+  color: var(--text-head);
+  box-shadow: none;
+  transform: none;
+}
+.vhist-files:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--holo-ring);
+}
+.vhist-files-note {
+  margin: 8px 2px 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
 }
 .vside-count {
   display: inline-grid;

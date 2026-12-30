@@ -4606,6 +4606,21 @@ function run(cmd: string, args: Record<string, unknown>): CmdResult<unknown> {
       return ok({ deleted: true, freedBlobs: removedVersionIds.size, fileDeleted: deleteLocal })
     }
 
+    case 'ensure_history_files': {
+      // v0.5.7：mock 无真实磁盘历史文件夹；按「每文件旧版本数」报告已存在数量，不创建虚拟文件。
+      const docId = Number(args.documentId)
+      const doc = db.documents.find((d) => d.id === docId)
+      if (!doc) return err('NOT_FOUND', '文档不存在')
+      const byFile = new Map<number, number>()
+      for (const v of db.versions) {
+        if (v.documentId !== docId || v.fileId == null) continue
+        byFile.set(v.fileId, (byFile.get(v.fileId) ?? 0) + 1)
+      }
+      let existing = 0
+      for (const n of byFile.values()) existing += Math.max(0, n - 1)
+      return ok({ created: 0, existing, skipped: 0, folders: [], paths: [] })
+    }
+
     case 'generate_version_file': {
       const vid = Number(args.versionId)
       const v = db.versions.find((x) => x.id === vid)

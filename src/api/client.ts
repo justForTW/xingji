@@ -22,6 +22,7 @@ import type {
   CreateTaskInput,
   CreateTopicInput,
   Diagnostics,
+  EnsureHistoryResult,
   Document,
   EnqueuePeriodSummaryInput,
   EnqueueSummaryInput,
@@ -184,6 +185,9 @@ export const client = {
     call<{ deleted: boolean; freedBlobs: number; fileDeleted: boolean }>('delete_file', { fileId, deleteLocal }),
   generate_version_file: (versionId: number) =>
     call<GenerateVersionFileResult>('generate_version_file', { versionId }),
+  /** v0.5.7：补齐该文档所有文件的旧版本实体文件（源目录/原文件名/ 文件夹）；幂等。 */
+  ensure_history_files: (documentId: number) =>
+    call<EnsureHistoryResult>('ensure_history_files', { documentId }),
   get_watch_status: () => call<WatchStatus>('get_watch_status'),
   apply_group_suggestion: (fileIds: number[], title: string) =>
     call<GroupChange>('apply_group_suggestion', { fileIds, title }),

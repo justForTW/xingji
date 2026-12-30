@@ -66,22 +66,44 @@ fn auto_version_for_new_and_modified_ungrouped_file() {
     assert_eq!(v2[0].label, Some(format!("{today}_v2")), "再次修改应为 日期_v2");
     assert_eq!(version::list_versions(&conn, doc, None).unwrap()[0].file_id, Some(fid));
 
-    // 保存时不再自动另存历史文件（改由版本行「生成文件」手动触发）
-    let hist_dir = w.join("99-历史版本");
+    // v0.5.7：保存（自动新版本）时自动把上一版落为历史实体文件 → 源目录/原文件名/ 文件夹
+    let hist_dir = w.join("01-任务要求").join("note");
+    let h1 = hist_dir.join(format!("note_{today}_v1.txt"));
+    assert!(h1.exists(), "保存新版本后上一版应自动留存为历史实体文件：{}", h1.display());
+    assert_eq!(std::fs::read_to_string(&h1).unwrap(), "第一版");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长", "当前工作文件应更新为新版");
+    let h1_row: (i64, Option<i64>) = conn
+        .query_row(
+            "SELECT generated_copy, document_id FROM physical_file WHERE workspace_id=?1 AND relative_path LIKE '%note/note_%_v1.txt'",
+            [workspace::primary_for_task(&conn, t.id).unwrap().unwrap().id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(h1_row.0, 1, "历史实体文件应标记 generated_copy=1（不自动版本化）");
+    assert!(h1_row.1.is_none(), "历史实体文件不应归入逻辑文档");
+    // 99-历史版本 不再使用；历史文件夹出现在目录树里，用户能在文件中心找到
+    assert!(!w.join("99-历史版本").exists(), "历史文件应放在源目录「原文件名」文件夹，而非 99-历史版本");
+    let folders = file::list_folders(&conn, t.id).unwrap();
     assert!(
-        !hist_dir.join(format!("note_{today}_v1.txt")).exists(),
-        "保存时不应自动另存历史版本文件"
+        folders.iter().any(|x| x.path == "01-任务要求/note"),
+        "历史文件夹应出现在目录树：{folders:?}"
     );
-    assert_eq!(std::fs::read_to_string(&f).unwrap(), "第二版-更长");
 
-    // 第三次修改：版本链递增到 v3，原文件更新为第三版
+    // 第三次修改：版本链递增到 v3，原文件更新为第三版；v2 也自动留存
     std::fs::write(&f, "第三版").unwrap();
     scan(&conn, t.id);
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "第三版");
     let v3 = version::list_versions(&conn, doc, None).unwrap();
     assert_eq!(v3.len(), 3, "第三次修改应再追加版本");
     assert_eq!(v3[0].label, Some(format!("{today}_v3")));
-    assert!(!hist_dir.join(format!("note_{today}_v2.txt")).exists());
+    let h2 = hist_dir.join(format!("note_{today}_v2.txt"));
+    assert!(h2.exists(), "v2 应自动留存：{}", h2.display());
+    assert_eq!(std::fs::read_to_string(&h2).unwrap(), "第二版-更长");
+    assert_eq!(std::fs::read_to_string(&h1).unwrap(), "第一版", "v1 历史文件不应被覆盖");
+
+    // 再扫描：历史实体文件不产生新版本、不改变版本链
+    scan(&conn, t.id);
+    assert_eq!(version::list_versions(&conn, doc, None).unwrap().len(), 3, "历史实体文件不应被再次版本化");
 }
 
 

@@ -461,7 +461,8 @@ fn searchable_files(conn: &Connection, ids: &HashSet<i64>) -> Result<Vec<Searcha
         "SELECT pf.id, pf.document_id, w.task_id, w.root_path, pf.relative_path, d.title \
          FROM physical_file pf JOIN workspace w ON w.id = pf.workspace_id \
          LEFT JOIN document d ON d.id = pf.document_id \
-         WHERE pf.state = 'active' ORDER BY w.task_id ASC, pf.relative_path ASC, pf.id ASC",
+         WHERE pf.state = 'active' AND pf.generated_copy = 0 \
+         ORDER BY w.task_id ASC, pf.relative_path ASC, pf.id ASC",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(SearchableFile {

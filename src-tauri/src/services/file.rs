@@ -282,6 +282,8 @@ struct ScannedFile {
     added: bool,
     updated: bool,
     snapshotted: bool,
+    /// 本轮自动落盘的历史版本实体文件相对路径（需加入 seen，不能被本轮 mark_missing 误标）。
+    history_paths: Vec<String>,
 }
 
 /// 单文件原子入库：稳定副本哈希 → 同一事务内写 CAS 文件并
@@ -357,12 +359,22 @@ fn scan_one_file(
     }
     tx.commit()?;
 
+    // v0.5.7：保存（自动新版本）后，自动把该文件的旧版本落为「源目录/原文件名」历史文件夹里的
+    // 实体文件（含此前未落盘的历史版本）；失败不影响扫描结果（下次进入版本中心/手动补齐会再试）。
+    let mut history_paths: Vec<String> = Vec::new();
+    if snapshotted {
+        if let Ok(res) = super::version::ensure_history_for_file(conn, file_id) {
+            history_paths = res.paths;
+        }
+    }
+
     Ok(ScannedFile {
         file_id,
         content_changed,
         added: old_hash.is_none(),
         updated: old_hash.is_some() && content_changed,
         snapshotted,
+        history_paths,
     })
 }
 
@@ -427,6 +439,10 @@ pub fn scan_workspace_sync(
         let _ = std::fs::remove_file(&stable_path);
         let outcome = outcome?;
         seen.insert(rel.clone());
+        // 本轮保存新版本时自动落盘的历史副本不在遍历 entries 中，必须加入 seen 才不会被 mark_missing 误标。
+        for hp in &outcome.history_paths {
+            seen.insert(hp.clone());
+        }
         if outcome.added {
             added += 1;
         }

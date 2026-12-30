@@ -2,13 +2,61 @@ use crate::contract::{from_result, CmdResult};
 use crate::error::{AppError, Result as AppResult};
 use crate::jobs::{self, JobRegistry};
 use crate::models::{
-    Activity, AiChangeSummary, AppConfig, Archive, ArchiveValidation, CalendarTask, ChatJob,
-    CreateTaskInput, DeleteFileResult, DeleteResult, DeleteTaskResult, Diagnostics, Document, EnqueueResult, ExportResult, FolderInfo,
-    Grant, GroupChange, GroupSuggestion, JobId, JobInfo, ListTasksInput, Message, Metrics, Model, ModelRoute,
-    GeneratedVersionFile, OpenPathResult, PeriodScope, PeriodSummary, PhysicalFile, Preview, Progress, ProgressEvent,
-    Reminder, RestoreResult, RouteConfig, SaveModelInput, SearchHit, Session, Stats, Task,
-    TaskDetail, TaskResult, TestResult, TimelineResult, TimelineTask, Topic, UpdateTaskInput,
-    VerifyResult, Version, VersionDiff, WatchStatus, Workspace,
+    Activity,
+    AiChangeSummary,
+    AppConfig,
+    Archive,
+    ArchiveValidation,
+    CalendarTask,
+    ChatJob,
+    CreateTaskInput,
+    DeleteFileResult,
+    DeleteResult,
+    DeleteTaskResult,
+    Diagnostics,
+    Document,
+    EnqueueResult,
+    ExportResult,
+    FolderInfo,
+    Grant,
+    GroupChange,
+    GroupSuggestion,
+    JobId,
+    JobInfo,
+    ListTasksInput,
+    Message,
+    Metrics,
+    Model,
+    ModelRoute,
+    GeneratedVersionFile,
+    OpenPathResult,
+    PeriodScope,
+    PeriodSummary,
+    PhysicalFile,
+    Preview,
+    Progress,
+    ProgressEvent,
+    Reminder,
+    RestoreResult,
+    RouteConfig,
+    SaveModelInput,
+    SearchHit,
+    Session,
+    Stats,
+    Task,
+    TaskDetail,
+    TaskResult,
+    TestResult,
+    TimelineResult,
+    TimelineTask,
+    Topic,
+    UpdateTaskInput,
+    VerifyResult,
+    Version,
+    VersionDiff,
+    WatchStatus,
+    Workspace,
+    EnsureHistoryResult,
 };
 use crate::services;
 use crate::watch::WatchManager;
@@ -379,6 +427,11 @@ pub fn delete_file(state: State<Db>, file_id: i64, delete_local: Option<bool>) -
 #[command(rename_all = "camelCase")]
 pub fn generate_version_file(state: State<Db>, version_id: i64) -> CmdResult<GeneratedVersionFile> {
     handle(&state, |c| services::version::generate_version_file(c, version_id))
+}
+
+#[command(rename_all = "camelCase")]
+pub fn ensure_history_files(state: State<Db>, document_id: i64) -> CmdResult<EnsureHistoryResult> {
+    handle(&state, |c| services::version::ensure_history_files(c, document_id))
 }
 
 #[command(rename_all = "camelCase")]

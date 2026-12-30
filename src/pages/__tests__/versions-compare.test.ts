@@ -311,7 +311,7 @@ describe('VersionsPage 左右分栏 redesign —— 红绿正文对比 / 提问�
     expect(more.attributes('aria-expanded')).toBe('true')
     const menu = wrapper.find('.vmore-menu[role="menu"]')
     expect(menu.exists()).toBe(true)
-    expect(menu.findAll('[role="menuitem"]').map((b) => b.text())).toEqual(['详情', '恢复', '生成文件'])
+    expect(menu.findAll('[role="menuitem"]').map((b) => b.text())).toEqual(['详情', '恢复', '生成文件', '补齐历史版本文件'])
 
     // 详情 → 打开版本详情弹窗
     await menu.findAll('[role="menuitem"]')[0].trigger('click')

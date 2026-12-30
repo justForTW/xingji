@@ -214,7 +214,7 @@ footer a{color:var(--primary)}
       <div class="hero-meta">
         <span><i class="dot"></i>数据驻留本机 · 只读受控访问</span>
         <span>macOS（.app）· Windows（NSIS/MSI，CI 构建）</span>
-        <span>208 后端测试 · 510 前端测试</span>
+        <span>212 后端测试 · 513 前端测试</span>
       </div>
     </div>
     <div class="hero-card">
@@ -259,7 +259,7 @@ footer a{color:var(--primary)}
       <div class="kicker"></div>
       <div class="tagline">Screens</div>
       <h2>界面一览</h2>
-      <p class="sub">v0.5.6 看板 3D 折叠列内滚动 + 版本对比大修 + 文件夹搜文档 + 自定义文件夹（演示数据）。</p>
+      <p class="sub">v0.5.7 历史版本文件自动留存 + 看板 3D 折叠列内滚动 + 版本对比大修 + 文件夹搜文档（演示数据）。</p>
     </div>
   </div>
   <div class="shots">
@@ -312,13 +312,13 @@ footer a{color:var(--primary)}
       <div class="doclist">
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/README.md" target="_blank" rel="noopener"><span>README · 项目总览与开发命令</span><span class="go">↗</span></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener"><span>使用说明</span><small>版本 / 文件 / AI / 排查</small></a>
-        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md" target="_blank" rel="noopener"><span>测试报告</span><small>208 Rust · 510 前端</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md" target="_blank" rel="noopener"><span>测试报告</span><small>212 Rust · 513 前端</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/%E6%B5%8B%E8%AF%95%E6%96%B9%E6%A1%88.md" target="_blank" rel="noopener"><span>测试方案</span><small>AC 验收矩阵</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/DESIGN-DEEP-TEAL.md" target="_blank" rel="noopener"><span>设计规范 · 深海青极简科技</span><small>Deep Teal Minimal Tech · v0.5.0</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/CONTRACT.md" target="_blank" rel="noopener"><span>命令契约与数据模型</span><small>IPC / 错误码 / 类型</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/Windows%E6%9E%84%E5%BB%BA%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener"><span>Windows 构建说明</span><small>NSIS / MSI</small></a>
         <a class="doclink" href="https://github.com/justForTW/xingji/releases" target="_blank" rel="noopener"><span>发布记录（Release）</span><small>下载与更新日志</small></a>
-        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/Release-v0.5.6.md" target="_blank" rel="noopener"><span>v0.5.6 更新说明</span><small>视觉减法 · 交互精简 · AI 上下文同步</small></a>
+        <a class="doclink" href="https://github.com/justForTW/xingji/blob/main/docs/release/Release-v0.5.7.md" target="_blank" rel="noopener"><span>v0.5.7 更新说明</span><small>视觉减法 · 交互精简 · AI 上下文同步</small></a>
       </div>
     </div>
     <div class="panel">
@@ -358,7 +358,7 @@ open <span class="g">行迹.app</span></pre>
       <pre class="code"><span class="c"># 需要 Node 20+ / pnpm / Rust 1.94+</span>
 pnpm install
 pnpm dev            <span class="c"># 浏览器开发（无 Tauri 时自动走 mock）</span>
-pnpm test           <span class="c"># 前端 510 用例</span>
+pnpm test           <span class="c"># 前端 513 用例</span>
 cd src-tauri && cargo test   <span class="c"># 后端 80 用例</span>
 pnpm tauri build --bundles app   <span class="c"># 构建 macOS .app</span></pre>
       <p class="note">Windows 构建见 <a href="https://github.com/justForTW/xingji/blob/main/docs/release/Windows%E6%9E%84%E5%BB%BA%E8%AF%B4%E6%98%8E.md" target="_blank" rel="noopener" style="color:var(--primary)">Windows 构建说明</a> 与 CI（`build.yml`）。</p>
@@ -369,7 +369,7 @@ pnpm tauri build --bundles app   <span class="c"># 构建 macOS .app</span></pre
 <div class="wrap">
   <div class="cta">
     <h2>先把过程走一遍，<span class="grad-text">再让 AI 替你总结。</span></h2>
-    <p>本地优先、可追溯、可导出 —— 行迹 v0.5.6 源码已推送至 GitHub（安装包见历史 Releases）。</p>
+    <p>本地优先、可追溯、可导出 —— 行迹 v0.5.7 源码已推送至 GitHub（安装包见历史 Releases）。</p>
     <div class="hero-actions">
       <a class="btn primary" href="https://github.com/justForTW/xingji" target="_blank" rel="noopener">查看源码 <span class="arrow">↗</span></a>
       <a class="btn" href="https://github.com/justForTW/xingji/releases" target="_blank" rel="noopener">历史安装包（Releases）<span class="arrow">↗</span></a>
