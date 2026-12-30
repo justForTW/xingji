@@ -5,6 +5,7 @@ import { client, errorMessage, isTauri } from '@/api/client'
 import { useConfigStore } from '@/stores/config'
 import { useSystemStore } from '@/stores/system'
 import { formatSize } from '@/lib/format'
+import { isMotionEnabled, setMotionEnabled } from '@/lib/motion'
 import { toast } from '@/components/toast'
 import EmptyState from '@/components/EmptyState.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
@@ -14,11 +15,18 @@ import AppIcon from '@/components/AppIcon.vue'
 const SETTINGS_SECTIONS = [
   { id: 'settings-root', label: '工作根目录' },
   { id: 'settings-version', label: '版本策略' },
+  { id: 'settings-motion', label: '界面动效' },
   { id: 'settings-reminder', label: '提醒设置' },
   { id: 'settings-diagnostics', label: '系统诊断' },
   { id: 'settings-backup', label: '备份与恢复' },
   { id: 'settings-logs', label: '日志导出' },
 ]
+
+/** v0.5.8：界面动效开关（默认开，忽略系统「关闭动画」；关闭后刷新页面生效）。 */
+const motionOn = ref(isMotionEnabled())
+function onMotionChange(v: boolean) {
+  setMotionEnabled(v)
+}
 
 function scrollToSection(id: string) {
   const el = document.getElementById(id)
@@ -370,6 +378,25 @@ async function runExportLogs() {
           <input v-model="ignoreRules" placeholder="逗号分隔，例如 ~$*, .git, .DS_Store" />
         </div>
         <div class="sectnote">达到容量上限或保留期后，普通快照自动清理；关键版本与归档引用不可清理。</div>
+      </section>
+
+      <section id="settings-motion" class="info">
+        <div class="sectionhead">
+          <h3>界面动效</h3>
+        </div>
+        <p class="secthint">
+          空间折叠、流光、粒子等界面动效默认开启；不随 Windows 系统「关闭动画」设置失效。
+        </p>
+        <div class="field">
+          <label>界面动效</label>
+          <div class="switchrow">
+            <AppSwitch v-model="motionOn" label="界面动效" @change="onMotionChange" />
+            <span class="switchhint">
+              {{ motionOn ? '已开启：3D 折叠、流光、粒子等动效正常播放。' : '已关闭：所有动画/过渡即时完成（切换后页面刷新）。' }}
+            </span>
+          </div>
+        </div>
+        <div class="sectnote">关闭后界面会立即刷新；再次开启同样刷新生效。</div>
       </section>
 
       <section id="settings-reminder" class="info">

@@ -919,3 +919,19 @@ tr:last-child td {
     transform: none !important;
   }
 }
+
+/* v0.5.8：应用级「界面动效」关闭（系统设置里切换）——不依赖系统 reduced-motion。
+   开启动效时由 lib/motion.ts 移除上面的 @media reduce 规则，避免 Windows 系统设置关掉全部动效。 */
+html.motion-off *,
+html.motion-off *::before,
+html.motion-off *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+html.motion-off button:hover,
+html.motion-off button.primary:hover,
+html.motion-off button.danger:hover,
+html.motion-off .btn:hover {
+  transform: none !important;
+}
