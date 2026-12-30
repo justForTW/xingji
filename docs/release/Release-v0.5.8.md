@@ -31,7 +31,10 @@
   - 设置关闭动效后刷新：`motion-off=true`、`matchMedia(reduce)=true`、展开无动画即时 158px（降级路径仍有效）。
   - 设置页「界面动效」分区存在、开关默认开；0 console error；截图：`docs/assets/screenshots/v058/settings-motion.png`、`board-fold-windows-reduced-emulated-mid.png`。
 - 全量：**前端 72 文件 / 518 用例**通过；`pnpm build` 零错；Rust 未改（仍 212 passed / 1 ignored）。
-- 产物：v0.5.8 exe + `.app`（见 CI 结果/文件位置）。
+- **产物（v0.5.8）**：
+  - Windows exe：`行迹_0.5.8_x64-setup.exe`（132MB；`~/Downloads/行迹_0.5.8_x64-setup.exe`；另存 `Desktop/P/行迹安装包/v0.5.8/nsis/`，来自 CI artifact `xingji-windows`，138,915,149 字节）。
+  - macOS `.app`：本地构建（16:29，625.92 MiB，Info.plist 0.5.8），已复制 `Desktop/P/行迹安装包/v0.5.8/行迹.app`。
+  - CI run `52703933855`：**Windows job success**；macOS job 首次运行在 `ac_s4b::ac09_save_triggers_fixed_pair_and_no_duplicate` 上偶发失败（摘要自动入队后模拟模型瞬时失败→重排退避，断言仍为「待处理」；Rust 本轮未改、本地 macOS 全量通过、前几轮 CI macOS 通过），已触发 attempt 2 重跑（macOS runner 排队容量可能取消）。
 
 ## 4. 边界
 - 之前系统开启「减少动态效果」的用户此前是即时降级；现在默认也会播放动效，可在 系统设置 → 界面动效 关闭（写 localStorage）。

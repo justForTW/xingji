@@ -11,7 +11,7 @@
 ## 近期更新（v0.5.8 · 修复 Windows 动画全部失效）
 - 根因：Windows 关闭「显示动画」时 WebView2 报 `prefers-reduced-motion: reduce`，此前全局按系统偏好降级 → 所有 animation/transition 被关闭。
 - 修复：新增应用级动效开关（默认开，`src/lib/motion.ts` + main.ts）：覆盖 matchMedia reduce、移除 CSSOM 中 reduce 规则；系统设置 →「界面动效」可关闭（html.motion-off + 合成 reduce）。3D 折叠/流光/粒子/液态 FAB 等全部恢复，Windows 不再依赖系统动画设置。
-- 前端 72 文件 / 518 用例；Rust 212；v0.5.8 exe + .app。详见 `docs/release/Release-v0.5.8.md`。
+- 前端 72 文件 / 518 用例；Rust 212；v0.5.8 exe（`~/Downloads/行迹_0.5.8_x64-setup.exe`，132MB）与 app（`行迹安装包/v0.5.8/行迹.app`）已构建。详见 `docs/release/Release-v0.5.8.md`。
 
 ## 近期更新（v0.5.7 · 历史版本文件自动留存 + 一键补齐）
 - 修复「保存后有逻辑版本但找不到历史实体文件」：保存/自动新版本后，旧版本自动落盘到**源目录的「原文件名」文件夹**（如 `03-过程材料/报告/报告_2026-12-30_v1.docx`）；当前版仍是原工作文件。
